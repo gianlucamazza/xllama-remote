@@ -26,6 +26,12 @@ from xllama_remote.api.errors import ConfigError
 DEFAULT_PORT = 11434
 MAX_HOSTS = 1024
 WORKERS = 64
+# What may be scanned: RFC 1918 and IPv4 link-local. Not Python's is_private,
+# which also accepts 0.0.0.0/8, 100.64/10's neighbours, TEST-NETs and 240/4.
+LAN_RANGES = tuple(
+    ipaddress.ip_network(n)
+    for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")
+)
 # Any routable address works: connect() on UDP only picks the route.
 ROUTE_PROBE = ("192.0.2.1", 9)  # RFC 5737 TEST-NET-1, never answered
 
@@ -43,14 +49,20 @@ class Console:
 
 
 def local_subnet() -> ipaddress.IPv4Network:
-    """The /24 of this machine's primary IPv4 address."""
+    """The /24 of this machine's primary IPv4 address, if it is a LAN range."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         try:
             sock.connect(ROUTE_PROBE)
             address = sock.getsockname()[0]
         except OSError as exc:
             raise ConfigError(f"No IPv4 route found ({exc}); pass --subnet.") from exc
-    return ipaddress.ip_network(f"{address}/24", strict=False)  # type: ignore[return-value]
+    net = ipaddress.ip_network(f"{address}/24", strict=False)
+    try:
+        return parse_subnet(str(net))
+    except ConfigError as exc:
+        raise ConfigError(
+            f"This machine's address is not on a LAN range ({exc}); pass --subnet."
+        ) from exc
 
 
 def parse_subnet(text: str) -> ipaddress.IPv4Network:
@@ -61,8 +73,8 @@ def parse_subnet(text: str) -> ipaddress.IPv4Network:
         raise ConfigError(f"Not a network: {text!r} (e.g. 192.168.1.0/24).") from exc
     if not isinstance(net, ipaddress.IPv4Network):
         raise ConfigError("Only IPv4 networks can be scanned.")
-    if not (net.is_private or net.is_link_local) or net.is_loopback:
-        raise ConfigError(f"{net} is not a private LAN range; xlr only scans those.")
+    if not any(net.subnet_of(lan) for lan in LAN_RANGES):
+        raise ConfigError(f"{net} is not a private LAN range (RFC 1918 or link-local).")
     if net.num_addresses > MAX_HOSTS:
         raise ConfigError(f"{net} has {net.num_addresses} addresses; the limit is {MAX_HOSTS}.")
     return net
@@ -84,7 +96,8 @@ def tcp_open(host: str, port: int, timeout: float) -> bool:
 def identify(host: str, port: int, timeout: float) -> Console | None:
     """A console if ``/health`` answers like xllama."""
     try:
-        response = httpx.get(f"http://{host}:{port}/health", timeout=timeout)
+        # trust_env=False: a LAN probe must not go out through the user's proxy.
+        response = httpx.get(f"http://{host}:{port}/health", timeout=timeout, trust_env=False)
         body: Any = response.json()
     except (httpx.HTTPError, ValueError):
         return None

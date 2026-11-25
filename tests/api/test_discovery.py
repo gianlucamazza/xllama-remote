@@ -21,6 +21,11 @@ def test_only_small_private_ranges() -> None:
     for bad, match in [
         ("8.8.8.0/24", "not a private"),
         ("127.0.0.0/24", "not a private"),
+        ("0.0.0.0/24", "not a private"),
+        ("100.64.0.0/24", "not a private"),
+        ("198.18.0.0/22", "not a private"),
+        ("192.0.2.0/24", "not a private"),
+        ("240.0.0.0/22", "not a private"),
         ("10.0.0.0/16", "limit"),
         ("fd00::/120", "IPv4"),
         ("nonsense", "Not a network"),
@@ -66,6 +71,27 @@ def test_identify_accepts_only_xllama_health() -> None:
         "10.0.0.1", 11434, "xllama", "1.9.0"
     )
     assert [discovery.identify(f"10.0.0.{i}", 11434, 1) for i in (2, 3, 4)] == [None, None, None]
+
+
+def test_local_subnet_must_be_a_lan_range(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeSocket:
+        address = ""
+
+        def __init__(self, *a: object) -> None: ...
+        def __enter__(self) -> FakeSocket:
+            return self
+
+        def __exit__(self, *a: object) -> None: ...
+        def connect(self, addr: object) -> None: ...
+        def getsockname(self) -> tuple[str, int]:
+            return (FakeSocket.address, 0)
+
+    monkeypatch.setattr(discovery.socket, "socket", FakeSocket)
+    FakeSocket.address = "192.168.4.20"
+    assert str(discovery.local_subnet()) == "192.168.4.0/24"
+    FakeSocket.address = "100.101.102.103"  # CGNAT / Tailscale
+    with pytest.raises(ConfigError, match="pass --subnet"):
+        discovery.local_subnet()
 
 
 def test_local_subnet_is_a_private_24() -> None:
