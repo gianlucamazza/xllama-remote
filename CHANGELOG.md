@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `/compact` asks the model for a summary of older turns (tool results included) and keeps it as one message with the latest exchange; `/compact trim` keeps the old mechanical trim. The REPL notes once when the history stops fitting `n_ctx`.
+- `/compact` asks the model for a summary of older turns (tool results included) and puts it at the start of the latest user message (roles keep alternating; refuses when nothing fits); `/compact trim` keeps the old mechanical trim. The REPL notes once when the history stops fitting `n_ctx`.
 - Tool retrieval eval: 23 `retrieval` cases (it/en/es/fr/de) whose tool is one of 12 MCP-style `extra_tools`, a `retrieval_recall` metric (expected tool among those offered, apart from the model's call) and `--variant extra-tools` (the 12 tools on every case).
 
 - `language = "system"` (OS locale, opt-in); `config show` prints backend and reply language.

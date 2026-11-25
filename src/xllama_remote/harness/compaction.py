@@ -3,12 +3,16 @@
 
 Same pattern as Claude Code's ``/compact`` and Codex's compaction: the model
 writes a short summary of the conversation, and the history becomes that
-summary plus the latest exchange. Unlike :func:`~xllama_remote.harness.context.fit`,
-which drops whole turns, facts from the dropped turns survive in the summary.
+summary plus the latest exchange. The summary is put at the start of the
+latest user message rather than in a message of its own, so roles keep
+alternating (some chat templates reject two user turns in a row). Unlike
+:func:`~xllama_remote.harness.context.fit`, which drops whole turns, facts
+from the dropped turns survive in the summary.
 
 The request goes on the plain chat path (no tools), so tool calls and their
 results are rendered into one text transcript. On a 2048-token model the
 transcript is cut from the oldest side to fit; what is cut is said in it.
+If nothing would be left, compaction refuses instead of summarising nothing.
 """
 
 from __future__ import annotations
@@ -87,6 +91,11 @@ def request(
         cut = rendered[excess:]
         rendered = cut[cut.find("\n") + 1 :] if "\n" in cut else ""
         messages = build("[earlier turns omitted]\n" + rendered)
+    if not rendered.strip() or estimate_tokens(messages) > budget:
+        raise CompactionError(
+            f"no room to summarize: n_ctx {n_ctx} minus a {reply_reserve(max_tokens)}-token "
+            "reply leaves too little for the conversation; try /compact trim"
+        )
     return messages
 
 
@@ -119,8 +128,9 @@ def compact(
             "the model returned an empty summary"
             + (" (it hit max_tokens)" if done.finish_reason == "length" else "")
         )
-    note = {"role": "user", "content": SUMMARY_PREFIX + summary}
-    return Compacted([*system, note, *recent], summary, len(older))
+    first = recent[0]  # the latest user message (see _latest_exchange)
+    merged = {**first, "content": f"{SUMMARY_PREFIX}{summary}\n\n{first.get('content') or ''}"}
+    return Compacted([*system, merged, *recent[1:]], summary, len(older))
 
 
 def describe(messages: list[Message]) -> str:

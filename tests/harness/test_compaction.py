@@ -67,11 +67,11 @@ def test_compact_keeps_system_summary_and_latest_exchange() -> None:
         done = compaction.compact(client, HISTORY, model="m", n_ctx=2048)
     assert done.replaced == 4
     assert done.messages[0] == HISTORY[0]
-    assert done.messages[1] == {
-        "role": "user",
-        "content": compaction.SUMMARY_PREFIX + "User asked about notes.txt: banana, milk.",
-    }
-    assert done.messages[2:] == HISTORY[5:]
+    summary = compaction.SUMMARY_PREFIX + "User asked about notes.txt: banana, milk."
+    assert done.messages[1] == {"role": "user", "content": summary + "\n\nand bread?"}
+    assert done.messages[2:] == HISTORY[6:]
+    roles = [m["role"] for m in done.messages]
+    assert all(a != b for a, b in zip(roles, roles[1:], strict=False))  # alternating
     sent = json.loads(route.calls[0].request.content)
     assert "tools" not in sent and all(m["role"] in ("system", "user") for m in sent["messages"])
 
@@ -84,6 +84,10 @@ def test_compact_refuses_without_older_turns_or_with_an_empty_summary() -> None:
             compaction.compact(client, HISTORY[:1] + HISTORY[5:], model="m", n_ctx=2048)
         with pytest.raises(compaction.CompactionError, match="max_tokens"):
             compaction.compact(client, HISTORY, model="m", n_ctx=2048)
+        before = len(respx.calls)
+        with pytest.raises(compaction.CompactionError, match="no room"):
+            compaction.compact(client, HISTORY, model="m", n_ctx=2048, max_tokens=2048)
+        assert len(respx.calls) == before  # nothing sent
 
 
 @respx.mock
@@ -104,7 +108,7 @@ def test_repl_compact_summarizes_and_notes_a_full_history() -> None:
         )
         repl.run()
         assert state.history[1]["content"].startswith(compaction.SUMMARY_PREFIX)
-        assert "7 messages" in err.getvalue() and "→ 4 messages" in err.getvalue()
+        assert "7 messages" in err.getvalue() and "→ 3 messages" in err.getvalue()
 
         state.n_ctx, state.history = 600, [{"role": "user", "content": "x" * 3000}]
         repl._note_if_full()

@@ -71,7 +71,7 @@ What the harness does **not** do: guess the user's language, route tools by keyw
 
 The server trims too; trimming here first keeps transcripts valid (no orphaned `tool` messages) and visible.
 
-The ladder loses whatever it drops. `/compact` in the REPL (`harness/compaction.py`, the Claude Code / Codex pattern) keeps it instead. It renders everything before the latest exchange, tool calls and results included, as one text transcript, cut from the oldest side to fit `n_ctx`. It sends that on the plain path and replaces it with one `Summary of the earlier conversation:` user message. The system message and the latest exchange stay as they are. When the history first stops fitting, the REPL says so once. `/compact trim` runs the ladder at half the context instead, with no request.
+The ladder loses whatever it drops. `/compact` in the REPL (`harness/compaction.py`, the Claude Code / Codex pattern) keeps it instead. It renders everything before the latest exchange, tool calls and results included, as one text transcript, cut from the oldest side to fit `n_ctx`. It sends that on the plain path and puts the reply at the start of the latest user message as `Summary of the earlier conversation: …`, so roles keep alternating. If nothing of the transcript fits the context, it refuses instead. The system message and the latest exchange stay as they are. When the history first stops fitting, the REPL says so once. `/compact trim` runs the ladder at half the context instead, with no request.
 
 ## Permission model
 
