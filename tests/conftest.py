@@ -31,6 +31,9 @@ def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
     path = tmp_path / "config.toml"
     monkeypatch.setattr("xllama_remote.config.config_file_path", lambda: path)
     monkeypatch.delenv("XLR_BASE_URL", raising=False)
+    monkeypatch.delenv("XLR_PROFILE", raising=False)
+    monkeypatch.setenv("XLR_WAIT", "0")  # no real backoff sleeps in tests
+    monkeypatch.setattr("xllama_remote.sessions.default_root", lambda: tmp_path / "sessions")
     yield path
 
 

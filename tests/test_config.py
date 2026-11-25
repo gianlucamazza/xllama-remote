@@ -73,7 +73,7 @@ def test_normalize_rejects_empty_and_non_http() -> None:
 
 def test_cli_config_show_and_set(runner: CliRunner, isolated_config: Path) -> None:
     missing = runner.invoke(app, ["config"], catch_exceptions=False)
-    assert missing.exit_code == 1
+    assert missing.exit_code == 2
     assert "No LAN API base URL" in cli_output(missing)
 
     saved = runner.invoke(
