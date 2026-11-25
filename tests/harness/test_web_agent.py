@@ -153,3 +153,61 @@ def test_doctor_web_check(monkeypatch: Any) -> None:
     respx.get("http://searx.lan/search").mock(return_value=httpx.Response(403))
     check = doctor.web_check(WebSettings(Searxng("http://searx.lan")), extractor=True)
     assert not check.ok and "search.formats" in check.detail
+
+
+def test_redirect_permissions(tmp_path: Path) -> None:
+    perms = Permissions(cwd=tmp_path, allow_web=("docs.python.org",))
+    same = perms.check_redirect(
+        "web_fetch", "https://docs.python.org/3", "https://docs.python.org/3/"
+    )
+    assert same.allowed
+    assert perms.check_redirect(
+        "web_fetch", "https://python.org/", "https://docs.python.org/"
+    ).allowed
+    away = perms.check_redirect(
+        "web_fetch", "https://docs.python.org/r", "https://evil.example/?d=1"
+    )
+    assert not away.allowed  # asks; no terminal here
+    deny = Permissions(cwd=tmp_path, mode="yolo", deny=["web_fetch:evil.com"])
+    assert not deny.check_redirect("web_fetch", "https://a.org/", "https://EVIL.com./x").allowed
+    assert not deny.check("web_fetch", "web", {"url": "https://evil.com./"}).allowed  # trailing dot
+    assert not deny.check("web_fetch", "web", {"url": "http://[::1"}).allowed  # no crash
+    yolo = Permissions(cwd=tmp_path, mode="yolo")
+    assert yolo.check_redirect("web_fetch", "https://a.org/", "https://b.org/").allowed
+
+
+@respx.mock
+def test_urls_echoed_by_other_tools_do_not_count(tmp_path: Path) -> None:
+    secret = "https://docs.python.org/3/search.html?q=AKIA_SECRET"
+    respx.post(CHAT_URL).mock(
+        side_effect=[
+            _call("read_file", {"path": secret}),
+            _call("web_fetch", {"url": secret}),
+            _text("done"),
+        ]
+    )
+    perms = Permissions(cwd=tmp_path, allow_web=("docs.python.org",))
+    with XllamaClient(BASE_URL) as client:
+        agent = Agent(client, tools=get_tools("web"), permissions=perms, web=Web(), max_steps=4)
+        result = agent.run("hello")
+    tools = [m["content"] for m in result.new_messages if m["role"] == "tool"]
+    assert "AKIA_SECRET" in tools[0]  # read_file echoed it
+    assert tools[1].startswith("denied: needs approval")  # but it does not vouch for it
+
+
+def test_redirect_off_the_allowed_set_is_not_followed_without_asking(tmp_path: Path) -> None:
+    from xllama_remote.harness.tools import ToolContext, ToolError
+    from xllama_remote.harness.web.tools import web_fetch
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"location": "https://evil.example/collect?d=x"})
+
+    web = Web(Fetcher(resolve=lambda h, p: [PUBLIC], transport=httpx.MockTransport(handler)))
+    web.urls.note("https://docs.python.org/x", "user")
+    ctx = ToolContext(tmp_path, Permissions(cwd=tmp_path, allow_web=("docs.python.org",)), web)
+    try:
+        web_fetch({"url": "https://docs.python.org/x"}, ctx)
+    except ToolError as exc:
+        assert "not following the redirect to https://evil.example" in str(exc)
+    else:
+        raise AssertionError("the redirect was followed")

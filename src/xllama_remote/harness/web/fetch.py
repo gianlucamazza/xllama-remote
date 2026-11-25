@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import time
 import urllib.robotparser
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -49,6 +50,14 @@ TEXT_TYPES = (
 )
 HTML_TYPES = ("text/html", "application/xhtml+xml")
 Resolver = Callable[[str, int], list[str]]
+RedirectCheck = Callable[[str, str], None]  # (from, to); raises FetchError to stop
+TOTAL_TIMEOUT_S = 45.0  # the whole fetch, against servers that trickle bytes
+# Embedded-IPv4 and legacy IPv6 ranges ip.is_global does not settle by itself.
+LEGACY_V6 = tuple(
+    ipaddress.IPv6Network(n)
+    for n in ("::/96", "fec0::/10")  # IPv4-compatible, site-local
+)
+NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
 
 
 class FetchError(ToolError):
@@ -69,8 +78,14 @@ def system_resolve(host: str, port: int) -> list[str]:
 
 def is_public(address: str) -> bool:
     ip = ipaddress.ip_address(address.split("%", 1)[0])
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if any(ip in net for net in LEGACY_V6):
+            return False
+        embedded = ip.ipv4_mapped or ip.sixtofour or (ip.teredo[1] if ip.teredo else None)
+        if embedded is None and ip in NAT64:
+            embedded = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        if embedded is not None:
+            return embedded.is_global and not embedded.is_multicast
     return ip.is_global and not ip.is_multicast
 
 
@@ -91,18 +106,33 @@ class Fetcher:
     _robots: dict[str, urllib.robotparser.RobotFileParser | None] = field(
         default_factory=dict, repr=False
     )
+    _deadline: float = field(default=0.0, repr=False)
 
-    def get(self, url: str, *, robots: bool) -> Page:
+    def get(self, url: str, *, robots: bool, on_redirect: RedirectCheck | None = None) -> Page:
         with httpx.Client(
             transport=self.transport,
             trust_env=False,
             follow_redirects=False,
             timeout=self.timeout_s,
-            headers={"User-Agent": USER_AGENT, "Accept": ", ".join(TEXT_TYPES) + ";q=0.9"},
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": ", ".join(TEXT_TYPES) + ";q=0.9",
+                # No brotli/zstd: one compressed chunk must not expand without bound.
+                "Accept-Encoding": "gzip, deflate",
+            },
         ) as client:
-            return self._get(client, url, robots=robots)
+            self._deadline = time.monotonic() + TOTAL_TIMEOUT_S
+            return self._get(client, url, robots=robots, on_redirect=on_redirect)
 
-    def _get(self, client: httpx.Client, url: str, *, robots: bool, any_type: bool = False) -> Page:
+    def _get(
+        self,
+        client: httpx.Client,
+        url: str,
+        *,
+        robots: bool,
+        any_type: bool = False,
+        on_redirect: RedirectCheck | None = None,
+    ) -> Page:
         for _hop in range(MAX_REDIRECTS + 1):
             if robots and not self._allowed(client, url):
                 raise FetchError(f"robots.txt of {urlsplit(url).netloc} disallows {url}")
@@ -112,7 +142,10 @@ class Fetcher:
                     location = response.headers.get("location")
                     if not location:
                         raise FetchError(f"HTTP {response.status_code} without a Location")
-                    url = urljoin(url, location)
+                    target = urljoin(url, location)
+                    if on_redirect is not None:
+                        on_redirect(url, target)  # the permission engine, per hop
+                    url = target
                     continue
                 if response.status_code >= 400:
                     raise FetchError(f"HTTP {response.status_code} for {url}", response.status_code)
@@ -122,7 +155,10 @@ class Fetcher:
                         f"{url} is {ctype or 'of unknown type'}; web_fetch reads text and HTML only"
                     )
                 body, truncated = self._read(response)
-                text = body.decode(response.charset_encoding or "utf-8", errors="replace")
+                try:
+                    text = body.decode(response.charset_encoding or "utf-8", errors="replace")
+                except LookupError:  # a charset Python does not know
+                    text = body.decode("utf-8", errors="replace")
                 return Page(url, ctype, text, truncated)
             finally:
                 response.close()
@@ -160,6 +196,8 @@ class Fetcher:
         size = 0
         try:
             for chunk in response.iter_bytes():
+                if time.monotonic() > self._deadline:
+                    raise FetchError(f"the page took longer than {TOTAL_TIMEOUT_S:g} s")
                 chunks.append(chunk)
                 size += len(chunk)
                 if size >= self.max_bytes:

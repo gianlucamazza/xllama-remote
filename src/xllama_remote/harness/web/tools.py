@@ -7,6 +7,7 @@ from typing import Any
 
 from xllama_remote.harness.tools.registry import Tool, ToolContext, ToolError
 from xllama_remote.harness.web import Web, extract, passages, search
+from xllama_remote.harness.web.fetch import FetchError
 
 
 def _web(ctx: ToolContext) -> Web:
@@ -28,8 +29,14 @@ def web_search(args: dict[str, Any], ctx: ToolContext) -> str:
 def web_fetch(args: dict[str, Any], ctx: ToolContext) -> str:
     web = _web(ctx)
     url = str(args["url"]).strip()
+
     # Typed by the user: fetched as asked. Found by the model: robots.txt applies.
-    page = web.fetcher.get(url, robots=web.urls.source(url) != "user")
+    def redirect(source: str, target: str) -> None:
+        decision = ctx.permissions.check_redirect("web_fetch", source, target)
+        if not decision.allowed:
+            raise FetchError(f"not following the redirect to {target}: {decision.reason}")
+
+    page = web.fetcher.get(url, robots=web.urls.source(url) != "user", on_redirect=redirect)
     doc = extract.document(page)
     query = str(args.get("query") or "").strip() or f"{doc.title} {web.task}"
     title = doc.title + (" (page cut at the size limit)" if page.truncated else "")

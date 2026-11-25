@@ -135,7 +135,7 @@ allow_domains = ["docs.python.org", "*.wikipedia.org"]  # fetched without asking
 ```
 
 - `web_search` asks before each query (it leaves your machine) unless `allow_search`.
-- `web_fetch` runs without asking only for a URL that is in the conversation (you typed it, or a search or page returned it) on an `allow_domains` host; anything else asks and says when the URL is new. It reaches public internet addresses only (never this machine, the console or your LAN), follows redirects itself, reads text and HTML up to `max_bytes` (2 MB), and honours robots.txt for URLs the model found.
+- `web_fetch` runs without asking only for a URL that is in the conversation (you typed it, or `web_search`/`web_fetch` returned it) on an `allow_domains` host; anything else asks and says when the URL is new. It reaches public internet addresses only (never this machine, the console or your LAN), follows redirects itself (a redirect to another host outside `allow_domains` asks), reads text and HTML up to `max_bytes` (2 MB), and honours robots.txt for URLs the model found.
 - A page comes back as the passages that best match the call's `query` (BM25), within the 1500-character tool result, not as a model summary.
 - Pages that need JavaScript or a login: use an MCP browser server (for example Playwright's) through `[mcp.servers]`.
 

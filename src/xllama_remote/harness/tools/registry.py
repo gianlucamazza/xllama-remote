@@ -109,7 +109,7 @@ PROFILES: dict[str, tuple[str, ...]] = {
         "get_current_time",
     ),
 }
-WEB_TOOLS = ("web_search", "web_fetch")
+WEB_TOOLS = ("web_search", "web_fetch")  # their results may vouch for a URL (provenance)
 
 
 def get_tools(profile: str) -> list[Tool]:

@@ -354,7 +354,9 @@ class Agent:
         except Exception as exc:  # a tool bug must not kill the session
             result = f"error: {exc.__class__.__name__}: {exc}"
         result = truncate_text(result)
-        if self.web is not None:  # URLs the model saw in a tool result may be fetched
+        if self.web is not None and tool.risk == "web" and tool.server is None:
+            # Search results and pages may be followed; other tools echo the
+            # model's own arguments, so their text never vouches for a URL.
             self.web.urls.note(result, "tool")
         post = run_hooks("post_tool", {**payload, "result": result}, self.hooks)
         for warning in post.warnings:

@@ -25,9 +25,10 @@ easily steered by text inside a tool result. Evaluation order:
 8. ``web`` tools: ``web_search`` asks (the query leaves this machine and
    could carry what the model read) unless ``allow_search`` or ``yolo``;
    ``web_fetch`` runs without asking only for a URL that appeared in the
-   conversation (typed by the user or in a tool result, see
+   conversation (typed by the user or returned by a web tool, see
    :mod:`~xllama_remote.harness.web.provenance`) on an ``allow_web`` domain,
-   or in ``yolo``; else it asks, and says when the URL is new. ``deny``
+   or in ``yolo``; else it asks, and says when the URL is new. A redirect to
+   another host outside ``allow_web`` asks too (:meth:`check_redirect`). ``deny``
    matches ``web_fetch:<host>`` and ``web_search:<query>``. What a fetch
    can reach (public addresses only) is enforced by the fetcher in every
    mode.
@@ -62,6 +63,20 @@ NO_WRITE_NAMES = (".git", ".ssh", ".aws", ".gnupg", ".env", ".netrc", ".xlr", ".
 NO_READ_NAMES = (".ssh", ".aws", ".gnupg", ".env", ".netrc")
 SHELL_META = re.compile(r"[;&|`<>]|\$\(|\n")
 PATHLIKE_ARG = re.compile(r"(^|\s)(/|~)|\.\.|\$")
+
+
+def _web_host(url: str) -> str | None:
+    """The host key of an http(s) URL (see provenance.host_key), or None."""
+    from xllama_remote.harness.web.provenance import host_key
+
+    try:
+        parts = urlsplit(url.strip())
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not host:
+        return None
+    return host_key(host)
 
 
 def protected_part(parts: tuple[str, ...], names: tuple[str, ...]) -> str | None:
@@ -226,20 +241,41 @@ class Permissions:
                 return Decision(True, "mode yolo")
             return self._ask(summary or f"web_search: {query}")
         url = str(args.get("url", "")).strip()
-        parts = urlsplit(url)
-        host = (parts.hostname or "").lower()
-        if parts.scheme not in ("http", "https") or not host:
+        host = _web_host(url)
+        if host is None:
             return Decision(False, f"not an http(s) URL: {url!r}")
         denied = self._denied_by_pattern(tool, host)
         if denied:
             return Decision(False, denied)
         seen = urls is not None and urls.source(url) is not None
-        if seen and any(fnmatch.fnmatchcase(host, p) for p in self.allow_web):
+        if seen and self._allowed_host(host):
             return Decision(True, "domain in allow_domains, URL from the conversation")
         if self.mode == "yolo":
             return Decision(True, "mode yolo")
-        note = "" if seen else "\n  (new URL: not typed by you nor in a tool result)"
+        note = "" if seen else "\n  (new URL: not typed by you nor returned by a web tool)"
         return self._ask((summary or f"{tool}: {url}") + note)
+
+    def _allowed_host(self, host: str) -> bool:
+        from xllama_remote.harness.web.provenance import host_key
+
+        return any(fnmatch.fnmatchcase(host, host_key(p)) for p in self.allow_web)
+
+    def check_redirect(self, tool: str, from_url: str, to_url: str) -> Decision:
+        """A redirect inside one web_fetch: same host, or a host the user allowed.
+
+        Otherwise it asks, because an open redirect on an allowed site would
+        carry the URL (and anything the model put in it) to any host."""
+        host, before = _web_host(to_url), _web_host(from_url)
+        if host is None:
+            return Decision(False, f"redirect to a non-http(s) URL: {to_url!r}")
+        denied = self._denied_by_pattern(tool, host)
+        if denied:
+            return Decision(False, denied)
+        if host == before or self._allowed_host(host):
+            return Decision(True, "same host or in allow_domains")
+        if self.mode == "yolo":
+            return Decision(True, "mode yolo")
+        return self._ask(f"{tool}: {before} redirects to {to_url}")
 
     def _ask(self, summary: str) -> Decision:
         if self.ask is None:

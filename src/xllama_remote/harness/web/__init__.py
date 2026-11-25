@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from xllama_remote.harness.tools.registry import WEB_TOOLS
 from xllama_remote.harness.web.fetch import Fetcher
 from xllama_remote.harness.web.provenance import UrlLedger
 from xllama_remote.harness.web.search import SearchProvider
@@ -30,15 +31,19 @@ class Web:
         """A new user turn: every user message so far is a source of typed URLs."""
         from xllama_remote.harness.compaction import SUMMARY_PREFIX
 
+        calls: dict[str, str] = {}  # tool_call_id → tool name
         for message in history:
+            for call in message.get("tool_calls") or []:
+                calls[str(call.get("id"))] = str(call.get("function", {}).get("name"))
             content, role = message.get("content"), message.get("role")
             if not isinstance(content, str):
                 continue
-            # The model's own words never vouch for a URL; a /compact summary is
-            # model-written too, so its message counts as a tool result.
+            # The model's own words never vouch for a URL, nor does a /compact
+            # summary (model-written), nor a non-web tool result (it echoes the
+            # model's arguments). Results of web_search/web_fetch do.
             if role == "user" and not content.startswith(SUMMARY_PREFIX):
                 self.urls.note(content, "user")
-            elif role in ("user", "tool"):
+            elif role == "tool" and calls.get(str(message.get("tool_call_id"))) in WEB_TOOLS:
                 self.urls.note(content, "tool")
         self.urls.note(task, "user")
         self.task = task

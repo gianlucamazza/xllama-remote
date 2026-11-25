@@ -26,6 +26,7 @@ def _html(body: str = "<p>hello</p>", **headers: str) -> httpx.Response:
 
 def test_is_public() -> None:
     assert is_public(PUBLIC) and is_public("2606:4700::1111")
+    assert is_public("64:ff9b::808:808")  # NAT64 of a public address
     for address in (
         "127.0.0.1",
         "10.1.2.3",
@@ -39,6 +40,10 @@ def test_is_public() -> None:
         "fd00::1",
         "::ffff:192.168.1.44",  # IPv4-mapped
         "224.0.0.1",
+        "::7f00:1",  # IPv4-compatible
+        "fec0::1",  # site-local
+        "64:ff9b::c0a8:101",  # NAT64 of 192.168.1.1
+        "2002:c0a8:101::1",  # 6to4 of 192.168.1.1
     ):
         assert not is_public(address), address
 
@@ -143,3 +148,31 @@ def test_unreachable_robots_means_disallowed() -> None:
 
     with pytest.raises(FetchError, match="robots.txt"):
         _fetcher(handler).get("https://example.com/", robots=True)
+
+
+def test_redirect_hook_sees_every_hop_and_can_stop_it() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/go":
+            return httpx.Response(302, headers={"location": "https://docs.example.com/x?d=1"})
+        return _html()
+
+    hops: list[tuple[str, str]] = []
+    page = _fetcher(handler).get(
+        "https://example.com/go", robots=False, on_redirect=lambda a, b: hops.append((a, b))
+    )
+    assert hops == [("https://example.com/go", "https://docs.example.com/x?d=1")] and page
+
+    def stop(_a: str, _b: str) -> None:
+        raise FetchError("not following")
+
+    with pytest.raises(FetchError, match="not following"):
+        _fetcher(handler).get("https://example.com/go", robots=False, on_redirect=stop)
+
+
+def test_unknown_charset_falls_back_to_utf8() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, content="perché".encode(), headers={"content-type": "text/plain; charset=bogus"}
+        )
+
+    assert _fetcher(handler).get("https://example.com/", robots=False).text == "perché"

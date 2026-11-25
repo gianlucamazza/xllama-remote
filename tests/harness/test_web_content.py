@@ -150,15 +150,38 @@ def test_web_begin_trusts_only_user_and_tool_text() -> None:
         [
             {"role": "user", "content": "earlier https://typed.org/"},
             {"role": "assistant", "content": "I made up https://invented.org/"},
-            {"role": "tool", "content": "result https://found.org/"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {"id": "s1", "function": {"name": "web_search"}},
+                    {"id": "r1", "function": {"name": "read_file"}},
+                ],
+            },
+            {"role": "tool", "tool_call_id": "s1", "content": "result https://found.org/"},
+            {
+                "role": "tool",
+                "tool_call_id": "r1",
+                "content": "https://echoed.org/?q=x is not a file",
+            },
             {"role": "user", "content": SUMMARY_PREFIX + "it said https://summary.org/\n\nok"},
         ],
     )
     assert web.urls.source("https://task.org/") == "user" and web.task.startswith("now read")
     assert web.urls.source("https://typed.org/") == "user"
     assert web.urls.source("https://found.org/") == "tool"
-    assert web.urls.source("https://summary.org/") == "tool"
+    assert web.urls.source("https://summary.org/") is None  # a summary is model-written
     assert web.urls.source("https://invented.org/") is None
+    assert web.urls.source("https://echoed.org/?q=x") is None  # read_file echoes arguments
+
+
+def test_text_that_only_looks_like_a_url_is_skipped() -> None:
+    ledger = UrlLedger()
+    ledger.note("broken http://[::1 and fine https://ok.org/", "user")  # must not raise
+    assert ledger.source("https://ok.org/") == "user" and ledger.source("http://[::1") is None
+    assert normalize("http://[::1") is None
+    idna = "évil".encode("idna").decode()
+    assert normalize("https://Évil.COM./a") == f"https://{idna}.com/a"
 
 
 def test_settings() -> None:
