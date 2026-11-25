@@ -71,10 +71,12 @@ def _builtin() -> dict[str, Tool]:
 
 PROFILES: dict[str, tuple[str, ...]] = {
     "none": (),
-    "read": ("read_file", "list_dir", "grep"),
-    "edit": ("read_file", "list_dir", "grep", "write_file", "edit_file"),
-    "shell": ("read_file", "list_dir", "run_shell"),
-    "all": ("read_file", "list_dir", "grep", "write_file", "edit_file", "run_shell"),
+    # Order matters to small models: with read_file before list_dir,
+    # lfm25-1.2b stopped calling list_dir for "which files are here?".
+    "read": ("list_dir", "read_file", "grep"),
+    "edit": ("list_dir", "read_file", "grep", "write_file", "edit_file"),
+    "shell": ("list_dir", "read_file", "run_shell"),
+    "all": ("list_dir", "read_file", "grep", "write_file", "edit_file", "run_shell"),
 }
 
 

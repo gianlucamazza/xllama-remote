@@ -77,7 +77,7 @@ def test_tool_call_then_final_answer(tmp_path: Path) -> None:
     assert "the answer is 42" in tool_msg["content"]
     assert second[0]["role"] == "system"
     assert sent[0]["tool_choice"] == "auto"
-    assert {t["function"]["name"] for t in sent[0]["tools"]} == {"read_file", "list_dir", "grep"}
+    assert [t["function"]["name"] for t in sent[0]["tools"]] == ["list_dir", "read_file", "grep"]
     assert sent[0]["temperature"] == 0.1
 
 
@@ -221,3 +221,27 @@ def test_max_steps(tmp_path: Path) -> None:
     )
     result = _agent(tmp_path, max_steps=4).run("search forever")
     assert result.stopped == "max_steps"
+
+
+@respx.mock
+def test_claimed_action_without_tool_call_is_retried_fresh_and_required(tmp_path: Path) -> None:
+    sent: list[dict[str, Any]] = []
+    replies = iter(
+        [
+            _text("Ho controllato la cartella e ci sono tre file."),
+            _call("list_dir", {}),
+            _text("ok"),
+        ]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return next(replies)
+
+    respx.post(CHAT_URL).mock(side_effect=handler)
+    history = [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao!"}]
+    result = _agent(tmp_path).run("quali file ci sono?", history=history)
+    assert result.stopped == "done"
+    assert sent[1]["tool_choice"] == "required"
+    assert [m["role"] for m in sent[1]["messages"]] == ["system", "user"]
+    assert any(m["role"] == "tool" for m in result.messages)

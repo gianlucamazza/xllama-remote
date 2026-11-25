@@ -57,7 +57,8 @@ def list_dir(args: dict[str, Any], ctx: ToolContext) -> str:
     names = [p.name + ("/" if p.is_dir() else "") for p in entries[:MAX_ENTRIES]]
     if len(entries) > MAX_ENTRIES:
         names.append(f"[{len(entries) - MAX_ENTRIES} more]")
-    return "\n".join(names) or "(empty directory)"
+    header = f"Directory: {path}"
+    return header + "\n" + ("\n".join(names) or "(empty directory)")
 
 
 def grep(args: dict[str, Any], ctx: ToolContext) -> str:

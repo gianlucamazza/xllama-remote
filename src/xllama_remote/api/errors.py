@@ -134,8 +134,10 @@ def map_error_payload(payload: object, *, status_code: int | None = None) -> Xlr
     if "is not on this console" in lowered:
         detail = message if "xlr models" in message else f"{message}\n{MODEL_MISSING_HINT}"
         return ModelNotFoundError(detail)
-    if status_code == 404:
+    if status_code == 404 and lowered in ("no such endpoint", "request failed", "http 404"):
         return EndpointNotFoundError(f"{message}\n{ENDPOINT_MISSING_HINT}")
+    if status_code == 404 and "catalogue" in lowered:
+        return ModelNotFoundError(f"{message}. Catalogue ids: `xlr model show ID`, `xlr model ls`.")
     if code == "context_length_exceeded" or lowered.startswith("prompt too long"):
         return ContextLengthError(message, status_code=status_code, code=code, param=param)
     return ApiError(message, status_code=status_code, code=code, param=param)

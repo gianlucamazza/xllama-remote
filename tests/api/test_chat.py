@@ -89,14 +89,15 @@ def test_message_content_from_completion() -> None:
 def test_chat_non_stream(runner: CliRunner, configured_env: str) -> None:
     def _check(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
-        assert body["messages"] == [{"role": "user", "content": "Say hi"}]
+        assert body["messages"][0]["role"] == "system"
+        assert body["messages"][1:] == [{"role": "user", "content": "Say hi"}]
         assert body["max_tokens"] == 512
         assert body["stream"] is False
         assert "model" not in body
         return httpx.Response(200, json=COMPLETION)
 
     respx.post(CHAT_URL).mock(side_effect=_check)
-    result = runner.invoke(app, ["chat", "Say hi"], catch_exceptions=False)
+    result = runner.invoke(app, ["run", "-t", "none", "Say hi"], catch_exceptions=False)
     assert result.exit_code == 0
     assert "Hello from the console." in result.output
 
@@ -137,7 +138,7 @@ def test_chat_sse_stream(runner: CliRunner, configured_env: str) -> None:
         )
 
     respx.post(CHAT_URL).mock(side_effect=_check)
-    result = runner.invoke(app, ["chat", "--stream", "Count"], catch_exceptions=False)
+    result = runner.invoke(app, ["run", "-t", "none", "--stream", "Count"], catch_exceptions=False)
     assert result.exit_code == 0
     assert "Hello!" in result.output
 
@@ -174,7 +175,7 @@ def test_chat_stream_without_done_is_an_error(runner: CliRunner, configured_env:
             content=sse_body("Hel", "lo", done=False),
         )
     )
-    result = runner.invoke(app, ["chat", "--stream", "Count"], catch_exceptions=False)
+    result = runner.invoke(app, ["run", "-t", "none", "--stream", "Count"], catch_exceptions=False)
     assert result.exit_code != 0
     text = cli_output(result)
     assert STREAM_CLOSED_WITHOUT_DONE in text or "data: [DONE]" in text

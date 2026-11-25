@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT
-"""Interactive multi-turn chat, with an optional agent mode.
+"""Interactive multi-turn session. ``/tools none`` is plain chat; any other
+profile lets the model use tools on this PC.
 
 Every turn is still one HTTP request with the whole (fitted) history: the
 server is stateless. Slash commands are handled locally.
@@ -9,14 +10,18 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, TextIO
 
 from xllama_remote.api import catalog
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import XlrError
-from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.agent import Agent, chat_system
 from xllama_remote.harness.context import fit, plain_messages, reply_reserve
+from xllama_remote.harness.language import detect
+from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.sessions import Session
+from xllama_remote.harness.tool_select import select
 from xllama_remote.harness.tools import PROFILES
 
 Message = dict[str, Any]
@@ -24,9 +29,9 @@ Message = dict[str, Any]
 HELP = """\
 /help              this list
 /model ID          switch model
-/tools PROFILE     agent tools: none, read, edit, shell, all
-/agent on|off      run tools on the PC for each turn
+/tools PROFILE     none (plain chat), read, edit, shell, all
 /compact           shrink the history to fit the model context
+/thinking on|off   show the reasoning of thinking models (hidden by default)
 /clear             forget the conversation
 /exit              quit (Ctrl-D works too)"""
 
@@ -35,9 +40,16 @@ HELP = """\
 class ReplState:
     model: str | None
     tools: str = "read"
-    agent: bool = False
     max_tokens: int = 512
     history: list[Message] = field(default_factory=list)
+    language: str | None = None
+    cwd: Path | None = None
+    used_tools_last_turn: bool = False
+    show_thinking: bool = False
+
+    @property
+    def agent(self) -> bool:
+        return self.tools != "none"
 
 
 class Repl:
@@ -109,9 +121,9 @@ class Repl:
         elif cmd == "/tools" and arg in PROFILES:
             st.tools = arg
             self._say(f"tools: {arg}", to_err=True)
-        elif cmd == "/agent" and arg in ("on", "off"):
-            st.agent = arg == "on"
-            self._say(f"agent: {arg}", to_err=True)
+        elif cmd == "/thinking" and arg in ("on", "off"):
+            st.show_thinking = arg == "on"
+            self._say(f"thinking: {'shown' if st.show_thinking else 'hidden'}", to_err=True)
         elif cmd == "/clear":
             st.history = []
             if self.session:
@@ -134,28 +146,55 @@ class Repl:
 
     def _turn(self, line: str) -> None:
         st = self.state
+        st.language = detect(line) or st.language
+        tools: list[Any] = []
+        agent: Agent | None = None
         if st.agent:
-            result = self.agent_factory(st).run(line, history=st.history)
+            agent = self.agent_factory(st)
+            tools = select(agent.tools, line, keep_if_recent=st.used_tools_last_turn)
+        if agent is not None and tools:
+            agent.tools = tools
+            result = agent.run(line, history=st.history, language=st.language)
             st.history = result.messages
+            st.used_tools_last_turn = any(m.get("role") == "tool" for m in result.new_messages)
             self._persist(result.new_messages)
             self._say(result.final)
             return
+        st.used_tools_last_turn = False
         user = {"role": "user", "content": line}
+        prior = [m for m in plain_messages(st.history) if m["role"] != "system"]
         messages = fit(
-            plain_messages(st.history) + [user],
+            [chat_system(st.language, st.cwd), *prior, user],
             n_ctx=catalog.n_ctx(st.model),
             reserve=reply_reserve(st.max_tokens),
         )
         pieces: list[str] = []
         finish = None
+        splitter = ThinkSplitter()
+        noted = False
+
+        def show(parts: list[tuple[bool, str]]) -> None:
+            nonlocal noted
+            for thinking, text in parts:
+                if thinking:
+                    if st.show_thinking:
+                        self.err.write(text)
+                        self.err.flush()
+                    elif not noted:
+                        self._say("(thinking…)", to_err=True)
+                        noted = True
+                    continue
+                pieces.append(text)
+                self.out.write(text)
+                self.out.flush()
+
         for event in self.client.stream(messages, model=st.model, max_tokens=st.max_tokens):
             if event.text:
-                pieces.append(event.text)
-                self.out.write(event.text)
-                self.out.flush()
+                show(splitter.feed(event.text))
             finish = event.finish_reason or finish
+        show(splitter.flush())
         self.out.write("\n")
-        reply = {"role": "assistant", "content": "".join(pieces)}
+        reply = {"role": "assistant", "content": "".join(pieces).strip()}
         st.history += [user, reply]
         self._persist([user, reply])
         if finish == "length":

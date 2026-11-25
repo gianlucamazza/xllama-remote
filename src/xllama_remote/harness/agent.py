@@ -15,6 +15,7 @@ budget for ``param=messages``).
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,21 +24,42 @@ from typing import Any, Literal
 from xllama_remote.api import catalog
 from xllama_remote.api.client import Completion, ToolCall, XllamaClient
 from xllama_remote.api.errors import ContextLengthError
-from xllama_remote.harness.context import fit, reply_reserve, truncate_text
+from xllama_remote.harness.context import fit, plain_messages, reply_reserve, truncate_text
 from xllama_remote.harness.hooks import HookSpec
 from xllama_remote.harness.hooks import run as run_hooks
+from xllama_remote.harness.language import instruction
 from xllama_remote.harness.permissions import Permissions
+from xllama_remote.harness.reasoning import strip as strip_reasoning
 from xllama_remote.harness.tools import Tool, ToolContext, ToolError
 
 Message = dict[str, Any]
 Stopped = Literal["done", "max_steps", "doom_loop", "error"]
-EventKind = Literal["tool_call", "tool_result", "denied", "retry", "warning", "final"]
+EventKind = Literal["tool_call", "tool_result", "denied", "retry", "warning", "info", "final"]
 
+# Measured on the console (lfm25-1.2b-instruct, Italian prompts, 2026-11-25):
+# this wording called list_dir in 6/8 cases; adding the absolute cwd or "you
+# can use the tools to look at files" dropped that to 0–4/8. The cwd is given
+# to the model through tool results (list_dir prints it) instead.
 SYSTEM_PROMPT = (
-    "You are xlr, an assistant that can use tools on the user's computer. "
-    "Working directory: {cwd}. Use a tool only when you need it, one call at a "
-    "time, with paths relative to the working directory. When you have the "
-    "answer, reply in plain text without calling a tool."
+    "You are xlr, a helpful assistant. Use tools only when the request needs files or "
+    "commands; otherwise just answer. Never claim you looked at files unless a tool "
+    "returned them."
+)
+CHAT_PROMPT = "You are xlr, a helpful assistant."
+
+
+def chat_system(language: str | None, cwd: Path | None = None) -> Message:
+    """System message for the plain chat path (no tools offered)."""
+    text = CHAT_PROMPT + (f" Current directory: {cwd}." if cwd else "")
+    return {"role": "system", "content": text + instruction(language)}
+
+
+# "I checked the folder…" with no tool call: the model invented the action.
+CLAIMED_ACTION = re.compile(
+    r"\b(ho (controllato|elencato|letto|verificato|guardato|trovato|aperto)|"
+    r"i (have )?(checked|looked|listed|read|opened|found)|here are the files|"
+    r"ecco (i|l'elenco dei) file)",
+    re.IGNORECASE,
 )
 DOOM_REPEATS = 3  # identical consecutive calls
 MAX_REPAIRS = 2
@@ -57,6 +79,7 @@ class AgentResult:
     stopped: Stopped
     messages: list[Message]
     new_messages: list[Message] = field(default_factory=list)
+    usage: dict[str, int] = field(default_factory=dict)
 
 
 class Agent:
@@ -81,17 +104,25 @@ class Agent:
         self.hooks = hooks or []
         self.max_steps = max_steps
         self.temperature = temperature
-        self.max_tokens = max_tokens
+        # Reasoning models spend tokens thinking before the call or answer.
+        self.max_tokens = (
+            max(max_tokens, catalog.MIN_REASONING_TOKENS)
+            if catalog.reasoning(model)
+            else max_tokens
+        )
         self.n_ctx = n_ctx or catalog.n_ctx(model)
         self.on_event = on_event or (lambda _e: None)
 
-    def system_message(self) -> Message:
-        return {"role": "system", "content": SYSTEM_PROMPT.format(cwd=self.permissions.cwd)}
+    def system_message(self, language: str | None = None) -> Message:
+        text = SYSTEM_PROMPT + instruction(language)
+        return {"role": "system", "content": text}
 
     def _emit(self, kind: EventKind, message: str, **data: Any) -> None:
         self.on_event(AgentEvent(kind, message, data))
 
-    def _turn(self, messages: list[Message], tools: list[Tool], n_ctx: int) -> Completion:
+    def _turn(
+        self, messages: list[Message], tools: list[Tool], n_ctx: int, tool_choice: str = "auto"
+    ) -> Completion:
         schemas = [t.schema() for t in tools]
         fitted = self._fitted(messages, tools, n_ctx)
         return self.client.complete(
@@ -100,26 +131,33 @@ class Agent:
             max_tokens=self.max_tokens,
             temperature=self.temperature,
             tools=schemas or None,
-            tool_choice="auto" if schemas else None,
+            tool_choice=tool_choice if schemas else None,
         )
 
-    def run(self, task: str, history: list[Message] | None = None) -> AgentResult:
+    def run(
+        self, task: str, history: list[Message] | None = None, *, language: str | None = None
+    ) -> AgentResult:
         """Run one task. ``history`` is not modified; ``result.messages`` is the
         full transcript and ``result.new_messages`` what this run added (to
         persist), so a failure mid-run leaves the caller's history intact."""
         base = list(history or [])
         added: list[Message] = []
-        if not base or base[0].get("role") != "system":
-            added.append(self.system_message())
-            base.insert(0, added[0])
+        system = self.system_message(language)
+        if base and base[0].get("role") == "system":
+            base[0] = system  # refreshed each run: cwd and language may change
+        else:
+            added.append(system)
+            base.insert(0, system)
         messages = base
 
         def push(message: Message) -> None:
             messages.append(message)
             added.append(message)
 
+        usage: dict[str, int] = {}
+
         def result(final: str, step: int, stopped: Stopped) -> AgentResult:
-            return AgentResult(final, step, stopped, messages, added)
+            return AgentResult(final, step, stopped, messages, added, usage)
 
         push({"role": "user", "content": task})
         tools = list(self.tools)
@@ -128,6 +166,7 @@ class Agent:
         repeats = 0
         repairs = 0
         ctx_retries = 0
+        retried_claim = False
         step = 0
         while step < self.max_steps:
             step += 1
@@ -152,11 +191,28 @@ class Agent:
                 step -= 1
                 continue
 
-            push(done.as_message())
+            for name, value in done.usage.items():
+                usage[name] = usage.get(name, 0) + value
+            if (
+                not done.tool_calls
+                and tools
+                and not retried_claim
+                and CLAIMED_ACTION.search(done.content or "")
+            ):
+                # Retry once from a clean context with a required call: in the
+                # console tests a fresh request calls the tool far more often.
+                retried_claim = True
+                self._emit("retry", "the reply claimed an action without a tool call; retrying")
+                fresh = [messages[0], *[m for m in messages[1:] if m is messages[-1]]]
+                done = self._turn(fresh, tools, n_ctx, tool_choice="required")
+            message = done.as_message()
+            if isinstance(message.get("content"), str):
+                message["content"] = strip_reasoning(message["content"]) or None
+            push(message)
             if not done.tool_calls:
                 if done.finish_reason == "length":
                     self._emit("warning", "reply hit max_tokens and may be cut off")
-                final = done.content or ""
+                final = strip_reasoning(done.content or "")
                 self._emit("final", final)
                 return result(final, step, "done")
 
@@ -194,6 +250,8 @@ class Agent:
 
     def _fitted(self, messages: list[Message], tools: list[Tool], n_ctx: int) -> list[Message]:
         schemas = [t.schema() for t in tools]
+        if not schemas:  # plain path: the server rejects tool turns there
+            messages = plain_messages(messages)
         return fit(
             messages, n_ctx=n_ctx, reserve=reply_reserve(self.max_tokens), tools=schemas or None
         )

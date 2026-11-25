@@ -58,7 +58,7 @@ def test_map_connect_error() -> None:
 @respx.mock
 def test_cli_connection_refused(runner: CliRunner, configured_env: str) -> None:
     respx.get(MODELS_URL).mock(side_effect=httpx.ConnectError("Connection refused"))
-    result = runner.invoke(app, ["models"], catch_exceptions=False)
+    result = runner.invoke(app, ["model", "ls"], catch_exceptions=False)
     assert result.exit_code == 3
     text = cli_output(result)
     assert "foreground" in text.lower()
@@ -68,7 +68,7 @@ def test_cli_connection_refused(runner: CliRunner, configured_env: str) -> None:
 @respx.mock
 def test_cli_busy_503(runner: CliRunner, configured_env: str) -> None:
     respx.post(CHAT_URL).mock(return_value=httpx.Response(503, json=BUSY_JSON))
-    result = runner.invoke(app, ["chat", "ping"], catch_exceptions=False)
+    result = runner.invoke(app, ["run", "-t", "none", "ping"], catch_exceptions=False)
     assert result.exit_code == 4
     text = cli_output(result)
     assert "busy" in text.lower()
@@ -78,7 +78,9 @@ def test_cli_busy_503(runner: CliRunner, configured_env: str) -> None:
 @respx.mock
 def test_cli_model_missing_404(runner: CliRunner, configured_env: str) -> None:
     respx.post(CHAT_URL).mock(return_value=httpx.Response(404, json=MISSING_JSON))
-    result = runner.invoke(app, ["chat", "--model", "missing-id", "ping"], catch_exceptions=False)
+    result = runner.invoke(
+        app, ["run", "-t", "none", "--model", "missing-id", "ping"], catch_exceptions=False
+    )
     assert result.exit_code == 1
     text = cli_output(result)
     assert "missing-id" in text

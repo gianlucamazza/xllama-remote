@@ -77,7 +77,7 @@ def test_cli_config_show_and_set(runner: CliRunner, isolated_config: Path) -> No
     assert "No LAN API base URL" in cli_output(missing)
 
     saved = runner.invoke(
-        app, ["config", "--set", "http://xbox.invalid:11434"], catch_exceptions=False
+        app, ["config", "set", "http://xbox.invalid:11434"], catch_exceptions=False
     )
     assert saved.exit_code == 0
     assert "http://xbox.invalid:11434/v1" in saved.output

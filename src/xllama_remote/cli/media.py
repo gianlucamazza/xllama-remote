@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Model download, embeddings, images, preferences and training status."""
+"""Embeddings, images and on-device training (status, preference samples)."""
 
 from __future__ import annotations
 
@@ -8,58 +8,19 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
-from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TransferSpeedColumn
 
 from xllama_remote.api.errors import XlrError
-from xllama_remote.cli.common import fail, read_prompt, state
-from xllama_remote.cli.core import JsonOpt
+from xllama_remote.cli.common import JsonOpt, fail, read_prompt, state
 from xllama_remote.ui import output
 
-train_app = typer.Typer(help="On-device training status.", no_args_is_help=True)
+train_app = typer.Typer(help="On-device training.", no_args_is_help=True)
 
 
 def register(app: typer.Typer) -> None:
-    app.command()(pull)
     app.command()(embed)
     app.command()(image)
-    app.command(name="prefs")(prefs)
+    train_app.command(name="prefs")(prefs)
     app.add_typer(train_app, name="train")
-
-
-def pull(
-    ctx: typer.Context,
-    model: Annotated[str, typer.Argument(help="Catalogue id or alias, e.g. lfm25-350m.")],
-    as_json: Annotated[bool, typer.Option("--json", help="Print NDJSON progress.")] = False,
-) -> None:
-    """Download a model from the built-in catalogue onto the console, then load it."""
-    st = state(ctx)
-    try:
-        with st.client() as client:
-            if as_json:
-                for record in client.pull(model):
-                    output.emit_jsonl(record)
-                return
-            with Progress(
-                TextColumn("{task.description}"),
-                BarColumn(),
-                DownloadColumn(),
-                TransferSpeedColumn(),
-                console=output.err(),
-                transient=True,
-            ) as bar:
-                task = bar.add_task(model, total=None)
-                last = ""
-                for record in client.pull(model):
-                    status = str(record.get("status", ""))
-                    total, done = record.get("total"), record.get("completed")
-                    if isinstance(total, int) and isinstance(done, int):
-                        bar.update(task, total=total, completed=done, description=status)
-                    elif status != last:
-                        bar.update(task, description=status)
-                    last = status
-    except XlrError as exc:
-        fail(exc)
-    output.out().print(f"{model}: {last}", markup=False)
 
 
 def embed(

@@ -196,3 +196,29 @@ def section(name: str, *, config_path: Path | None = None) -> dict[str, Any]:
 def hooks(*, config_path: Path | None = None) -> list[dict[str, Any]]:
     raw = load_file(config_path).get("hooks")
     return [h for h in raw if isinstance(h, dict)] if isinstance(raw, list) else []
+
+
+def profiles(*, config_path: Path | None = None) -> dict[str, dict[str, Any]]:
+    return _profiles(load_file(config_path))
+
+
+def use_profile(name: str, *, config_path: Path | None = None) -> Path:
+    """Make ``name`` the default profile."""
+    data = load_file(config_path)
+    if name not in _profiles(data):
+        known = ", ".join(sorted(_profiles(data))) or "none"
+        raise ConfigError(f"Unknown profile {name!r} (known: {known}).")
+    data["default_profile"] = name
+    return save_file(data, config_path)
+
+
+def remove_profile(name: str, *, config_path: Path | None = None) -> Path:
+    data = load_file(config_path)
+    found = _profiles(data)
+    if name not in found:
+        raise ConfigError(f"Unknown profile {name!r}.")
+    del found[name]
+    data["profiles"] = found
+    if data.get("default_profile") == name:
+        data.pop("default_profile")
+    return save_file(data, config_path)
