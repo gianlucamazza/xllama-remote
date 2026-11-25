@@ -84,6 +84,8 @@ A server that fails to start is reported and skipped. A stdio server gets the SD
 
 The server trims too; trimming here first keeps transcripts valid (no orphaned `tool` messages) and visible.
 
+The ladder fits the history around the reply budget (`reply_budget`: the requested `max_tokens`, at least 512 for reasoning models). After fitting, `request_budget` sets the `max_tokens` actually sent: for a reasoning model, everything the fitted prompt leaves in `n_ctx` (minus a 32-token margin for the estimate), because its thinking and its answer share one budget; other models keep the configured value. A reply cut at `max_tokens` with no text says that the budget went into reasoning, instead of printing nothing.
+
 The ladder loses whatever it drops. `/compact` in the REPL (`harness/compaction.py`, the Claude Code / Codex pattern) keeps it instead. It renders everything before the latest exchange, tool calls and results included, as one text transcript, cut from the oldest side to fit `n_ctx`. It sends that on the plain path and puts the reply at the start of the latest user message as `Summary of the earlier conversation: …`, so roles keep alternating. If nothing of the transcript fits the context, it refuses instead. The system message and the latest exchange stay as they are. When the history first stops fitting, the REPL says so once. `/compact trim` runs the ladder at half the context instead, with no request.
 
 ## Permission model

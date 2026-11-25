@@ -28,9 +28,14 @@ from xllama_remote.cli.common import (
     warn_language,
 )
 from xllama_remote.harness import environment
-from xllama_remote.harness.context import fit, reply_reserve
+from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
 from xllama_remote.harness.language import normalize
-from xllama_remote.harness.models import ModelProfile, reply_budget
+from xllama_remote.harness.models import (
+    ModelProfile,
+    empty_reply_note,
+    reply_budget,
+    request_budget,
+)
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.turn import chat_messages, offered_tools
 from xllama_remote.ui import output, render
@@ -122,6 +127,7 @@ def run(
             prof.n_ctx,
             language=language,
             cwd=cwd.resolve(),
+            reasoning=prof.reasoning,
         )
         return
     history = list(session.messages) if session else []
@@ -182,6 +188,7 @@ def _chat(
     *,
     language: str | None,
     cwd: Path,
+    reasoning: bool = False,
 ) -> None:
     # The system message and environment are rebuilt per request, never stored.
     built = chat_messages(
@@ -196,8 +203,11 @@ def _chat(
     user = built[-1]
     added: list[dict[str, Any]] = [user]
     messages = fit(built, n_ctx=n_ctx, reserve=reply_reserve(max_tokens))
-    opts: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "temperature": temperature}
     # max_tokens already went through reply_budget() in run().
+    max_tokens = request_budget(
+        max_tokens, reasoning=reasoning, n_ctx=n_ctx, prompt_tokens=estimate_tokens(messages)
+    )
+    opts: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "temperature": temperature}
     use_stream = fmt == "stream-json" or (
         fmt == "text" and (stream if stream is not None else output.is_tty())
     )
@@ -245,9 +255,12 @@ def _chat(
     }
     _emit_result(fmt, fields, printed=use_stream)
     if finish == "length":
-        output.err().print(
-            f"[yellow]note:[/] reply stopped at --max-tokens {max_tokens}; it may be cut off."
+        note = (
+            f"reply stopped at max_tokens {max_tokens} (--max-tokens); it may be cut off."
+            if content.strip()
+            else empty_reply_note(max_tokens, reasoning=reasoning)
         )
+        output.err().print(f"[yellow]note:[/] {note}", highlight=False)
     elif session and fmt == "text":
         output.err().print(f"[dim]session {session.id}[/]")
 
@@ -281,6 +294,7 @@ def launch_repl(
         prof = profile_for(chosen)
         rs.n_ctx, rs.max_tools = prof.n_ctx, prof.max_tools
         rs.max_tokens = reply_budget(rs.max_tokens, prof)
+        rs.reasoning = prof.reasoning
         rs.language = st.cfg().language
         warn_language(chosen, prof, rs.language)
 
@@ -293,7 +307,10 @@ def launch_repl(
                 mode=mode,
                 profile=profile_for(s.model),
                 max_tokens=s.max_tokens,
-                on_event=render.print_event,
+                # Reasoning is shown only after /thinking on, like on the chat path.
+                on_event=lambda e: (
+                    None if e.kind == "reasoning" and not s.show_thinking else render.print_event(e)
+                ),
                 extra_tools=hub.tools,
             )
 

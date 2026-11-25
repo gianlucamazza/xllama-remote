@@ -19,7 +19,7 @@ from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
 from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
 from xllama_remote.harness.language import NAMES, normalize
-from xllama_remote.harness.models import reply_budget
+from xllama_remote.harness.models import empty_reply_note, reply_budget, request_budget
 from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.sessions import Session
 from xllama_remote.harness.tools import PROFILES
@@ -50,6 +50,7 @@ class ReplState:
     max_tools: int = 6
     show_thinking: bool = False
     n_ctx: int = 2048
+    reasoning: bool = False  # the model thinks before answering (reply budget, notes)
     full_noted: bool = False  # "history no longer fits" said since the last compaction
 
     @property
@@ -128,6 +129,7 @@ class Repl:
                 prof = self.profile_for(arg)
                 st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
                 st.max_tokens = reply_budget(512, prof)
+                st.reasoning = prof.reasoning
             self._say(f"model: {arg}", to_err=True)
         elif cmd == "/tools" and arg in PROFILES:
             st.tools = arg
@@ -231,7 +233,13 @@ class Repl:
                 self.out.write(text)
                 self.out.flush()
 
-        for event in self.client.stream(messages, model=st.model, max_tokens=st.max_tokens):
+        budget = request_budget(
+            st.max_tokens,
+            reasoning=st.reasoning,
+            n_ctx=st.n_ctx,
+            prompt_tokens=estimate_tokens(messages),
+        )
+        for event in self.client.stream(messages, model=st.model, max_tokens=budget):
             if event.reasoning:
                 show([(True, event.reasoning)])
             if event.text:
@@ -243,4 +251,10 @@ class Repl:
         st.history += [user, reply]
         self._persist([user, reply])
         if finish == "length":
-            self._say("[reply hit max_tokens]", to_err=True)
+            text = reply["content"]
+            note = (
+                "[reply hit max_tokens]"
+                if text
+                else empty_reply_note(budget, reasoning=st.reasoning)
+            )
+            self._say(note, to_err=True)

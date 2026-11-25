@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Trust prompt in the home directory offers only once/no (it used to accept "always" and silently not save it).
 - Reasoning models got too few tokens on the plain chat path (empty replies); one `reply_budget` rule now covers agent, chat and evals.
 - `xlr model eval --compare` counted content-check failures as passes.
+- Reasoning models could still spend the whole 512-token reply on thinking and answer nothing (lfm25-8b-a1b on the console: 656 prompt tokens, 512 generated inside `<think>`, n_ctx 2048). Their reply budget is now what the fitted prompt leaves in `n_ctx`, on the agent, chat and REPL paths (live: 751 and 767 tokens, answered). An empty reply cut at `max_tokens` now says so instead of printing nothing, an empty answer is stored as `""` instead of `null`, and the agent path passes `reasoning_content` on, so `/thinking on` shows it there too.
 
 
 ### Added

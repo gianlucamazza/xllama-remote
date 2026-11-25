@@ -23,19 +23,32 @@ from typing import Any, Literal
 from xllama_remote.api.client import Completion, ToolCall, XllamaClient
 from xllama_remote.api.errors import ContextLengthError
 from xllama_remote.harness import environment
-from xllama_remote.harness.context import fit, plain_messages, reply_reserve, truncate_text
+from xllama_remote.harness.context import (
+    estimate_tokens,
+    fit,
+    plain_messages,
+    reply_reserve,
+    truncate_text,
+)
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT, Placement
 from xllama_remote.harness.hooks import HookSpec
 from xllama_remote.harness.hooks import run as run_hooks
 from xllama_remote.harness.language import Style, instruction
-from xllama_remote.harness.models import ModelProfile, reply_budget
+from xllama_remote.harness.models import (
+    ModelProfile,
+    empty_reply_note,
+    reply_budget,
+    request_budget,
+)
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.reasoning import strip as strip_reasoning
 from xllama_remote.harness.tools import Tool, ToolContext, ToolError
 
 Message = dict[str, Any]
 Stopped = Literal["done", "max_steps", "doom_loop", "error"]
-EventKind = Literal["tool_call", "tool_result", "denied", "retry", "warning", "info", "final"]
+EventKind = Literal[
+    "tool_call", "tool_result", "denied", "retry", "warning", "info", "reasoning", "final"
+]
 
 # Measured on the console (lfm25-1.2b-instruct, Italian prompts, 2026-11-25):
 # this wording called list_dir in 6/8 cases; adding the absolute cwd or "you
@@ -124,6 +137,8 @@ class Agent:
             temperature if temperature is not None else (profile.temperature if profile else None)
         )
         self.max_tokens = reply_budget(max_tokens, profile)
+        self.reasoning = bool(profile and profile.reasoning)
+        self.last_budget = self.max_tokens  # max_tokens of the latest request
         self.n_ctx = n_ctx or (profile.n_ctx if profile else DEFAULT_N_CTX)
         self.on_event = on_event or (lambda _e: None)
 
@@ -154,10 +169,16 @@ class Agent:
     ) -> Completion:
         schemas = [t.schema() for t in tools]
         fitted = self._with_environment(self._fitted(messages, tools, n_ctx))
+        self.last_budget = request_budget(
+            self.max_tokens,
+            reasoning=self.reasoning,
+            n_ctx=n_ctx,
+            prompt_tokens=estimate_tokens(fitted, schemas or None),
+        )
         return self.client.complete(
             fitted,
             model=self.model,
-            max_tokens=self.max_tokens,
+            max_tokens=self.last_budget,
             temperature=self.temperature,
             tools=schemas or None,
             tool_choice=tool_choice if schemas else None,
@@ -225,14 +246,22 @@ class Agent:
             if isinstance(message.get("content"), str) and not done.reasoning:
                 # Fallback for servers that do not separate reasoning yet.
                 message["content"] = strip_reasoning(message["content"]) or None
+            if done.reasoning:
+                self._emit("reasoning", done.reasoning)
             if done.reasoning and self.profile and self.profile.keep_reasoning:
                 # Some providers (DeepSeek with tools) require it back in history.
                 message["reasoning_content"] = done.reasoning
             push(message)
             if not done.tool_calls:
-                if done.finish_reason == "length":
-                    self._emit("warning", "reply hit max_tokens and may be cut off")
                 final = strip_reasoning(done.content or "")
+                message["content"] = message.get("content") or ""  # never a null text turn
+                if done.finish_reason == "length":
+                    self._emit(
+                        "warning",
+                        "reply hit max_tokens and may be cut off"
+                        if final
+                        else empty_reply_note(self.last_budget, reasoning=self.reasoning),
+                    )
                 self._emit("final", final)
                 return result(final, step, "done")
 
