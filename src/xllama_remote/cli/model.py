@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Annotated, Any
 
 import typer
@@ -134,38 +136,63 @@ def pull(
 def eval_cmd(
     ctx: typer.Context,
     model_id: Annotated[str | None, typer.Argument(metavar="[ID]", help="Default: active.")] = None,
-    prompt: Annotated[str, typer.Option("--prompt", help="default or strict.")] = "default",
+    variant: Annotated[str, typer.Option("--variant", help="Name stored with the report.")] = (
+        "base"
+    ),
+    save: Annotated[bool, typer.Option("--save", help="Store the report for comparisons.")] = False,
+    compare_to: Annotated[
+        Path | None, typer.Option("--compare", help="A saved report to compare against.")
+    ] = None,
+    only: Annotated[
+        str | None, typer.Option("--only", help="Run one category, e.g. irrelevance.")
+    ] = None,
     as_json: JsonOpt = False,
 ) -> None:
-    """Measure tool-use on this model: 11 fixed cases (IT/EN, with and without history)."""
+    """Measure tool use on a model with the fixed suite (single, irrelevance, multi-turn…)."""
     from xllama_remote.harness import evals
 
-    if prompt not in evals.PROMPTS:
-        fail(XlrError(f"--prompt must be one of {', '.join(evals.PROMPTS)}."))
     st = state(ctx)
     con = output.err()
+    cases = [c for c in evals.load_cases() if only in (None, c.category)]
 
     def show(r: evals.CaseResult) -> None:
-        if not as_json:
-            mark = "ok  " if r.ok else "FAIL"
-            got = r.got or "-"
-            con.print(
-                f"{mark} {r.case[:44]:44} expect={r.expect or '-':9} got={got:9} "
-                f"{r.seconds:5.1f}s {r.note}",
-                markup=False,
-            )
+        if as_json:
+            return
+        mark = "ok  " if r.ok else "FAIL"
+        want = "|".join(e or "-" for e in r.expect)
+        extra = f" lang={r.reply_lang}" if r.reply_lang else ""
+        extra += f" args={r.got_args}" if r.args_ok is False else ""
+        extra += f" error={r.error}" if r.error else ""
+        con.print(
+            f"{mark} {r.id:22} want={want:15} got={r.got or '-':10} {r.seconds:5.1f}s{extra}",
+            markup=False,
+        )
 
     try:
         with st.client() as client:
             model = st.model(model_id) or next(
                 (m.id for m in client.list_models() if m.active), None
             )
-            report = evals.run(client, model, prompt=prompt, on_result=show)
+            report = evals.run(client, model, variant=variant, cases=cases, on_result=show)
     except XlrError as exc:
         fail(exc)
+    data = report.as_dict()
+    if save:
+        data["saved_to"] = str(evals.save(report))
+    if compare_to:
+        data["compare"] = evals.compare(data, json.loads(compare_to.read_text(encoding="utf-8")))
     if as_json:
-        output.emit_json(report.as_dict())
-    else:
-        output.out().print(
-            f"{model} [{prompt}]: {report.passed}/{len(report.results)} passed", markup=False
-        )
+        output.emit_json(data)
+        return
+    summary = data["summary"]
+    out = output.out()
+    out.print(
+        f"{model} [{variant}] suite {report.suite}: {summary['passed']}/{summary['total']}",
+        markup=False,
+    )
+    for key in ("by_category", "text_instead_of_call", "language_match", "median_seconds"):
+        out.print(f"  {key}: {summary[key]}", markup=False)
+    if "compare" in data:
+        out.print(f"  vs baseline: {data['compare']}", markup=False)
+    if "saved_to" in data:
+        out.print(f"  saved: {data['saved_to']}", markup=False)
