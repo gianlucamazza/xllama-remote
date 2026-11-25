@@ -25,6 +25,7 @@ File format (``config.toml`` in the platform config dir)::
 
     [agent]                                     # optional harness settings
     allow_shell = ["git status*", "ls*"]
+    sandbox = "auto"                            # run_shell in bubblewrap: auto | bwrap | off
     deny = ["rm -rf*"]
 
     [[hooks]]

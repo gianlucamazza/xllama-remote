@@ -31,6 +31,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `harness/sessions` | Append-only JSONL conversations under the platform data dir |
 | `harness/permissions` | Decides each tool call; enforced in code, never in the prompt |
 | `harness/tools/` | `read_file`, `list_dir`, `grep`, `write_file`, `edit_file`, `run_shell`; profiles |
+| `harness/sandbox` | bubblewrap confinement for `run_shell` (Linux): no network, writes only in cwd |
 | `harness/hooks` | User shell commands around tool calls; exit 2 blocks |
 | `harness/agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |
 | `ui/repl` | Multi-turn chat with slash commands and an agent mode |
@@ -73,6 +74,8 @@ The server trims too; trimming here first keeps transcripts valid (no orphaned `
 ## Permission model
 
 Order: `deny` patterns (any mode) → path must resolve inside `--cwd` (symlinks resolved) → protected paths (`.git`, `.ssh`, `.aws`, `.gnupg`, `.env`, `.netrc`) never written; secret stores never read → reads allowed → writes ask (or `--accept-edits`) → shell asks unless it matches `allow_shell` without shell metacharacters (or `--yolo`). Without an interactive terminal, anything that would ask is denied.
+
+The permission engine decides whether a command runs; the sandbox (`harness/sandbox.py`, `[agent] sandbox = auto|bwrap|off`) limits what it reaches once it does. On Linux `run_shell` runs under bubblewrap, the same tool Claude Code and Flatpak use: `/` read-only, tmpfs over home, `/tmp` and `/run/user/<uid>`, cwd bound read-write on top, protected entries in cwd read-only and secret stores masked, `--unshare-all` (no network), `--die-with-parent`, `--new-session`, `--clearenv` with a short allowlist. `auto` probes once per process and falls back with a notice; `bwrap` makes `run_shell` fail instead.
 
 ## Exit codes
 

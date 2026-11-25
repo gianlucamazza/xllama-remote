@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.config import ResolvedConfig
 from xllama_remote.api.errors import ApiBusyError, EndpointNotFoundError, XlrError
+from xllama_remote.harness import sandbox
+from xllama_remote.harness.sandbox import SandboxMode
 
 
 @dataclass(frozen=True)
@@ -42,14 +44,31 @@ def _tcp(host: str, port: int, timeout: float) -> Check:
     return Check("tcp", True, f"{host}:{port} open in {(time.monotonic() - start) * 1000:.0f} ms")
 
 
+def sandbox_check(mode: SandboxMode, status: sandbox.Status | None = None) -> Check:
+    """How ``run_shell`` will be confined (local; no console needed)."""
+    if mode == "off":
+        return Check("sandbox", True, "off: shell commands run unconfined")
+    status = status or sandbox.probe()
+    if status.available:
+        return Check("sandbox", True, f"bubblewrap ({status.reason}): no network, cwd only")
+    hint = "Install bubblewrap, or allow unprivileged user namespaces."
+    if mode == "bwrap":
+        return Check("sandbox", False, status.reason, hint + " run_shell refuses to run.")
+    return Check("sandbox", True, f"unavailable, commands run unconfined: {status.reason}", hint)
+
+
 def run(
     cfg: ResolvedConfig,
     client_factory: Callable[[], XllamaClient],
     *,
     tcp_timeout: float = 3.0,
     probe: Callable[[str, int, float], Check] = _tcp,
+    sandbox_mode: SandboxMode = "auto",
 ) -> list[Check]:
-    checks = [Check("config", True, f"{cfg.base_url} (from {cfg.source})")]
+    checks = [
+        Check("config", True, f"{cfg.base_url} (from {cfg.source})"),
+        sandbox_check(sandbox_mode),
+    ]
     parts = urlsplit(cfg.base_url)
     host = parts.hostname or ""
     port = parts.port or (443 if parts.scheme == "https" else 80)

@@ -9,8 +9,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from xllama_remote.harness import sandbox
 from xllama_remote.harness.context import truncate_text
-from xllama_remote.harness.permissions import PathEscape
+from xllama_remote.harness.permissions import NO_READ_NAMES, NO_WRITE_NAMES, PathEscape
 from xllama_remote.harness.tools.registry import Tool, ToolContext, ToolError
 
 MAX_READ_LINES = 200
@@ -127,11 +128,26 @@ def edit_file(args: dict[str, Any], ctx: ToolContext) -> str:
 
 
 def run_shell(args: dict[str, Any], ctx: ToolContext) -> str:
+    perms = ctx.permissions
+    try:
+        confined = sandbox.active(perms.sandbox)
+    except sandbox.SandboxUnavailable as exc:
+        raise ToolError(str(exc)) from exc
+    cmd: str | list[str] = args["command"]
+    if confined:
+        cmd = sandbox.command(
+            args["command"],
+            perms.cwd,
+            protected_dirs=perms.protected_dirs,
+            no_write=NO_WRITE_NAMES,
+            no_read=NO_READ_NAMES,
+            exe=sandbox.probe().reason,
+        )
     try:
         proc = subprocess.run(
-            args["command"],
-            shell=True,
-            cwd=ctx.permissions.cwd,
+            cmd,
+            shell=not confined,
+            cwd=perms.cwd,
             capture_output=True,
             text=True,
             timeout=SHELL_TIMEOUT_S,

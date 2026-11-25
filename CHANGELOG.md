@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- OS sandbox for `run_shell` on Linux (`[agent] sandbox = "auto"|"bwrap"|"off"`): bubblewrap, no network, writes only in `--cwd`, home/`/tmp`/`/run/user` hidden, `.git` read-only and secret stores masked, cleared environment. `xlr doctor` reports it.
 - Tool retrieval eval: 23 `retrieval` cases (it/en/es/fr/de) whose tool is one of 12 MCP-style `extra_tools`, a `retrieval_recall` metric (expected tool among those offered, apart from the model's call) and `--variant extra-tools` (the 12 tools on every case).
 
 - `language = "system"` (OS locale, opt-in); `config show` prints backend and reply language.
