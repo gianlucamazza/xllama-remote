@@ -10,7 +10,6 @@ from typing import Annotated, Any
 
 import typer
 
-from xllama_remote.api import catalog
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import StreamTruncatedError, XlrError
 from xllama_remote.cli.common import (
@@ -27,6 +26,7 @@ from xllama_remote.cli.common import (
 )
 from xllama_remote.harness.agent import chat_system
 from xllama_remote.harness.context import fit, plain_messages, reply_reserve
+from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.tools import get_tools
 from xllama_remote.harness.turn import offered_tools, reply_language
@@ -95,13 +95,18 @@ def run(
     text = read_prompt(task)
     session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
     language = reply_language(text)
+    try:
+        with st.client() as probe:
+            model = st.pick_model(probe, model, session.model if session else None)
+            prof = st.model_profile(probe, model)
+    except XlrError as exc:
+        fail(exc)
     chosen = [] if tools == "none" else offered_tools(_profile(tools), text, follow_up=True)
     if not chosen:
-        model = st.model(model) or (session.model if session else None)
         auto = chat_system(language, cwd.resolve() if tools != "none" else None)["content"]
-        _chat(st, text, session, fmt, model, system or auto, stream, temperature, max_tokens)
+        temp = temperature if temperature is not None else prof.temperature
+        _chat(st, text, session, fmt, model, system or auto, stream, temp, max_tokens, prof.n_ctx)
         return
-    model = st.model(model) or (session.model if session else None) or catalog.DEFAULT_AGENT_MODEL
     history = list(session.messages) if session else []
     try:
         with st.client() as client:
@@ -111,6 +116,7 @@ def run(
                 tools=tools,
                 cwd=cwd,
                 mode=mode_for(accept_edits, yolo),
+                profile=prof,
                 max_steps=max_steps,
                 max_tokens=max_tokens,
                 on_event=render.event_printer(fmt),
@@ -154,6 +160,7 @@ def _chat(
     stream: bool | None,
     temperature: float | None,
     max_tokens: int,
+    n_ctx: int,
 ) -> None:
     # The system message is rebuilt per request (language, cwd), never stored.
     history = [
@@ -163,7 +170,7 @@ def _chat(
     added: list[dict[str, Any]] = [user]
     messages = fit(
         [{"role": "system", "content": system}, *history, user],
-        n_ctx=catalog.n_ctx(model),
+        n_ctx=n_ctx,
         reserve=reply_reserve(max_tokens),
     )
     opts: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "temperature": temperature}
@@ -234,23 +241,35 @@ def launch_repl(
 ) -> None:
     """Interactive session (``xlr`` with no command, or ``xlr sessions resume``)."""
     session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
-    rs = ReplState(model=st.model(model) or (session.model if session else None), tools=tools)
-    rs.cwd = cwd.resolve()
     mode = mode_for(accept_edits, False)
     with st.client() as client:
+        try:
+            chosen = st.pick_model(client, model, session.model if session else None)
+        except XlrError as exc:
+            fail(exc)
+
+        def profile_for(model_id: str | None) -> ModelProfile:
+            return st.model_profile(client, model_id)
+
+        rs = ReplState(model=chosen, tools=tools)
+        rs.cwd = cwd.resolve()
+        rs.n_ctx = profile_for(chosen).n_ctx
 
         def factory(s: ReplState) -> Any:
             return make_agent(
                 client,
-                model=s.model or catalog.DEFAULT_AGENT_MODEL,
+                model=s.model,
                 tools=s.tools,
                 cwd=cwd,
                 mode=mode,
+                profile=profile_for(s.model),
                 max_tokens=s.max_tokens,
                 on_event=render.print_event,
             )
 
-        _repl(client, rs, session, factory).run()
+        repl = _repl(client, rs, session, factory)
+        repl.profile_for = profile_for
+        repl.run()
     if session:
         output.err().print(
             f"[dim]session {session.id} (resume: xlr sessions resume {session.id})[/]"

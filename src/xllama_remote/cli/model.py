@@ -11,9 +11,9 @@ import typer
 from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TransferSpeedColumn
 
 from xllama_remote.api import catalog
-from xllama_remote.api.client import ModelInfo
+from xllama_remote.api.client import ModelInfo, XllamaClient
 from xllama_remote.api.errors import XlrError
-from xllama_remote.cli.common import JsonOpt, fail, state
+from xllama_remote.cli.common import JsonOpt, State, fail, state
 from xllama_remote.ui import output
 
 model_app = typer.Typer(help="Models on the console.", no_args_is_help=True)
@@ -28,33 +28,32 @@ def format_model_line(model: ModelInfo) -> str:
     return f"{model.id}  [active]" if model.active else model.id
 
 
-def _info(model_id: str, active: bool | None) -> dict[str, Any]:
-    entry = catalog.entry(model_id)
-    return {
-        "id": model_id,
-        "active": active,
-        "display": entry.display if entry else None,
-        "kind": entry.kind if entry else None,
-        "role": (entry.role or None) if entry else None,
-        "n_ctx": catalog.n_ctx(model_id),
-        "tools": catalog.tools_validated(model_id),
-    }
+def _info(st: State, client: XllamaClient, model_id: str, active: bool | None) -> dict[str, Any]:
+    prof = st.model_profile(client, model_id)
+    entry = catalog.entry(model_id) if st.backend(client) == "xllama" else None
+    data: dict[str, Any] = {"id": model_id, "active": active}
+    if entry:
+        data.update(display=entry.display, kind=entry.kind, role=entry.role or None)
+    data.update(prof.as_dict())
+    return data
 
 
 @model_app.command("ls")
 def ls(ctx: typer.Context, as_json: JsonOpt = False) -> None:
-    """List servable models; the loaded one is marked active."""
+    """List the backend's models; the loaded one is marked active."""
+    st = state(ctx)
     try:
-        with state(ctx).client() as client:
-            entries = client.list_models()
+        with st.client() as client:
+            entries = st.models(client)
+            data = [_info(st, client, m.id, m.active) for m in entries] if as_json else []
     except XlrError as exc:
         fail(exc)
     if as_json:
-        output.emit_json([_info(m.id, m.active) for m in entries])
+        output.emit_json(data)
         return
     con = output.out()
     if not entries:
-        con.print("No servable models on this console. Try: xlr model pull lfm25-350m")
+        con.print("No models on this backend.")
     for m in entries:
         con.print(format_model_line(m), markup=False, style="bold" if m.active else None)
 
@@ -65,25 +64,31 @@ def show(
     model_id: Annotated[str, typer.Argument(metavar="ID")],
     as_json: JsonOpt = False,
 ) -> None:
-    """Catalogue facts for one model, and whether it is on the console."""
+    """What xlr knows about a model, and where each fact comes from."""
+    st = state(ctx)
     try:
-        with state(ctx).client() as client:
-            entries = {m.id: m for m in client.list_models()}
+        with st.client() as client:
+            entries = {m.id: m for m in st.models(client)}
+            on_backend = model_id in entries
+            info = _info(st, client, model_id, entries[model_id].active if on_backend else None)
+            backend = st.backend(client)
     except XlrError as exc:
         fail(exc)
-    on_console = model_id in entries
-    info = _info(model_id, entries[model_id].active if on_console else None)
-    info["on_console"] = on_console
+    info["on_backend"] = on_backend
+    info["backend"] = backend
     if as_json:
         output.emit_json(info)
         return
     con = output.out()
-    con.print(f"{model_id}  {info['display'] or '(not in the catalogue)'}", markup=False)
-    con.print(f"  kind: {info['kind'] or '?'}  role: {info['role'] or 'chat'}", markup=False)
-    con.print(f"  context: {info['n_ctx']} tokens", markup=False)
-    con.print(f"  tool calls: {'validated' if info['tools'] else 'not validated'}", markup=False)
-    status = "active" if info["active"] else "on the console" if on_console else "not downloaded"
+    title = info.get("display") or ""
+    con.print(f"{model_id}  {title}  (backend: {backend})".rstrip(), markup=False)
+    status = "active" if info["active"] else "available" if on_backend else "not on this backend"
     con.print(f"  status: {status}", markup=False)
+    src = info["sources"]
+    for name in ("n_ctx", "tools", "reasoning", "languages", "temperature", "max_tools"):
+        value = info[name]
+        shown = ", ".join(value) if isinstance(value, list) else value
+        con.print(f"  {name}: {shown}  [{src.get(name, 'default')}]", markup=False)
 
 
 @model_app.command("pull")
@@ -92,7 +97,7 @@ def pull(
     model_id: Annotated[str, typer.Argument(metavar="ID", help="Catalogue id or alias.")],
     as_json: Annotated[bool, typer.Option("--json", help="Print NDJSON progress.")] = False,
 ) -> None:
-    """Download a catalogue model onto the console, then load it."""
+    """Download a catalogue model onto the console, then load it (xllama only)."""
     fixed = catalog.canonical(model_id)
     if fixed and fixed != model_id:
         output.err().print(f"using catalogue id {fixed} (ids are lowercase)", markup=False)
@@ -104,8 +109,10 @@ def pull(
             f"note: {model_id} is not in xlr's copy of the catalogue.{hint}", markup=False
         )
     last = ""
+    st = state(ctx)
     try:
-        with state(ctx).client() as client:
+        with st.client() as client:
+            st.require(client, "pull", "xlr model pull")
             if as_json:
                 for record in client.pull(model_id):
                     output.emit_jsonl(record)
@@ -170,10 +177,16 @@ def eval_cmd(
 
     try:
         with st.client() as client:
-            model = st.model(model_id) or next(
-                (m.id for m in client.list_models() if m.active), None
+            model = st.pick_model(client, model_id)
+            options = {"profile": st.model_profile(client, model)}
+            report = evals.run(
+                client,
+                model,
+                variant=variant,
+                cases=cases,
+                on_result=show,
+                agent_options=options,
             )
-            report = evals.run(client, model, variant=variant, cases=cases, on_result=show)
     except XlrError as exc:
         fail(exc)
     data = report.as_dict()

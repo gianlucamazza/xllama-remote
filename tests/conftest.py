@@ -32,6 +32,10 @@ def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
     monkeypatch.setattr("xllama_remote.api.config.config_file_path", lambda: path)
     monkeypatch.delenv("XLR_BASE_URL", raising=False)
     monkeypatch.delenv("XLR_PROFILE", raising=False)
+    monkeypatch.delenv("XLR_MODEL", raising=False)
+    monkeypatch.delenv("XLR_API_KEY", raising=False)
+    monkeypatch.setenv("XLR_BACKEND", "xllama")
+    monkeypatch.setenv("XLR_OFFLINE", "1")  # never fetch models.dev in tests
     monkeypatch.setenv("XLR_WAIT", "0")  # no real backoff sleeps in tests
     monkeypatch.setattr(
         "xllama_remote.harness.sessions.default_root", lambda: tmp_path / "sessions"
@@ -42,4 +46,5 @@ def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
 @pytest.fixture
 def configured_env(monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setenv("XLR_BASE_URL", BASE_URL)
+    monkeypatch.setenv("XLR_MODEL", "lfm25-350m")
     return BASE_URL

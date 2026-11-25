@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
 
-from xllama_remote.api import catalog
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import XlrError
 from xllama_remote.harness.agent import Agent
@@ -45,6 +44,7 @@ class ReplState:
     cwd: Path | None = None
     used_tools_last_turn: bool = False
     show_thinking: bool = False
+    n_ctx: int = 2048
 
     @property
     def agent(self) -> bool:
@@ -70,6 +70,7 @@ class Repl:
         self.input_fn = input_fn
         self.out = out
         self.err = err
+        self.profile_for: Callable[[str | None], Any] | None = None
         if session:
             state.history = list(session.messages)
 
@@ -116,6 +117,8 @@ class Repl:
             self._say(HELP)
         elif cmd == "/model" and arg:
             st.model = arg
+            if self.profile_for is not None:
+                st.n_ctx = self.profile_for(arg).n_ctx
             self._say(f"model: {arg}", to_err=True)
         elif cmd == "/tools" and arg in PROFILES:
             st.tools = arg
@@ -132,7 +135,7 @@ class Repl:
             before = len(st.history)
             st.history = fit(
                 st.history,
-                n_ctx=catalog.n_ctx(st.model) // 2,
+                n_ctx=st.n_ctx // 2,
                 reserve=0,
                 keep_tool_results=1,
             )
@@ -163,7 +166,7 @@ class Repl:
         user = {"role": "user", "content": line}
         messages = fit(
             chat_messages(st.history, line, language=st.language, cwd=st.cwd),
-            n_ctx=catalog.n_ctx(st.model),
+            n_ctx=st.n_ctx,
             reserve=reply_reserve(st.max_tokens),
         )
         pieces: list[str] = []

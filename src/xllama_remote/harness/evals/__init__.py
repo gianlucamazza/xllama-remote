@@ -248,7 +248,9 @@ def _one(
                 reply = result.final
         else:
             messages = chat_messages(list(case.history), case.prompt, language=language, cwd=root)
-            done = client.complete(messages, model=model, max_tokens=256, temperature=0.1)
+            prof = agent_options.get("profile")
+            temp = prof.temperature if prof is not None else None
+            done = client.complete(messages, model=model, max_tokens=256, temperature=temp)
             reply = done.content or ""
     except Exception as exc:  # an eval records failures, it does not stop on them
         error = f"{exc.__class__.__name__}: {exc}"

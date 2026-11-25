@@ -21,13 +21,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from xllama_remote.api import catalog
 from xllama_remote.api.client import Completion, ToolCall, XllamaClient
 from xllama_remote.api.errors import ContextLengthError
 from xllama_remote.harness.context import fit, plain_messages, reply_reserve, truncate_text
 from xllama_remote.harness.hooks import HookSpec
 from xllama_remote.harness.hooks import run as run_hooks
 from xllama_remote.harness.language import instruction
+from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.reasoning import strip as strip_reasoning
 from xllama_remote.harness.tools import Tool, ToolContext, ToolError
@@ -61,6 +61,8 @@ CLAIMED_ACTION = re.compile(
     r"ecco (i|l'elenco dei) file)",
     re.IGNORECASE,
 )
+DEFAULT_N_CTX = 2048
+MIN_REASONING_TOKENS = 512
 DOOM_REPEATS = 3  # identical consecutive calls
 MAX_REPAIRS = 2
 
@@ -92,27 +94,31 @@ class Agent:
         model: str | None = None,
         hooks: list[HookSpec] | None = None,
         max_steps: int = 8,
-        temperature: float = 0.1,
+        temperature: float | None = None,
         max_tokens: int = 512,
         n_ctx: int | None = None,
         on_event: Callable[[AgentEvent], None] | None = None,
         system_prompt: str | None = None,
+        profile: ModelProfile | None = None,
     ) -> None:
-        self.system_prompt = system_prompt or SYSTEM_PROMPT
+        self.profile = profile
+        self.system_prompt = (
+            system_prompt or (profile.system_prompt if profile else None) or SYSTEM_PROMPT
+        )
         self.client = client
         self.tools = list(tools)
         self.permissions = permissions
         self.model = model
         self.hooks = hooks or []
         self.max_steps = max_steps
-        self.temperature = temperature
-        # Reasoning models spend tokens thinking before the call or answer.
-        self.max_tokens = (
-            max(max_tokens, catalog.MIN_REASONING_TOKENS)
-            if catalog.reasoning(model)
-            else max_tokens
+        # None = the backend's default; profiles carry model-card recommendations.
+        self.temperature = (
+            temperature if temperature is not None else (profile.temperature if profile else None)
         )
-        self.n_ctx = n_ctx or catalog.n_ctx(model)
+        # Reasoning models spend tokens thinking before the call or answer.
+        reasoning = bool(profile and profile.reasoning)
+        self.max_tokens = max(max_tokens, MIN_REASONING_TOKENS) if reasoning else max_tokens
+        self.n_ctx = n_ctx or (profile.n_ctx if profile else DEFAULT_N_CTX)
         self.on_event = on_event or (lambda _e: None)
 
     def system_message(self, language: str | None = None) -> Message:

@@ -102,17 +102,15 @@ def test_models_json_adds_catalogue_metadata(runner: CliRunner, configured_env: 
         return_value=httpx.Response(200, json={"data": [{"id": "phi4-mini", "active": True}]})
     )
     data = json.loads(runner.invoke(app, ["model", "ls", "--json"]).stdout)
-    assert data == [
-        {
-            "id": "phi4-mini",
-            "active": True,
-            "display": "Phi-4 mini",
-            "kind": "gguf",
-            "role": None,
-            "n_ctx": 4096,
-            "tools": False,
-        }
-    ]
+    assert len(data) == 1
+    row = data[0]
+    assert (row["id"], row["active"], row["display"], row["kind"]) == (
+        "phi4-mini",
+        True,
+        "Phi-4 mini",
+        "gguf",
+    )
+    assert row["n_ctx"] == 4096 and row["sources"]["n_ctx"] == "xllama"
 
 
 @respx.mock
@@ -175,9 +173,10 @@ def test_model_show_and_stream_json(runner: CliRunner, configured_env: str) -> N
         return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m", "active": True}]})
     )
     shown = json.loads(runner.invoke(app, ["model", "show", "lfm25-350m", "--json"]).stdout)
-    assert shown["on_console"] and shown["active"] and shown["tools"] and shown["n_ctx"] == 2048
+    assert shown["on_backend"] and shown["active"] and shown["tools"] and shown["n_ctx"] == 2048
+    assert shown["languages"][:2] == ["en", "ar"] and shown["temperature"] == 0.1
     missing = json.loads(runner.invoke(app, ["model", "show", "phi4-mini", "--json"]).stdout)
-    assert missing["on_console"] is False and missing["n_ctx"] == 4096
+    assert missing["on_backend"] is False and missing["n_ctx"] == 4096
     sse = (
         'data: {"choices":[{"delta":{"content":"he"}}]}\n\n'
         'data: {"choices":[{"delta":{"content":"y"}}]}\n\n'
@@ -216,7 +215,7 @@ def test_agent_command_json(runner: CliRunner, configured_env: str, tmp_path: Pa
     assert r.exit_code == 0, cli_output(r)
     data = json.loads(r.stdout)
     assert data["final"] == "There is a.txt." and data["stopped"] == "done"
-    assert data["model"] == "lfm25-1.2b-instruct"
+    assert data["model"] == "lfm25-350m"  # from XLR_MODEL; no default model in code
     assert any(m["role"] == "tool" and "a.txt" in m["content"] for m in data["messages"])
 
 

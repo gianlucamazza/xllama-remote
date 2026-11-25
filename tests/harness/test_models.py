@@ -1,0 +1,129 @@
+# SPDX-License-Identifier: MIT
+"""ModelProfile: per-field layers and backend metadata formats."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+
+from tests.conftest import BASE_URL
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.harness import models
+
+ORIGIN = "http://xbox.invalid:11434"
+DB = {
+    "openrouter": {
+        "models": {
+            "meta-llama/llama-3.1-8b-instruct": {
+                "limit": {"context": 131072},
+                "tool_call": True,
+                "reasoning": False,
+            }
+        }
+    }
+}
+
+
+def test_layers_override_backend_database_default() -> None:
+    prof = models.resolve(
+        "meta-llama/llama-3.1-8b-instruct",
+        backend="openai",
+        entry={"id": "x", "context_length": 32768},
+        overrides={"max_tools": 4},
+        database=DB,
+    )
+    assert prof.n_ctx == 32768 and prof.sources["n_ctx"] == "backend"
+    assert prof.tools is True and prof.sources["tools"] == "models.dev"
+    assert prof.max_tools == 4 and prof.sources["max_tools"] == "override"
+    assert prof.temperature is None and prof.sources["temperature"] == "default"
+
+
+def test_override_beats_everything_and_unknown_model_gets_defaults() -> None:
+    prof = models.resolve("x", backend="openai", overrides={"n_ctx": 999}, database=DB)
+    assert prof.n_ctx == 999 and prof.sources["n_ctx"] == "override"
+    bare = models.resolve("unknown-model", backend="openai", overrides={}, database={})
+    assert bare.n_ctx == 4096 and bare.sources["n_ctx"] == "default"
+
+
+def test_xllama_adapter_only_for_xllama_backend() -> None:
+    on_xllama = models.resolve("lfm25-1.2b-instruct", backend="xllama", overrides={})
+    assert on_xllama.sources["languages"] == "xllama" and on_xllama.covers("it") is False
+    assert on_xllama.covers("es") is True and on_xllama.temperature == 0.1
+    elsewhere = models.resolve("lfm25-1.2b-instruct", backend="openai", overrides={}, database={})
+    assert elsewhere.languages is None and elsewhere.covers("it") is None
+
+
+@pytest.mark.parametrize(
+    ("entry", "n_ctx", "tools"),
+    [
+        ({"id": "m", "max_model_len": 8192}, 8192, None),  # vLLM
+        ({"id": "m", "context_length": 65536, "supported_parameters": ["tools"]}, 65536, True),
+        (
+            {
+                "id": "m",
+                "loaded_context_length": 4096,
+                "capabilities": {"trained_for_tool_use": True},
+            },
+            4096,
+            True,
+        ),
+        ({"id": "m", "n_ctx": 2048, "capabilities": ["tools", "reasoning"]}, 2048, True),
+    ],
+)
+def test_models_entry_formats(entry: dict[str, object], n_ctx: int, tools: bool | None) -> None:
+    found = models.from_models_entry(entry)
+    assert found["n_ctx"] == n_ctx
+    assert found.get("tools") == tools
+
+
+@respx.mock
+def test_llamacpp_props_and_ollama_show_probes() -> None:
+    respx.get(f"{ORIGIN}/props").mock(
+        return_value=httpx.Response(200, json={"default_generation_settings": {"n_ctx": 8192}})
+    )
+    respx.post(f"{ORIGIN}/api/show").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "capabilities": ["completion", "tools", "thinking"],
+                "parameters": "num_ctx 16384",
+            },
+        )
+    )
+    with XllamaClient(BASE_URL) as client:
+        llama = models.resolve(
+            "q",
+            backend="openai",
+            client=client,
+            entry={"id": "q", "meta": {"n_ctx_train": 32768}},
+            overrides={},
+            database={},
+        )
+        ollama = models.resolve(
+            "qwen3:8b",
+            backend="openai",
+            client=client,
+            entry={"id": "qwen3:8b", "owned_by": "library"},
+            overrides={},
+            database={},
+        )
+    assert llama.n_ctx == 8192 and llama.sources["n_ctx"] == "backend"  # loaded, not trained
+    assert (ollama.n_ctx, ollama.tools, ollama.reasoning) == (16384, True, True)
+
+
+@respx.mock
+def test_models_dev_is_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("XLR_OFFLINE", raising=False)
+    monkeypatch.setattr(models, "_cache_path", lambda: tmp_path / "db.json")
+    route = respx.get(models.MODELS_DEV_URL).mock(return_value=httpx.Response(200, json=DB))
+    assert models.load_models_dev() == DB
+    assert models.load_models_dev() == DB
+    assert route.call_count == 1
+    assert json.loads((tmp_path / "db.json").read_text()) == DB
+    monkeypatch.setenv("XLR_OFFLINE", "1")
+    (tmp_path / "db.json").unlink()
+    assert models.load_models_dev() == {}

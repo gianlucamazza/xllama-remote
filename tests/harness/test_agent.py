@@ -78,7 +78,7 @@ def test_tool_call_then_final_answer(tmp_path: Path) -> None:
     assert second[0]["role"] == "system"
     assert sent[0]["tool_choice"] == "auto"
     assert [t["function"]["name"] for t in sent[0]["tools"]] == ["list_dir", "read_file", "grep"]
-    assert sent[0]["temperature"] == 0.1
+    assert "temperature" not in sent[0]  # no profile: the backend's default
 
 
 @respx.mock

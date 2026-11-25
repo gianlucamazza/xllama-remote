@@ -11,13 +11,16 @@ from typing import Annotated, Any, NoReturn
 
 import typer
 
-from xllama_remote.api import catalog
+from xllama_remote.api import backend as backend_mod
 from xllama_remote.api import config as cfgmod
-from xllama_remote.api.client import RetryPolicy, XllamaClient
+from xllama_remote.api.backend import Capability
+from xllama_remote.api.client import ModelInfo, RetryPolicy, XllamaClient
 from xllama_remote.api.config import ResolvedConfig
-from xllama_remote.api.errors import XlrError
+from xllama_remote.api.errors import ConfigError, XlrError
+from xllama_remote.harness import models as models_mod
 from xllama_remote.harness.agent import Agent, AgentEvent
 from xllama_remote.harness.hooks import HookSpec
+from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import Mode, Permissions
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.tools import get_tools
@@ -31,6 +34,9 @@ class State:
     wait_s: float = 30.0
     verbose: bool = False
     _cfg: ResolvedConfig | None = field(default=None, repr=False)
+    _backend: str | None = field(default=None, repr=False)
+    _models: list[ModelInfo] | None = field(default=None, repr=False)
+    _profiles: dict[str | None, ModelProfile] = field(default_factory=dict, repr=False)
 
     def cfg(self) -> ResolvedConfig:
         if self._cfg is None:
@@ -42,13 +48,67 @@ class State:
 
     def client(self) -> XllamaClient:
         def notice(attempt: int, delay: float) -> None:
-            output.err().print(f"console busy, retrying in {delay:.1f}s (#{attempt})…")
+            output.err().print(f"backend busy, retrying in {delay:.1f}s (#{attempt})…")
 
+        cfg = self.cfg()
         retry = RetryPolicy(enabled=self.wait_s > 0, budget_s=self.wait_s, on_retry=notice)
-        return XllamaClient(self.cfg().base_url, retry=retry)
+        return XllamaClient(cfg.base_url, retry=retry, api_key=cfg.api_key)
 
     def model(self, explicit: str | None) -> str | None:
         return explicit or self.cfg().model
+
+    def backend(self, client: XllamaClient) -> str:
+        """``xllama`` or ``openai``; ``auto`` asks ``/health`` once."""
+        if self._backend is None:
+            configured = self.cfg().backend
+            if configured != "auto":
+                self._backend = configured
+            else:
+                try:
+                    service = client.health().get("service")
+                except XlrError:
+                    service = None
+                self._backend = "xllama" if service == "xllama" else "openai"
+        return self._backend
+
+    def require(self, client: XllamaClient, capability: Capability, command: str) -> None:
+        try:
+            backend_mod.require(self.backend(client), capability, command)
+        except XlrError as exc:
+            fail(exc)
+
+    def models(self, client: XllamaClient) -> list[ModelInfo]:
+        if self._models is None:
+            self._models = client.list_models()
+        return self._models
+
+    def pick_model(self, client: XllamaClient, *candidates: str | None) -> str:
+        """First explicit choice, else the backend's active model, else its first."""
+        for candidate in (*candidates, self.cfg().model):
+            if candidate:
+                return candidate
+        listed = self.models(client)
+        chosen = next((m.id for m in listed if m.active), None) or (
+            listed[0].id if listed else None
+        )
+        if chosen is None:
+            fail(ConfigError("No model to use: pass -m ID (see `xlr model ls`)."))
+        return chosen
+
+    def model_profile(self, client: XllamaClient, model_id: str | None) -> ModelProfile:
+        if model_id not in self._profiles:
+            entry = next((m.raw for m in self._safe_models(client) if m.id == model_id), None)
+            self._profiles[model_id] = models_mod.resolve(
+                model_id, backend=self.backend(client), client=client, entry=entry
+            )
+        return self._profiles[model_id]
+
+    def _safe_models(self, client: XllamaClient) -> list[ModelInfo]:
+        """Best effort: metadata must never make a command fail."""
+        try:
+            return self.models(client)
+        except Exception:
+            return []
 
 
 def state(ctx: typer.Context) -> State:
@@ -152,6 +212,7 @@ def make_agent(
     tools: str,
     cwd: Path,
     mode: Mode,
+    profile: ModelProfile | None = None,
     max_steps: int = 8,
     max_tokens: int = 512,
     on_event: Callable[[AgentEvent], None] | None = None,
@@ -160,11 +221,12 @@ def make_agent(
         tool_list = get_tools("all" if tools == "auto" else tools)
     except ValueError as exc:
         fail(XlrError(str(exc)))
-    if model and tool_list and not catalog.tools_validated(model) and model not in _WARNED:
-        _WARNED.add(model)
+    if profile and tool_list and not profile.tools and model not in _WARNED:
+        _WARNED.add(model or "")
+        source = profile.sources.get("tools", "default")
         output.err().print(
-            f"[yellow]note:[/] {model} is not validated for tool calls; "
-            f"try {catalog.DEFAULT_AGENT_MODEL}."
+            f"[yellow]note:[/] {model} is not known to support tool calls (source: {source}); "
+            f'set [models."{model}"] tools = true if it does.'
         )
     return Agent(
         client,
@@ -175,4 +237,5 @@ def make_agent(
         max_steps=max_steps,
         max_tokens=max_tokens,
         on_event=on_event,
+        profile=profile,
     )
