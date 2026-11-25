@@ -17,6 +17,7 @@ Lingua) and latency.
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import time
 from collections import defaultdict
@@ -56,6 +57,8 @@ class Case:
     expect: tuple[str | None, ...]
     args: dict[str, str] = field(default_factory=dict)
     history: tuple[dict[str, Any], ...] = ()
+    contains: tuple[str, ...] = ()  # "{hour}", "{day}", "{cwd}" checked in the reply text
+    mode: str = "agent"  # "agent" = tools offered (REPL default); "chat" = -t none
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Case:
@@ -69,6 +72,8 @@ class Case:
             expect=options,
             args=dict(raw.get("args") or {}),
             history=tuple(raw.get("history") or ()),
+            contains=tuple(raw.get("contains") or ()),
+            mode=raw.get("mode", "agent"),
         )
 
 
@@ -92,10 +97,17 @@ class CaseResult:
     lang_ok: bool | None
     seconds: float
     error: str | None = None
+    content_ok: bool | None = None
+    reply: str = ""
 
     @property
     def ok(self) -> bool:
-        return self.tool_ok and self.args_ok is not False and self.error is None
+        return (
+            self.tool_ok
+            and self.args_ok is not False
+            and self.content_ok is not False
+            and self.error is None
+        )
 
 
 @dataclass
@@ -117,7 +129,9 @@ class EvalReport:
             by_cat[r.category].append(r)
         langs = [r for r in self.results if r.lang_ok is not None]
         expected_calls = [r for r in self.results if None not in r.expect]
+        content = [r for r in self.results if r.content_ok is not None]
         return {
+            "content_match": f"{sum(bool(r.content_ok) for r in content)}/{len(content)}",
             "passed": sum(r.ok for r in self.results),
             "total": len(self.results),
             "by_category": {k: rate(v) for k, v in sorted(by_cat.items())},
@@ -236,8 +250,12 @@ def _one(
     options = dict(agent_options)
     variant = VARIANTS[options.pop("variant", "base")]
     prof = options.get("profile")
-    tools = offered_tools(
-        get_tools("read"), case.prompt, max_tools=prof.max_tools if prof is not None else 6
+    tools = (
+        []
+        if case.mode == "chat"
+        else offered_tools(
+            get_tools("read"), case.prompt, max_tools=prof.max_tools if prof is not None else 6
+        )
     )
     language = case.lang if variant["explicit_language"] else None
     placement = variant["environment"]
@@ -274,6 +292,7 @@ def _one(
     except Exception as exc:  # an eval records failures, it does not stop on them
         error = f"{exc.__class__.__name__}: {exc}"
     seconds = time.monotonic() - start
+    content_ok = _contains(case.contains, reply, root) if case.contains and got is None else None
     tool_ok = got in case.expect
     args_ok = _args_match(case.args, got_args) if (case.args and got) else None
     reply_lang = judge(reply) if reply and got is None else None
@@ -291,7 +310,22 @@ def _one(
         lang_ok=(reply_lang == case.lang) if reply_lang else None,
         seconds=round(seconds, 2),
         error=error,
+        content_ok=content_ok,
+        reply=reply[:300],
     )
+
+
+def _contains(checks: tuple[str, ...], reply: str, root: Path) -> bool:
+    """Facts only the environment block provides must appear in the reply."""
+    now = datetime.now()
+    hour = now.hour
+    patterns = {
+        # 14:05, 14.05, "14 e 5", "2:05 PM"
+        "{hour}": rf"\b0?({hour}|{hour % 12 or 12})(:|\.|\s|h\b)",
+        "{day}": rf"\b0?{now.day}\b",
+        "{cwd}": re.escape(root.resolve().name),
+    }
+    return all(re.search(patterns[c], reply, re.IGNORECASE) for c in checks if c in patterns)
 
 
 def reports_dir() -> Path:

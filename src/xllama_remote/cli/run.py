@@ -17,6 +17,7 @@ from xllama_remote.cli.common import (
     JsonOpt,
     State,
     ToolsOpt,
+    ensure_trust,
     fail,
     make_agent,
     mode_for,
@@ -46,6 +47,7 @@ FormatOpt = Annotated[
 
 def register(app: typer.Typer) -> None:
     app.command()(run)
+    app.command(name="trust")(trust_cmd)
     app.add_typer(sessions_app, name="sessions")
 
 
@@ -93,10 +95,14 @@ def run(
     lang: Annotated[
         str | None, typer.Option("--lang", help="Reply language (it, en…); default: config.")
     ] = None,
+    trust: Annotated[
+        bool, typer.Option("--trust", help="Use tools in --cwd for this run without asking.")
+    ] = False,
 ) -> None:
     """Do one task. -t none is plain chat; other profiles let the model use tools here."""
     st = state(ctx)
     fmt = _format(output_format)
+    tools = ensure_trust(cwd, tools, assume=trust)
     text = read_prompt(task)
     session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
     language = normalize(lang) or st.cfg().language
@@ -265,6 +271,7 @@ def launch_repl(
     """Interactive session (``xlr`` with no command, or ``xlr sessions resume``)."""
     session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
     mode = mode_for(accept_edits, False)
+    tools = ensure_trust(cwd, tools)
     with st.client() as client:
         try:
             chosen = st.pick_model(client, model, session.model if session else None)
@@ -360,3 +367,17 @@ def sessions_resume(
 ) -> None:
     """Reopen a saved session in the REPL."""
     launch_repl(state(ctx), tools=tools, cwd=cwd, cont=session_id is None, cid=session_id)
+
+
+def trust_cmd(
+    path: Annotated[Path, typer.Argument(help="Folder to trust for tools.")] = Path("."),
+) -> None:
+    """Let xlr use tools in this folder (and its subfolders) without asking."""
+    from xllama_remote.api import config as cfgmod
+    from xllama_remote.harness import trust as trust_mod
+
+    here = path.resolve()
+    if trust_mod.is_home(here):
+        fail(XlrError("Refusing to trust your whole home directory; trust a project folder."))
+    cfgmod.trust_dir(here)
+    output.out().print(f"trusted: {here}", markup=False)

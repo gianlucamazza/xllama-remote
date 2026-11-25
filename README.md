@@ -105,12 +105,13 @@ xllama-only commands (`model pull`, `image`, `train`) say so on other backends.
 | `xlr train status\|prefs` | On-device training snapshot · preference samples |
 | `xlr config show\|set\|use\|profile add\|rm\|ls` | Console address and named profiles |
 | `xlr doctor` · `xlr health` | Step-by-step reachability check · liveness |
+| `xlr trust [PATH]` | Allow tools in a folder (and its subfolders) without asking |
 
 Global: `--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) while the console is busy, `--no-retry`. Exit codes: `2` usage, `3` unreachable, `4` busy, `5` stream cut off.
 
 ## Agent harness
 
-The model runs on the backend; tools run here. Each request offers the chosen tool profile (`read` by default: `list_dir`, `read_file`, `grep`) with `tool_choice: auto`; larger sets (e.g. MCP) are trimmed per request with BM25 retrieval to the model's `max_tools`. Every request carries a fresh `<environment_context>` (cwd, git, ISO date with timezone, OS), never stored in the session. Reasoning comes from the API's `reasoning_content` when the server provides it. Reads inside `--cwd` run freely; writes and shell commands ask on a terminal and are **refused** without one; `.git`, `.ssh`, `.env*` and xlr's own config are refused in every mode.
+The model runs on the backend; tools run here. Tools act only in folders you trust: the first run in a folder asks (always / once / no), `xlr trust [PATH]` trusts it ahead of time, `run --trust` for one run; your home directory is never trusted as a whole. Each request offers the chosen tool profile (`read` by default: `list_dir`, `read_file`, `grep`, `get_current_time`) with `tool_choice: auto`; larger sets (e.g. MCP) are trimmed per request with BM25 retrieval to the model's `max_tools`. Every request carries a fresh `<environment_context>` (cwd, git, ISO date with timezone, OS), never stored in the session. Reasoning comes from the API's `reasoning_content` when the server provides it. Reads inside `--cwd` run freely; writes and shell commands ask on a terminal and are **refused** without one; `.git`, `.ssh`, `.env*` and xlr's own config are refused in every mode.
 
 Measure a model before relying on it: `xlr model eval [ID] --save`, then `--compare <report>` after a change. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
 

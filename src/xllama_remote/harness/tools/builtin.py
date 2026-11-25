@@ -50,15 +50,29 @@ def read_file(args: dict[str, Any], ctx: ToolContext) -> str:
 
 
 def list_dir(args: dict[str, Any], ctx: ToolContext) -> str:
+    """Like ``ls``: hidden entries only with ``all``; secret stores never."""
     path = _path(args, ctx)
     if not path.is_dir():
         raise ToolError(f"{args.get('path', '.')} is not a directory")
-    entries = sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name))
+    show_hidden = bool(args.get("all"))
+    entries, hidden, withheld = [], 0, 0
+    for p in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name)):
+        if not ctx.permissions.readable(p):
+            withheld += 1  # secret stores, symlinks out of cwd: not even the name
+        elif p.name.startswith(".") and not show_hidden:
+            hidden += 1
+        else:
+            entries.append(p)
     names = [p.name + ("/" if p.is_dir() else "") for p in entries[:MAX_ENTRIES]]
     if len(entries) > MAX_ENTRIES:
         names.append(f"[{len(entries) - MAX_ENTRIES} more]")
-    header = f"Directory: {path}"
-    return header + "\n" + ("\n".join(names) or "(empty directory)")
+    notes = []
+    if hidden:
+        notes.append(f"{hidden} hidden entries not shown (all=true to include)")
+    if withheld:
+        notes.append(f"{withheld} protected entries withheld")
+    header = f"Directory: {path}" + (f" ({'; '.join(notes)})" if notes else "")
+    return header + "\n" + ("\n".join(names) or "(no visible entries)")
 
 
 def grep(args: dict[str, Any], ctx: ToolContext) -> str:
@@ -129,6 +143,18 @@ def run_shell(args: dict[str, Any], ctx: ToolContext) -> str:
     return f"exit {proc.returncode}\n{truncate_text(out)}" if out else f"exit {proc.returncode}"
 
 
+def get_current_time(args: dict[str, Any], ctx: ToolContext) -> str:
+    """Same facts as the environment block, on demand (pattern of the MCP
+    reference ``time`` server)."""
+    from datetime import datetime
+
+    from xllama_remote.harness.environment import iana_timezone
+
+    now = datetime.now().astimezone()
+    zone = iana_timezone() or now.tzname() or ""
+    return f"{now.isoformat(timespec='seconds')} {zone}".strip() + f" ({now:%A})"
+
+
 def _s(desc: str) -> dict[str, str]:
     return {"type": "string", "description": desc}
 
@@ -144,6 +170,13 @@ def _preview(args: dict[str, Any], key: str, limit: int = 400) -> str:
 
 ALL: list[Tool] = [
     Tool(
+        "get_current_time",
+        "Get the current local date and time (ISO 8601 with timezone).",
+        _obj([]),
+        "read",
+        get_current_time,
+    ),
+    Tool(
         "read_file",
         "Read a text file in the current directory. Pass just the file name or a relative path, "
         "e.g. notes.txt. Returns numbered lines.",
@@ -158,7 +191,11 @@ ALL: list[Tool] = [
     Tool(
         "list_dir",
         "List the files in a directory (default: the current directory).",
-        _obj([], path=_s("relative directory, default .")),
+        _obj(
+            [],
+            path=_s("relative directory, default ."),
+            all={"type": "boolean", "description": "include hidden entries, default false"},
+        ),
         "read",
         list_dir,
     ),

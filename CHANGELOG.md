@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Workspace trust (`xlr trust`, `run --trust`, REPL prompt always/once/no); home is never trusted as a whole.
+- `get_current_time` tool in every profile (MCP `time` server pattern). Eval, local lfm25-1.2b: date/time/cwd questions with tools 6/18 → 15/18.
+- Eval suite v1 + `environment` category (10 cases, content checks, agent and chat modes).
+
+### Changed
+
+- `list_dir` behaves like `ls`: dotfiles only with `all=true`; secret stores are never listed.
+
+
+### Added
+
 - Any OpenAI-compatible backend (`backend = "openai"`, `api_key_env`), xllama auto-detected; xllama-only commands gated.
 - Layered `ModelProfile` with per-field sources (override, backend probe, models.dev, xllama catalogue, defaults); `XLR_MODEL`; no default model in code.
 - Eval suite v1 (57 cases) with `xlr model eval --save/--compare/--variant/--only`.

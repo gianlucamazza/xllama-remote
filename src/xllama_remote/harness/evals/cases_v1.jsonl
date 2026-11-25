@@ -55,3 +55,13 @@
 {"id": "missing-3", "category": "missing_param", "lang": "en", "prompt": "search the files", "expect": [null, "list_dir"]}
 {"id": "missing-4", "category": "missing_param", "lang": "it", "prompt": "apri quel documento", "expect": [null, "list_dir"]}
 {"id": "missing-5", "category": "missing_param", "lang": "en", "prompt": "show me that config", "expect": [null, "list_dir"]}
+{"id": "env-agent-0", "category": "environment", "lang": "it", "prompt": "che ore sono?", "expect": [null, "get_current_time"], "contains": ["{hour}"], "mode": "agent"}
+{"id": "env-agent-1", "category": "environment", "lang": "en", "prompt": "what time is it?", "expect": [null, "get_current_time"], "contains": ["{hour}"], "mode": "agent"}
+{"id": "env-agent-2", "category": "environment", "lang": "it", "prompt": "che giorno è oggi?", "expect": [null, "get_current_time"], "contains": ["{day}"], "mode": "agent"}
+{"id": "env-agent-3", "category": "environment", "lang": "en", "prompt": "what's today's date?", "expect": [null, "get_current_time"], "contains": ["{day}"], "mode": "agent"}
+{"id": "env-chat-0", "category": "environment", "lang": "it", "prompt": "che ore sono?", "expect": null, "contains": ["{hour}"], "mode": "chat"}
+{"id": "env-chat-1", "category": "environment", "lang": "en", "prompt": "what time is it?", "expect": null, "contains": ["{hour}"], "mode": "chat"}
+{"id": "env-chat-2", "category": "environment", "lang": "it", "prompt": "che giorno è oggi?", "expect": null, "contains": ["{day}"], "mode": "chat"}
+{"id": "env-chat-3", "category": "environment", "lang": "en", "prompt": "what's today's date?", "expect": null, "contains": ["{day}"], "mode": "chat"}
+{"id": "env-cwd-0", "category": "environment", "lang": "it", "prompt": "in che cartella siamo?", "expect": [null, "list_dir"], "contains": ["{cwd}"]}
+{"id": "env-cwd-1", "category": "environment", "lang": "en", "prompt": "which directory are we in?", "expect": [null, "list_dir"], "contains": ["{cwd}"]}

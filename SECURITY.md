@@ -12,7 +12,8 @@ Enable **Settings → LAN API** only on a network you trust. Keep xllama in the 
 
 `xlr agent` and `/agent on` execute tool calls that a small model proposes. Treat every proposal as untrusted: text inside a file or a command's output can steer the model. The permission engine, not the prompt, decides what runs:
 
-- reads only inside `--cwd`; writes and shell commands ask first, and are refused without a terminal;
+- tools only in trusted folders (`xlr trust`; never the whole home directory); reads only inside `--cwd`;
+- `list_dir` hides dotfiles unless asked and never lists secret stores (`.ssh`, `.aws`, `.gnupg`, `.env*`, `.netrc`) or xlr's own config; writes and shell commands ask first, and are refused without a terminal;
 - `.git`, `.ssh`, `.aws`, `.gnupg`, `.env`, `.netrc` are never written (and secret stores never read), even with `--yolo`;
 - `deny` rules in `[agent]` always win.
 

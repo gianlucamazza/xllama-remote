@@ -77,7 +77,12 @@ def test_tool_call_then_final_answer(tmp_path: Path) -> None:
     assert "the answer is 42" in tool_msg["content"]
     assert second[0]["role"] == "system"
     assert sent[0]["tool_choice"] == "auto"
-    assert [t["function"]["name"] for t in sent[0]["tools"]] == ["list_dir", "read_file", "grep"]
+    assert [t["function"]["name"] for t in sent[0]["tools"]] == [
+        "list_dir",
+        "read_file",
+        "grep",
+        "get_current_time",
+    ]
     assert "temperature" not in sent[0]  # no profile: the backend's default
 
 
@@ -156,7 +161,7 @@ def test_context_errors_shrink_tools_then_history(tmp_path: Path) -> None:
     ]
     result = agent.run("hi", history=old)
     assert result.stopped == "done" and result.steps == 1
-    assert len(sent[0]["tools"]) == 3 and len(sent[1]["tools"]) == 2
+    assert len(sent[0]["tools"]) == 4 and len(sent[1]["tools"]) == 3
     assert len(sent[2]["messages"]) < len(sent[1]["messages"])  # history really shrank
     assert len(old) == 6  # caller's history untouched
     assert [m["role"] for m in result.new_messages] == ["system", "user", "assistant"]
