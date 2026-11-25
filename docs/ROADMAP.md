@@ -18,7 +18,6 @@
 
 ## Next
 
-- **LAN discovery**: opt-in `xlr discover` probing `/health` on the local /24.
 - **Semantic tool retrieval**, only if MCP use shows BM25 misses that matter: embeddings from a backend with a separate embedding endpoint. Not on xllama, where embeddings share the single resident session with chat.
 
 ## Asks for the xllama server

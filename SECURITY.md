@@ -25,6 +25,7 @@ Use `--yolo` only in a throwaway container or VM.
 ## API keys and network
 
 - API keys are read from the environment variable named by `api_key_env` (or `XLR_API_KEY`), never from `config.toml`, and are sent only as `Authorization: Bearer` to the configured base URL. Redirects are refused.
+- `xlr discover` scans only when you run it, only RFC 1918 or link-local IPv4 ranges of up to 1024 addresses (default: your network, or the /24 around you if it is larger; refused if it is not one of those; never through a proxy), with a TCP connect and `GET /health` per open port. Nothing is sent beyond that, and nothing scans in the background.
 - Model metadata may be fetched from `https://models.dev/api.json` (public, no data sent, cached 24 h). Disable with `XLR_OFFLINE=1` or `[models] database = false`.
 
 ## Off-LAN
