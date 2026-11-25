@@ -298,7 +298,7 @@ class Agent:
             "tool_call", f"{tool.name} {json.dumps(args, ensure_ascii=False)}", tool=tool.name
         )
         summary = tool.summarize(args) if tool.summarize else ""
-        decision = self.permissions.check(tool.name, tool.risk, args, summary)
+        decision = self.permissions.check(tool.qualified, tool.risk, args, summary)
         if not decision.allowed:
             self._emit("denied", f"{tool.name}: {decision.reason}", tool=tool.name)
             return f"denied: {decision.reason}", True

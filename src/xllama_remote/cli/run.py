@@ -20,6 +20,7 @@ from xllama_remote.cli.common import (
     ensure_trust,
     fail,
     make_agent,
+    mcp_hub,
     mode_for,
     open_session,
     read_prompt,
@@ -31,7 +32,6 @@ from xllama_remote.harness.context import fit, reply_reserve
 from xllama_remote.harness.language import normalize
 from xllama_remote.harness.models import ModelProfile, reply_budget
 from xllama_remote.harness.sessions import Session, SessionStore
-from xllama_remote.harness.tools import get_tools
 from xllama_remote.harness.turn import chat_messages, offered_tools
 from xllama_remote.ui import output, render
 from xllama_remote.ui.render import OutputFormat
@@ -49,13 +49,6 @@ def register(app: typer.Typer) -> None:
     app.command()(run)
     app.command(name="trust")(trust_cmd)
     app.add_typer(sessions_app, name="sessions")
-
-
-def _profile(name: str) -> list[Any]:
-    try:
-        return get_tools("all" if name == "auto" else name)
-    except ValueError as exc:
-        fail(XlrError(str(exc)))
 
 
 def _format(raw: str) -> OutputFormat:
@@ -131,10 +124,9 @@ def run(
             cwd=cwd.resolve(),
         )
         return
-    chosen = offered_tools(_profile(tools), text, max_tools=prof.max_tools)
     history = list(session.messages) if session else []
     try:
-        with st.client() as client:
+        with st.client() as client, mcp_hub(tools, cwd) as hub:
             agent = make_agent(
                 client,
                 model=model,
@@ -145,8 +137,9 @@ def run(
                 max_steps=max_steps,
                 max_tokens=max_tokens,
                 on_event=render.event_printer(fmt),
+                extra_tools=hub.tools,
             )
-            agent.tools = chosen
+            agent.tools = offered_tools(agent.tools, text, max_tools=prof.max_tools)
             result = agent.run(text, history=history, language=language)
     except XlrError as exc:
         fail(exc)
@@ -274,7 +267,7 @@ def launch_repl(
     session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
     mode = mode_for(accept_edits, False)
     tools = ensure_trust(cwd, tools)
-    with st.client() as client:
+    with st.client() as client, mcp_hub(tools, cwd) as hub:
         try:
             chosen = st.pick_model(client, model, session.model if session else None)
         except XlrError as exc:
@@ -301,6 +294,7 @@ def launch_repl(
                 profile=profile_for(s.model),
                 max_tokens=s.max_tokens,
                 on_event=render.print_event,
+                extra_tools=hub.tools,
             )
 
         repl = _repl(client, rs, session, factory)

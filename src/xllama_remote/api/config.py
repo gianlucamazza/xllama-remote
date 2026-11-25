@@ -29,6 +29,11 @@ File format (``config.toml`` in the platform config dir)::
     sandbox_read = ["~/.local/share/uv"]        # extra read-only paths inside it
     deny = ["rm -rf*"]
 
+    [mcp.servers.time]                          # MCP tools (pip extra [mcp]), off by default
+    command = ["uvx", "mcp-server-time"]
+    enabled = true
+    allow = ["get_current_time"]
+
     [[hooks]]
     event = "pre_tool"                          # or "post_tool"
     command = "my-audit-script"

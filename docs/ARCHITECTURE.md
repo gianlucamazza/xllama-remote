@@ -34,6 +34,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `harness/tools/` | `read_file`, `list_dir`, `grep`, `write_file`, `edit_file`, `run_shell`; profiles |
 | `harness/sandbox` | bubblewrap confinement for `run_shell` (Linux): system dirs read-only, no sockets, no network, writes only in cwd |
 | `harness/hooks` | User shell commands around tool calls; exit 2 blocks |
+| `harness/mcp` | MCP client (official SDK, optional extra): servers from `[mcp.servers.*]`, tools in the same registry |
 | `harness/agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |
 | `ui/repl` | Multi-turn chat with slash commands and an agent mode |
 | `ui/doctor` | Config → TCP → `/health` → `/v1/models` → one-token chat |
@@ -57,12 +58,22 @@ Tests mirror the layers: `tests/api`, `tests/harness`, `tests/cli`, plus `tests/
 `harness/turn.py` builds every turn the same way for the REPL, `xlr run` and `xlr model eval`:
 
 1. Resolve the `ModelProfile` (`harness/models.py`): per field, override → backend probe → models.dev → xllama catalogue → default.
-2. Offer the chosen tool profile with `tool_choice: auto`; BM25 retrieval (`harness/tool_retrieval.py`) trims only sets larger than `max_tools`. It keeps `list_dir` and `read_file`, indexes each tool by name, description and parameters, and breaks ties in profile order. Matching is lexical, so `retrieval` eval cases measure its recall (`retrieval_recall`).
+2. Offer the chosen tool profile plus tools from enabled MCP servers (`harness/mcp.py`) with `tool_choice: auto`; BM25 retrieval (`harness/tool_retrieval.py`) trims only sets larger than `max_tools`. It keeps `list_dir` and `read_file`, indexes each tool by name, description and parameters, and breaks ties in profile order. Matching is lexical, so `retrieval` eval cases measure its recall (`retrieval_recall`).
 3. System prompt = one base prompt (or a `[models."<id>"] system_prompt` override that won an eval) + the configured reply language; a fresh `<environment_context>` goes in at request time and is never stored.
 4. For each proposed call: validate → permissions → `pre_tool` hooks → run → truncate → `post_tool` hooks → `tool` message.
 5. Guards: `--max-steps`, identical consecutive calls (doom loop), malformed-call budget, `context_length_exceeded` recovery.
 
 What the harness does **not** do: guess the user's language, route tools by keywords, or retry replies that claim an action. Those are measured by the eval (`text_instead_of_call`, `language_match`) and, where they are server defects, filed upstream (xllama #563–#566).
+
+## MCP client
+
+`harness/mcp.py` uses the official Python SDK (`mcp`, optional extra), whose `Client` speaks stdio and Streamable HTTP. The SDK is async, so one event loop on a background thread owns every connection for the life of a run or REPL session (`McpHub`), and the sync agent loop calls into it with a timeout. At start it lists each server's tools, with pagination, and turns them into `Tool`s:
+
+- names stay the server's own unless they clash or contain characters OpenAI-style APIs reject (then `server_tool`);
+- the description is put on one line, every paragraph included, and cut at 300 chars; when it is cut, the full text is still indexed by retrieval (`Tool.doc`);
+- `title` and `$schema` are stripped from input schemas.
+
+A server that fails to start is reported and skipped. A stdio server gets the SDK's safe default environment plus only the variables named in `env`. Results keep their text parts (structured content when there is no text). An `isError` result becomes a tool error the model can see.
 
 ## Context ladder
 
@@ -76,7 +87,9 @@ The ladder loses whatever it drops. `/compact` in the REPL (`harness/compaction.
 
 ## Permission model
 
-Order: `deny` patterns (any mode) → path must resolve inside `--cwd` (symlinks resolved) → protected paths (`.git`, `.ssh`, `.aws`, `.gnupg`, `.env`, `.netrc`) never written; secret stores never read → reads allowed → writes ask (or `--accept-edits`) → shell asks unless it matches `allow_shell` without shell metacharacters (or `--yolo`). Without an interactive terminal, anything that would ask is denied.
+MCP tools (risk `mcp`) skip the path rules, because their server decides what they touch. `deny` patterns match `server.tool`; a call runs without asking only when its server lists it in `allow` (or with `--yolo`), otherwise it asks, and without a terminal it is denied.
+
+Order for built-in tools: `deny` patterns (any mode) → path must resolve inside `--cwd` (symlinks resolved) → protected paths (`.git`, `.ssh`, `.aws`, `.gnupg`, `.env`, `.netrc`) never written; secret stores never read → reads allowed → writes ask (or `--accept-edits`) → shell asks unless it matches `allow_shell` without shell metacharacters (or `--yolo`). Without an interactive terminal, anything that would ask is denied.
 
 The permission engine decides whether a command runs; the sandbox (`harness/sandbox.py`, `[agent] sandbox = auto|bwrap|off`) limits what it reaches once it does. On Linux, `run_shell` runs under bubblewrap with a Flatpak-style allowlist. The system directories (`SYSTEM_DIRS`) are read-only binds, and `/bin`-style symlinks are recreated. `/tmp`, `/var/tmp`, `/run` and home are tmpfs, because a read-only bind does not stop `connect()` on a Unix socket and Docker's socket means root. cwd is bound read-write, `sandbox_read` paths read-only. Protected entries in cwd are read-only and secret stores masked; for a symlink, the mask goes on its target, because bwrap cannot mount onto a symlink. The process runs with `--unshare-all` (no network), `--die-with-parent`, `--new-session`, and `--clearenv` with a short allowlist. A cwd that is `/` or contains home is refused, and so is one past `WALK_LIMIT` entries: cwd is searched before every command, because a command can add entries there, while `sandbox_read` paths (read-only inside, checked against home and secret-store names at config load) are searched once per process. `auto` probes once per process and falls back with a notice; `bwrap` makes `run_shell` fail instead.
 

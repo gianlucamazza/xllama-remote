@@ -24,6 +24,8 @@ With [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv tool install git+https://github.com/gianlucamazza/xllama-remote.git
+# with the MCP client (official SDK):
+uv tool install 'xllama-remote[mcp] @ git+https://github.com/gianlucamazza/xllama-remote.git'
 ```
 
 With [pipx](https://pipx.pypa.io/):
@@ -96,6 +98,26 @@ What xlr knows about a model (context size, tool support, reasoning, languages, 
 
 xllama-only commands (`model pull`, `image`, `train`) say so on other backends.
 
+### MCP servers
+
+Tools from [MCP](https://modelcontextprotocol.io) servers join the built-in ones (install with `[mcp]`). They are off by default and each server runs only with `enabled = true`:
+
+```toml
+[mcp.servers.time]
+command = ["uvx", "mcp-server-time"]        # stdio, started and stopped by xlr
+enabled = true
+allow = ["get_current_time"]                # these run without asking; the rest ask
+
+[mcp.servers.github]
+url = "https://api.githubcopilot.com/mcp/"  # Streamable HTTP
+bearer_token_env = "GITHUB_TOKEN"           # the token stays in the environment; https only
+tools = ["search_issues"]                   # register only these
+env = []                                    # stdio only: variables passed to the server
+enabled = true
+```
+
+`xlr mcp ls` connects and lists what each server offers, and names any entry in `tools` or `allow` the server does not have (also a warning at start). MCP tools are added to any profile except `none`, and per-turn retrieval keeps the request within the model's `max_tools`. Permission rules name them `server.tool`, so `deny = ["github.create_*"]` works. A tool whose name clashes with another one is exposed as `server_tool`. Server stderr goes to `<cache>/xlr/mcp/<name>.log`.
+
 ## Commands
 
 | Command | What it does |
@@ -109,6 +131,7 @@ xllama-only commands (`model pull`, `image`, `train`) say so on other backends.
 | `xlr config show\|set\|use\|profile add\|rm\|ls` | Console address and named profiles |
 | `xlr doctor` · `xlr health` | Step-by-step reachability check · liveness |
 | `xlr trust [PATH]` | Allow tools in a folder (and its subfolders) without asking |
+| `xlr mcp ls` | Configured MCP servers and their tools |
 
 Global: `--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) while the console is busy, `--no-retry`. Exit codes: `2` usage, `3` unreachable, `4` busy, `5` stream cut off.
 

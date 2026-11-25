@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
@@ -17,6 +18,7 @@ from xllama_remote.api.backend import Capability
 from xllama_remote.api.client import ModelInfo, RetryPolicy, XllamaClient
 from xllama_remote.api.config import ResolvedConfig
 from xllama_remote.api.errors import ConfigError, XlrError
+from xllama_remote.harness import mcp as mcp_mod
 from xllama_remote.harness import models as models_mod
 from xllama_remote.harness import sandbox
 from xllama_remote.harness import trust as trust_mod
@@ -187,6 +189,34 @@ def sandbox_mode() -> SandboxMode:
     return raw  # type: ignore[no-any-return]
 
 
+def mcp_servers() -> list[mcp_mod.ServerSpec]:
+    """``[mcp.servers.*]`` from the config file, validated."""
+    try:
+        return mcp_mod.parse_servers(cfgmod.section("mcp"))
+    except XlrError as exc:
+        fail(exc)
+
+
+@contextmanager
+def mcp_hub(tools: str, cwd: Path) -> Iterator[mcp_mod.McpHub]:
+    """Connections to the enabled MCP servers, for one run or REPL session.
+
+    Nothing starts with ``-t none`` or when no server is enabled."""
+    specs = mcp_servers() if tools != "none" else []
+    reserved = {t.name for t in get_tools("all")}
+    hub = mcp_mod.McpHub(
+        specs,
+        cwd=cwd.resolve(),
+        reserved=reserved,
+        on_warning=lambda m: output.err().print(f"[yellow]warning:[/] {m}", highlight=False),
+    )
+    try:
+        with hub:
+            yield hub
+    except XlrError as exc:
+        fail(exc)
+
+
 def permissions(cwd: Path, mode: Mode) -> Permissions:
     agent_cfg = cfgmod.section("agent")
     allow = [s for s in agent_cfg.get("allow_shell", []) if isinstance(s, str)]
@@ -195,6 +225,7 @@ def permissions(cwd: Path, mode: Mode) -> Permissions:
         cwd=cwd,
         mode=mode,
         allow_shell=allow,
+        allow_mcp=mcp_mod.allowed(mcp_servers()),
         deny=deny,
         ask=tty_approver(),
         sandbox=sandbox_mode(),
@@ -292,11 +323,15 @@ def make_agent(
     max_steps: int = 8,
     max_tokens: int = 512,
     on_event: Callable[[AgentEvent], None] | None = None,
+    extra_tools: list[Tool] | None = None,
 ) -> Agent:
+    """An agent with the ``tools`` profile plus ``extra_tools`` (MCP), if any."""
     try:
         tool_list = get_tools("all" if tools == "auto" else tools)
     except ValueError as exc:
         fail(XlrError(str(exc)))
+    if tools != "none":
+        tool_list += extra_tools or []
     if profile and tool_list and not profile.tools and model not in _WARNED:
         _WARNED.add(model or "")
         source = profile.sources.get("tools", "default")
