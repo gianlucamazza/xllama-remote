@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MIT
+"""Output conventions: data on stdout, diagnostics on stderr, ``--json`` everywhere."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from typing import Any, TextIO
+
+from rich.console import Console
+
+
+def use_color(stream: TextIO | None = None) -> bool:
+    stream = stream or sys.stdout
+    if os.environ.get("NO_COLOR") or os.environ.get("TERM") == "dumb":
+        return False
+    if os.environ.get("CLICOLOR_FORCE"):
+        return True
+    return bool(getattr(stream, "isatty", lambda: False)())
+
+
+def is_tty(stream: TextIO | None = None) -> bool:
+    stream = stream or sys.stdout
+    return bool(getattr(stream, "isatty", lambda: False)())
+
+
+def out() -> Console:
+    # Constructed per call so CliRunner's stdout redirection is honoured.
+    return Console(no_color=not use_color(), highlight=False)
+
+
+def err() -> Console:
+    return Console(stderr=True, no_color=not use_color(sys.stderr), highlight=False)
+
+
+def emit_json(obj: Any) -> None:
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False, indent=2) + "\n")
+    sys.stdout.flush()
+
+
+def emit_jsonl(obj: Any) -> None:
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+    sys.stdout.flush()

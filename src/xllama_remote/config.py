@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: MIT
+"""Resolve the xllama LAN API base URL without baking in a console address.
+
+Precedence: ``--base-url`` > ``XLR_BASE_URL`` > profile (``--profile`` >
+``XLR_PROFILE`` > ``default_profile``) > top-level ``base_url`` in the file.
+
+File format (``config.toml`` in the platform config dir)::
+
+    default_profile = "living-room"
+    base_url = "http://<console-ip>:11434/v1"   # legacy / fallback
+
+    [profiles.living-room]
+    base_url = "http://<console-ip>:11434/v1"
+    model = "lfm25-1.2b-instruct"               # optional default model
+
+    [agent]                                     # optional harness settings
+    allow_shell = ["git status*", "ls*"]
+    deny = ["rm -rf*"]
+
+    [[hooks]]
+    event = "pre_tool"                          # or "post_tool"
+    command = "my-audit-script"
+"""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import urlparse
+
+import tomli_w
+from platformdirs import user_config_dir
+
+from xllama_remote.errors import ConfigError
+
+APP_NAME = "xlr"
+APP_AUTHOR = "gianlucamazza"
+ENV_BASE_URL = "XLR_BASE_URL"
+ENV_PROFILE = "XLR_PROFILE"
+Source = Literal["flag", "env", "profile", "file"]
+
+MISSING_BASE_URL = (
+    "No LAN API base URL is set. Pass --base-url, set the XLR_BASE_URL "
+    "environment variable, or save one with: "
+    "xlr config --set http://<console-ip>:11434/v1"
+)
+
+
+@dataclass(frozen=True)
+class ResolvedConfig:
+    """A resolved OpenAI-compatible base URL and where it came from."""
+
+    base_url: str
+    source: Source
+    config_path: Path
+    profile: str | None = None
+    model: str | None = None
+
+
+def config_file_path() -> Path:
+    """Return the user config file path (``config.toml`` under the platform config dir)."""
+    return Path(user_config_dir(APP_NAME, APP_AUTHOR)) / "config.toml"
+
+
+def normalize_base_url(url: str) -> str:
+    """Validate a base URL and append ``/v1`` when only host and port were given."""
+    stripped = url.strip()
+    if not stripped:
+        raise ConfigError("Base URL is empty.")
+    parsed = urlparse(stripped)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ConfigError("Base URL must be an http(s) URL such as http://<console-ip>:11434/v1")
+    path = parsed.path.rstrip("/") or "/v1"
+    normalized = f"{parsed.scheme}://{parsed.netloc}{path}"
+    if parsed.query:
+        normalized = f"{normalized}?{parsed.query}"
+    return normalized
+
+
+def load_file(path: Path | None = None) -> dict[str, Any]:
+    """Read the config file; a missing file is an empty config."""
+    path = path if path is not None else config_file_path()
+    if not path.is_file():
+        return {}
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ConfigError(f"Could not read config file {path}: {exc}") from exc
+
+
+def save_file(data: Mapping[str, Any], path: Path | None = None) -> Path:
+    path = path if path is not None else config_file_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(tomli_w.dumps(dict(data)), encoding="utf-8")
+    return path
+
+
+def _profiles(data: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    raw = data.get("profiles")
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if isinstance(v, dict)}
+
+
+def resolve(
+    cli_base_url: str | None = None,
+    cli_profile: str | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    config_path: Path | None = None,
+) -> ResolvedConfig:
+    """Resolve base URL, active profile and its default model."""
+    path = config_path if config_path is not None else config_file_path()
+    env = environ if environ is not None else os.environ
+    data = load_file(path)
+    profiles = _profiles(data)
+
+    profile_name = (
+        (cli_profile or "").strip()
+        or env.get(ENV_PROFILE, "").strip()
+        or str(data.get("default_profile") or "").strip()
+        or None
+    )
+    profile: dict[str, Any] = {}
+    if profile_name:
+        if profile_name not in profiles:
+            known = ", ".join(sorted(profiles)) or "none"
+            raise ConfigError(f"Unknown profile {profile_name!r} (known: {known}).")
+        profile = profiles[profile_name]
+    model = profile.get("model") if isinstance(profile.get("model"), str) else None
+
+    if cli_base_url and cli_base_url.strip():
+        return ResolvedConfig(normalize_base_url(cli_base_url), "flag", path, profile_name, model)
+    env_value = env.get(ENV_BASE_URL, "")
+    if env_value.strip():
+        return ResolvedConfig(normalize_base_url(env_value), "env", path, profile_name, model)
+    prof_url = profile.get("base_url")
+    if isinstance(prof_url, str) and prof_url.strip():
+        return ResolvedConfig(normalize_base_url(prof_url), "profile", path, profile_name, model)
+    file_url = data.get("base_url")
+    if isinstance(file_url, str) and file_url.strip():
+        return ResolvedConfig(normalize_base_url(file_url), "file", path, profile_name, model)
+    raise ConfigError(MISSING_BASE_URL)
+
+
+def resolve_base_url(
+    cli_base_url: str | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+    config_path: Path | None = None,
+) -> ResolvedConfig:
+    """Back-compatible wrapper: resolve without an explicit profile."""
+    return resolve(cli_base_url, None, environ=environ, config_path=config_path)
+
+
+def write_base_url(url: str, *, config_path: Path | None = None) -> Path:
+    """Persist a normalized top-level base URL, keeping every other key."""
+    data = load_file(config_path)
+    data["base_url"] = normalize_base_url(url)
+    return save_file(data, config_path)
+
+
+def save_profile(
+    name: str,
+    base_url: str,
+    *,
+    model: str | None = None,
+    make_default: bool = False,
+    config_path: Path | None = None,
+) -> Path:
+    """Create or replace ``[profiles.<name>]``."""
+    if not name.strip():
+        raise ConfigError("Profile name is empty.")
+    data = load_file(config_path)
+    profiles = _profiles(data)
+    entry: dict[str, Any] = {"base_url": normalize_base_url(base_url)}
+    if model:
+        entry["model"] = model
+    profiles[name] = entry
+    data["profiles"] = profiles
+    if make_default:
+        data["default_profile"] = name
+    return save_file(data, config_path)
+
+
+def section(name: str, *, config_path: Path | None = None) -> dict[str, Any]:
+    """Return a top-level table such as ``[agent]`` (empty when absent)."""
+    raw = load_file(config_path).get(name)
+    return raw if isinstance(raw, dict) else {}
+
+
+def hooks(*, config_path: Path | None = None) -> list[dict[str, Any]]:
+    raw = load_file(config_path).get("hooks")
+    return [h for h in raw if isinstance(h, dict)] if isinstance(raw, list) else []

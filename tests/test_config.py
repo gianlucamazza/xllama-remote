@@ -1,0 +1,142 @@
+"""Config precedence: CLI flag > XLR_BASE_URL > config file. No baked-in host."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from tests.conftest import cli_output
+from xllama_remote.cli import app
+from xllama_remote.config import (
+    ENV_BASE_URL,
+    MISSING_BASE_URL,
+    normalize_base_url,
+    resolve_base_url,
+    write_base_url,
+)
+from xllama_remote.errors import ConfigError
+
+FILE_URL = "http://from-file.invalid:11434/v1"
+ENV_URL = "http://from-env.invalid:11434/v1"
+FLAG_URL = "http://from-flag.invalid:11434/v1"
+
+
+def test_flag_beats_env_and_file(isolated_config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    isolated_config.write_text(f'base_url = "{FILE_URL}"\n', encoding="utf-8")
+    monkeypatch.setenv(ENV_BASE_URL, ENV_URL)
+    resolved = resolve_base_url(FLAG_URL, config_path=isolated_config)
+    assert resolved.base_url == FLAG_URL
+    assert resolved.source == "flag"
+
+
+def test_env_beats_file(isolated_config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    isolated_config.write_text(f'base_url = "{FILE_URL}"\n', encoding="utf-8")
+    monkeypatch.setenv(ENV_BASE_URL, ENV_URL)
+    resolved = resolve_base_url(config_path=isolated_config)
+    assert resolved.base_url == ENV_URL
+    assert resolved.source == "env"
+
+
+def test_file_is_used_when_flag_and_env_are_absent(
+    isolated_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    isolated_config.write_text(f'base_url = "{FILE_URL}"\n', encoding="utf-8")
+    monkeypatch.delenv(ENV_BASE_URL, raising=False)
+    resolved = resolve_base_url(config_path=isolated_config)
+    assert resolved.base_url == FILE_URL
+    assert resolved.source == "file"
+
+
+def test_missing_base_url_raises_without_default_host(isolated_config: Path) -> None:
+    with pytest.raises(ConfigError, match="No LAN API base URL") as exc:
+        resolve_base_url(config_path=isolated_config)
+    assert "<console-ip>" in str(exc.value)
+    assert MISSING_BASE_URL in str(exc.value)
+
+
+def test_normalize_appends_v1_when_only_host_and_port_are_given() -> None:
+    assert normalize_base_url("http://xbox.invalid:11434") == "http://xbox.invalid:11434/v1"
+
+
+def test_normalize_keeps_existing_v1_path() -> None:
+    assert normalize_base_url("http://xbox.invalid:11434/v1/") == "http://xbox.invalid:11434/v1"
+
+
+def test_normalize_rejects_empty_and_non_http() -> None:
+    with pytest.raises(ConfigError, match="empty"):
+        normalize_base_url("  ")
+    with pytest.raises(ConfigError, match="http"):
+        normalize_base_url("xbox.invalid:11434")
+
+
+def test_cli_config_show_and_set(runner: CliRunner, isolated_config: Path) -> None:
+    missing = runner.invoke(app, ["config"], catch_exceptions=False)
+    assert missing.exit_code == 2
+    assert "No LAN API base URL" in cli_output(missing)
+
+    saved = runner.invoke(
+        app, ["config", "--set", "http://xbox.invalid:11434"], catch_exceptions=False
+    )
+    assert saved.exit_code == 0
+    assert "http://xbox.invalid:11434/v1" in saved.output
+    assert isolated_config.is_file()
+    shown = runner.invoke(app, ["config"], catch_exceptions=False)
+    assert shown.exit_code == 0
+    assert "http://xbox.invalid:11434/v1" in shown.output
+    assert "config file" in shown.output.lower()
+
+
+def test_cli_flag_beats_env(runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(ENV_BASE_URL, ENV_URL)
+    result = runner.invoke(app, ["--base-url", FLAG_URL, "config"], catch_exceptions=False)
+    assert result.exit_code == 0
+    assert FLAG_URL in result.output
+    assert "--base-url flag" in result.output
+
+
+def test_write_base_url_roundtrip(isolated_config: Path) -> None:
+    path = write_base_url("http://xbox.invalid:11434/v1", config_path=isolated_config)
+    resolved = resolve_base_url(config_path=path)
+    assert resolved.base_url == "http://xbox.invalid:11434/v1"
+    assert resolved.source == "file"
+
+
+def test_profile_from_env_and_default(isolated_config: Path) -> None:
+    from xllama_remote.config import resolve, save_profile
+
+    save_profile("a", "http://a.invalid:11434", model="lfm25-350m", config_path=isolated_config)
+    save_profile("b", "http://b.invalid:11434", make_default=True, config_path=isolated_config)
+    assert resolve(config_path=isolated_config, environ={}).base_url.startswith("http://b.")
+    got = resolve(config_path=isolated_config, environ={"XLR_PROFILE": "a"})
+    assert (got.base_url, got.source, got.model) == (
+        "http://a.invalid:11434/v1",
+        "profile",
+        "lfm25-350m",
+    )
+    flag = resolve(FLAG_URL, "a", config_path=isolated_config, environ={})
+    assert flag.source == "flag" and flag.model == "lfm25-350m"
+    with pytest.raises(ConfigError, match="Unknown profile"):
+        resolve(None, "zzz", config_path=isolated_config, environ={})
+
+
+def test_write_base_url_keeps_profiles(isolated_config: Path) -> None:
+    from xllama_remote.config import load_file, save_profile
+
+    save_profile("a", "http://a.invalid:11434", config_path=isolated_config)
+    write_base_url("http://c.invalid:11434", config_path=isolated_config)
+    data = load_file(isolated_config)
+    assert "a" in data["profiles"]
+    assert data["base_url"] == "http://c.invalid:11434/v1"
+
+
+def test_catalog_context_sizes() -> None:
+    from xllama_remote import catalog
+
+    assert catalog.n_ctx("phi4-mini") == 4096
+    assert catalog.n_ctx("embed-nomic-v2-moe") == 512
+    assert catalog.n_ctx("unknown") == 2048
+    assert catalog.n_ctx(None) == 2048
+    assert catalog.tools_validated("lfm25-350m")
+    assert not catalog.tools_validated("phi4-mini")

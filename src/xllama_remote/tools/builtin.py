@@ -1,0 +1,198 @@
+# SPDX-License-Identifier: MIT
+"""Built-in tools: files and shell, confined to the working directory."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from xllama_remote.context import truncate_text
+from xllama_remote.permissions import PathEscape
+from xllama_remote.tools.registry import Tool, ToolContext, ToolError
+
+MAX_READ_LINES = 200
+MAX_ENTRIES = 200
+MAX_MATCHES = 50
+SHELL_TIMEOUT_S = 60
+SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", ".mypy_cache", ".ruff_cache"}
+
+
+def _path(args: dict[str, Any], ctx: ToolContext, key: str = "path") -> Path:
+    try:
+        return ctx.permissions.resolve_path(args.get(key, "."))
+    except PathEscape as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def _rel(path: Path, ctx: ToolContext) -> str:
+    rel = path.relative_to(ctx.permissions.cwd).as_posix()
+    return rel or "."
+
+
+def read_file(args: dict[str, Any], ctx: ToolContext) -> str:
+    path = _path(args, ctx)
+    if not path.is_file():
+        raise ToolError(f"{args['path']} is not a file")
+    offset = max(int(args.get("offset", 1)), 1)
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        raise ToolError(str(exc)) from exc
+    chunk = lines[offset - 1 : offset - 1 + MAX_READ_LINES]
+    body = "\n".join(f"{n:>5}  {line}" for n, line in enumerate(chunk, start=offset))
+    more = len(lines) - (offset - 1 + len(chunk))
+    if more > 0:
+        body += f"\n[{more} more lines; call read_file with offset={offset + len(chunk)}]"
+    return body or "(empty file)"
+
+
+def list_dir(args: dict[str, Any], ctx: ToolContext) -> str:
+    path = _path(args, ctx)
+    if not path.is_dir():
+        raise ToolError(f"{args.get('path', '.')} is not a directory")
+    entries = sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name))
+    names = [p.name + ("/" if p.is_dir() else "") for p in entries[:MAX_ENTRIES]]
+    if len(entries) > MAX_ENTRIES:
+        names.append(f"[{len(entries) - MAX_ENTRIES} more]")
+    return "\n".join(names) or "(empty directory)"
+
+
+def grep(args: dict[str, Any], ctx: ToolContext) -> str:
+    try:
+        regex = re.compile(args["pattern"])
+    except re.error as exc:
+        raise ToolError(f"bad regex: {exc}") from exc
+    root = _path(args, ctx)
+    files = [root] if root.is_file() else []
+    if root.is_dir():
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+            files.extend(Path(dirpath) / f for f in filenames)
+    hits: list[str] = []
+    for file in sorted(files):
+        try:
+            text = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for n, line in enumerate(text.splitlines(), start=1):
+            if regex.search(line):
+                hits.append(f"{_rel(file, ctx)}:{n}: {line.strip()[:200]}")
+                if len(hits) >= MAX_MATCHES:
+                    return "\n".join(hits) + "\n[match limit reached]"
+    return "\n".join(hits) or "no matches"
+
+
+def write_file(args: dict[str, Any], ctx: ToolContext) -> str:
+    path = _path(args, ctx)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = args["content"]
+    path.write_text(data, encoding="utf-8")
+    return f"wrote {len(data.encode('utf-8'))} bytes to {_rel(path, ctx)}"
+
+
+def edit_file(args: dict[str, Any], ctx: ToolContext) -> str:
+    path = _path(args, ctx)
+    if not path.is_file():
+        raise ToolError(f"{args['path']} is not a file")
+    text = path.read_text(encoding="utf-8")
+    count = text.count(args["old"])
+    if count == 0:
+        raise ToolError("old text not found; read_file first and copy it exactly")
+    if count > 1:
+        raise ToolError(f"old text occurs {count} times; include more context to make it unique")
+    path.write_text(text.replace(args["old"], args["new"], 1), encoding="utf-8")
+    return f"edited {_rel(path, ctx)}"
+
+
+def run_shell(args: dict[str, Any], ctx: ToolContext) -> str:
+    try:
+        proc = subprocess.run(
+            args["command"],
+            shell=True,
+            cwd=ctx.permissions.cwd,
+            capture_output=True,
+            text=True,
+            timeout=SHELL_TIMEOUT_S,
+            stdin=subprocess.DEVNULL,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ToolError(f"timed out after {SHELL_TIMEOUT_S}s") from exc
+    out = (proc.stdout + proc.stderr).strip()
+    return f"exit {proc.returncode}\n{truncate_text(out)}" if out else f"exit {proc.returncode}"
+
+
+def _s(desc: str) -> dict[str, str]:
+    return {"type": "string", "description": desc}
+
+
+def _obj(required: list[str], **props: dict[str, str]) -> dict[str, Any]:
+    return {"type": "object", "properties": props, "required": required}
+
+
+def _preview(args: dict[str, Any], key: str, limit: int = 400) -> str:
+    text = str(args.get(key, ""))
+    return text if len(text) <= limit else text[:limit] + f"… (+{len(text) - limit} chars)"
+
+
+ALL: list[Tool] = [
+    Tool(
+        "read_file",
+        "Read a text file. Returns numbered lines.",
+        _obj(
+            ["path"],
+            path=_s("file path"),
+            offset={"type": "integer", "description": "first line"},
+        ),
+        "read",
+        read_file,
+    ),
+    Tool(
+        "list_dir",
+        "List a directory.",
+        _obj([], path=_s("directory path, default .")),
+        "read",
+        list_dir,
+    ),
+    Tool(
+        "grep",
+        "Search files for a regex. Returns path:line: text.",
+        _obj(["pattern"], pattern=_s("regex"), path=_s("file or directory, default .")),
+        "read",
+        grep,
+    ),
+    Tool(
+        "write_file",
+        "Create or overwrite a file with the full content.",
+        _obj(["path", "content"], path=_s("file path"), content=_s("full file content")),
+        "write",
+        write_file,
+        lambda a: f"write_file {a.get('path')}\n---\n{_preview(a, 'content')}",
+    ),
+    Tool(
+        "edit_file",
+        "Replace one exact, unique text in a file.",
+        _obj(
+            ["path", "old", "new"],
+            path=_s("file path"),
+            old=_s("exact text to replace"),
+            new=_s("replacement"),
+        ),
+        "write",
+        edit_file,
+        lambda a: (
+            f"edit_file {a.get('path')}\n--- old\n{_preview(a, 'old')}"
+            f"\n+++ new\n{_preview(a, 'new')}"
+        ),
+    ),
+    Tool(
+        "run_shell",
+        "Run a shell command in the working directory.",
+        _obj(["command"], command=_s("command line")),
+        "exec",
+        run_shell,
+        lambda a: f"run_shell: {a.get('command')}",
+    ),
+]

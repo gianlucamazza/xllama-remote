@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: MIT
+"""Model metadata the LAN API does not expose.
+
+``GET /v1/models`` returns only ids. Context sizes and display names come
+from xllama's ``uwp/models/manifest.json``; entries without ``n_ctx`` use
+``kDefaultNCtx`` (2048, ``include/xllama/inference_params.h``). Keep this
+table in sync when the catalogue changes.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+DEFAULT_N_CTX = 2048
+
+Kind = Literal["ort-genai", "gguf", "diffusion"]
+
+
+@dataclass(frozen=True)
+class CatalogEntry:
+    display: str
+    kind: Kind
+    role: str = ""
+    n_ctx: int = DEFAULT_N_CTX
+    tools: bool = False  # validated for tool proposals (api-tools-matrix-1231)
+
+
+CATALOG: dict[str, CatalogEntry] = {
+    "smollm2-360m-cpu-int4": CatalogEntry("SmolLM2 360M (CPU int4)", "ort-genai"),
+    "smollm2-360m-dml-fp16-v2": CatalogEntry("SmolLM2 360M (GPU fp16)", "ort-genai"),
+    "smollm2-1.7b-cpu-int4": CatalogEntry("SmolLM2 1.7B (CPU int4)", "ort-genai"),
+    "qwen35-0.8b": CatalogEntry("Qwen3.5 0.8B", "gguf"),
+    "gemma3-270m": CatalogEntry("Gemma 3 270M", "gguf"),
+    "gemma4-e2b": CatalogEntry("Gemma 4 E2B", "gguf"),
+    "lfm25-230m": CatalogEntry("LFM2.5 230M", "gguf", tools=True),
+    "lfm25-350m": CatalogEntry("LFM2.5 350M", "gguf", tools=True),
+    "lfm25-1.2b-instruct": CatalogEntry("LFM2.5 1.2B Instruct", "gguf", tools=True),
+    "lfm2-2.6b": CatalogEntry("LFM2 2.6B", "gguf", tools=True),
+    "llama32-3b": CatalogEntry("Llama 3.2 3B", "gguf", tools=True),
+    "qwen25-coder-0.5b": CatalogEntry("Qwen2.5 Coder 0.5B", "gguf", "coding", 4096),
+    "qwen25-coder-1.5b": CatalogEntry("Qwen2.5 Coder 1.5B", "gguf", "coding", 4096),
+    "phi4-mini": CatalogEntry("Phi-4 mini", "gguf", n_ctx=4096),
+    "qwen3-1.7b": CatalogEntry("Qwen3 1.7B", "gguf"),
+    "lfm25-1.2b-thinking": CatalogEntry("LFM2.5 1.2B Thinking", "gguf", tools=True),
+    "embed-bge-m3": CatalogEntry("BGE-M3", "gguf", "embedding", 8192),
+    "embed-nomic-v2-moe": CatalogEntry("Nomic Embed Text v2 MoE", "gguf", "embedding", 512),
+    "sd-turbo-fp16": CatalogEntry("SD-Turbo", "diffusion"),
+    "lfm25-8b-a1b": CatalogEntry("LFM2.5 8B-A1B MoE", "gguf"),
+}
+
+# Default agent model: smallest validated tool-capable GGUF that is not the floor.
+DEFAULT_AGENT_MODEL = "lfm25-1.2b-instruct"
+
+
+def entry(model_id: str | None) -> CatalogEntry | None:
+    return CATALOG.get(model_id or "")
+
+
+def n_ctx(model_id: str | None) -> int:
+    found = entry(model_id)
+    return found.n_ctx if found else DEFAULT_N_CTX
+
+
+def display(model_id: str | None) -> str | None:
+    found = entry(model_id)
+    return found.display if found else None
+
+
+def tools_validated(model_id: str | None) -> bool:
+    found = entry(model_id)
+    return bool(found and found.tools)

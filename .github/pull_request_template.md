@@ -1,0 +1,13 @@
+## What and why
+
+<!-- What does this change? Link a ROADMAP item or issue if there is one. -->
+
+## How verified
+
+- [ ] `uv run pytest`
+- [ ] `uv run ruff check .` and `uv run ruff format --check .`
+- [ ] `uv run mypy src`
+
+## Notes
+
+<!-- Compatibility with xllama LAN API versions, follow-ups, or reviewer context. -->

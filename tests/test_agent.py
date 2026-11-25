@@ -1,0 +1,164 @@
+# SPDX-License-Identifier: MIT
+"""Agent loop against a scripted console (respx)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import respx
+
+from tests.conftest import BASE_URL
+from xllama_remote.agent import Agent, AgentEvent
+from xllama_remote.client import XllamaClient
+from xllama_remote.permissions import Permissions
+from xllama_remote.tools import get_tools
+
+CHAT_URL = f"{BASE_URL}/chat/completions"
+
+
+def _call(name: str, args: dict[str, Any] | str, call_id: str = "call_1") -> httpx.Response:
+    arguments = args if isinstance(args, str) else json.dumps(args)
+    msg = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {"id": call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
+        ],
+    }
+    return httpx.Response(200, json={"choices": [{"message": msg, "finish_reason": "tool_calls"}]})
+
+
+def _text(text: str) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "choices": [
+                {"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}
+            ]
+        },
+    )
+
+
+def _agent(tmp_path: Path, events: list[AgentEvent] | None = None, **kw: Any) -> Agent:
+    client = XllamaClient(BASE_URL)
+    return Agent(
+        client,
+        tools=get_tools(kw.pop("profile", "read")),
+        permissions=Permissions(cwd=tmp_path, ask=kw.pop("ask", None)),
+        model="lfm25-1.2b-instruct",
+        on_event=(events.append if events is not None else None),
+        **kw,
+    )
+
+
+@respx.mock
+def test_tool_call_then_final_answer(tmp_path: Path) -> None:
+    (tmp_path / "notes.txt").write_text("the answer is 42\n")
+    sent: list[dict[str, Any]] = []
+
+    replies = iter([_call("read_file", {"path": "notes.txt"}, "call_7"), _text("It says 42.")])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return next(replies)
+
+    respx.post(CHAT_URL).mock(side_effect=handler)
+
+    result = _agent(tmp_path).run("What is in notes.txt?")
+    assert result.stopped == "done"
+    assert result.final == "It says 42."
+    assert result.steps == 2
+    second = sent[1]["messages"]
+    tool_msg = second[-1]
+    assert tool_msg["role"] == "tool" and tool_msg["tool_call_id"] == "call_7"
+    assert "the answer is 42" in tool_msg["content"]
+    assert second[0]["role"] == "system"
+    assert sent[0]["tool_choice"] == "auto"
+    assert {t["function"]["name"] for t in sent[0]["tools"]} == {"read_file", "list_dir", "grep"}
+    assert sent[0]["temperature"] == 0.1
+
+
+@respx.mock
+def test_unknown_tool_and_bad_json_stop_after_repairs(tmp_path: Path) -> None:
+    respx.post(CHAT_URL).mock(
+        side_effect=[
+            _call("rm_everything", {}),
+            _call("read_file", "{not json", "c2"),
+            _call("read_file", {"bogus": 1}, "c3"),
+        ]
+    )
+    result = _agent(tmp_path).run("go")
+    assert result.stopped == "error"
+    tool_msgs = [m["content"] for m in result.messages if m["role"] == "tool"]
+    assert tool_msgs[0].startswith("error: unknown tool")
+    assert tool_msgs[1] == "error: arguments are not valid JSON"
+
+
+@respx.mock
+def test_doom_loop_detected(tmp_path: Path) -> None:
+    respx.post(CHAT_URL).mock(side_effect=[_call("list_dir", {}) for _ in range(5)])
+    result = _agent(tmp_path).run("loop")
+    assert result.stopped == "doom_loop"
+    assert result.steps == 3
+
+
+@respx.mock
+def test_denied_write_is_reported_to_model(tmp_path: Path) -> None:
+    events: list[AgentEvent] = []
+    respx.post(CHAT_URL).mock(
+        side_effect=[_call("write_file", {"path": "a.txt", "content": "x"}), _text("ok")]
+    )
+    result = _agent(tmp_path, events, profile="edit").run("write")
+    assert not (tmp_path / "a.txt").exists()
+    assert any(
+        m.get("content", "").startswith("denied:") for m in result.messages if m["role"] == "tool"
+    )
+    assert any(e.kind == "denied" for e in events)
+
+
+@respx.mock
+def test_context_errors_shrink_tools_then_history(tmp_path: Path) -> None:
+    sent: list[dict[str, Any]] = []
+    err_tools = httpx.Response(
+        400,
+        json={
+            "error": {
+                "message": "prompt too long",
+                "code": "context_length_exceeded",
+                "param": "tools",
+            }
+        },
+    )
+    err_msgs = httpx.Response(
+        400,
+        json={
+            "error": {
+                "message": "prompt too long",
+                "code": "context_length_exceeded",
+                "param": "messages",
+            }
+        },
+    )
+    replies = iter([err_tools, err_msgs, _text("done")])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return next(replies)
+
+    respx.post(CHAT_URL).mock(side_effect=handler)
+    agent = _agent(tmp_path)
+    result = agent.run("hi")
+    assert result.stopped == "done" and result.steps == 1
+    assert len(sent[0]["tools"]) == 3 and len(sent[1]["tools"]) == 2
+
+
+@respx.mock
+def test_max_steps(tmp_path: Path) -> None:
+    respx.post(CHAT_URL).mock(
+        side_effect=[_call("grep", {"pattern": f"p{i}"}, f"c{i}") for i in range(4)]
+    )
+    result = _agent(tmp_path, max_steps=4).run("search forever")
+    assert result.stopped == "max_steps"
