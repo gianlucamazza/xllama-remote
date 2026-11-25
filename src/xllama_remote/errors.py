@@ -20,6 +20,16 @@ BUSY_HINT = (
 
 MODEL_MISSING_HINT = "That model is not on this console. Run `xlr models` to list servable ids."
 
+STREAM_CLOSED_WITHOUT_DONE = (
+    "The SSE stream closed without data: [DONE]. The console may have dropped "
+    "the connection before the reply finished."
+)
+
+REDIRECT_REFUSED = (
+    "The LAN API returned a redirect. xlr does not follow redirects, so a prompt "
+    "is never sent to another host."
+)
+
 
 class XlrError(Exception):
     """Base error raised by the xlr client and CLI."""

@@ -1,6 +1,6 @@
 # xllama-remote (`xlr`)
 
-Thin remote command-line client for [xllama](https://github.com/gianlucamazza/xllama): local LLM inference on Xbox Series X|S. `xlr` talks to the console's OpenAI-compatible LAN API from a laptop, phone, or script. It does not run models itself.
+Thin remote command-line client for [xllama](https://github.com/gianlucamazza/xllama): local LLM inference on Xbox Series X|S. `xlr` talks to the console's OpenAI-compatible LAN API from a laptop, phone, or script. It does not run models itself. Independent project, not affiliated with or endorsed by Microsoft.
 
 This repository is **private** and **early**. The CLI is named `xlr` on purpose. Do not confuse it with `xllama-cli`, which is the host-inference binary in the xllama repo.
 
@@ -82,9 +82,9 @@ Chat options: `--model`, `--max-tokens` (default 512), `--temperature`, `--syste
 
 ## Security
 
-The xllama LAN API is **plain HTTP with no authentication**. Use it on a **trusted LAN** only. Keep the app in the foreground; the listener is not a background service.
+The xllama LAN API is **plain HTTP with no authentication**, to be used only on a **trusted LAN** or through a **private tunnel**. Keep the app in the foreground; the listener is not a background service.
 
-Off-LAN access belongs on a **private tunnel** (Tailscale, SSH port-forward, or similar). **Never** expose the console port to the internet.
+Off-LAN access belongs on a private tunnel (Tailscale, SSH port-forward, or similar). **Never** expose the console port to the internet.
 
 See [`SECURITY.md`](SECURITY.md).
 

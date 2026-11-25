@@ -12,9 +12,16 @@ from xllama_remote.client import ModelInfo, XllamaClient
 from xllama_remote.config import ResolvedConfig, resolve_base_url, write_base_url
 from xllama_remote.errors import ConfigError, XlrError
 
+HELP_SECURITY = (
+    "The xllama LAN API is plain HTTP with no authentication, "
+    "to be used only on a trusted LAN or through a private tunnel."
+)
+MICROSOFT_DISCLAIMER = "Independent project, not affiliated with or endorsed by Microsoft."
+
 app = typer.Typer(
     name="xlr",
-    help="Remote CLI for the xllama LAN API on Xbox Series X|S.",
+    help=("Remote CLI for the xllama LAN API on Xbox Series X|S. " + MICROSOFT_DISCLAIMER),
+    epilog=HELP_SECURITY,
     no_args_is_help=True,
     add_completion=False,
     pretty_exceptions_enable=False,

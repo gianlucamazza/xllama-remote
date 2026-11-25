@@ -9,7 +9,13 @@ from typing import Any, Self
 import httpx
 
 from xllama_remote import __version__
-from xllama_remote.errors import ApiError, XlrError, map_httpx_error, map_response_error
+from xllama_remote.errors import (
+    REDIRECT_REFUSED,
+    ApiError,
+    XlrError,
+    map_httpx_error,
+    map_response_error,
+)
 from xllama_remote.sse import delta_content, iter_sse_data, message_content, parse_json_object
 
 
@@ -83,7 +89,7 @@ class XllamaClient:
             base_url=self.base_url,
             timeout=timeout or httpx.Timeout(300.0, connect=5.0, write=30.0, pool=5.0),
             headers={"user-agent": f"xlr/{__version__}"},
-            follow_redirects=True,
+            follow_redirects=False,
             transport=transport,
         )
 
@@ -101,6 +107,7 @@ class XllamaClient:
             response = self._client.request(method, path, **kwargs)
         except httpx.HTTPError as exc:
             raise map_httpx_error(exc) from exc
+        _reject_redirect(response)
         if response.is_error:
             raise map_response_error(response)
         return response
@@ -192,6 +199,7 @@ class XllamaClient:
         )
         try:
             with self._client.stream("POST", "chat/completions", json=payload) as response:
+                _reject_redirect(response)
                 if response.is_error:
                     # Read the body so JSON error mapping can see it.
                     response.read()
@@ -254,6 +262,11 @@ class XllamaClient:
         if temperature is not None:
             body["temperature"] = temperature
         return body
+
+
+def _reject_redirect(response: httpx.Response) -> None:
+    if response.is_redirect:
+        raise ApiError(REDIRECT_REFUSED)
 
 
 def _finish_reason(payload: dict[str, Any]) -> str | None:

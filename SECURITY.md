@@ -1,6 +1,6 @@
 # Security
 
-The xllama LAN API is **unauthenticated plain HTTP**. Anyone who can reach the port can list models, run completions, and (on later API routes) pull catalogue models or start image generation. Treat the endpoint as a console sitting on your desk, not as a server on the internet.
+The xllama LAN API is **plain HTTP with no authentication**, to be used only on a **trusted LAN** or through a **private tunnel**. Anyone who can reach the port can list models, run completions, and (on later API routes) pull catalogue models or start image generation. Treat the endpoint as a console sitting on your desk, not as a server on the internet.
 
 ## Trusted LAN only
 

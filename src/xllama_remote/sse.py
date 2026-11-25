@@ -6,7 +6,7 @@ import json
 from collections.abc import Iterable, Iterator
 from typing import Any
 
-from xllama_remote.errors import ApiError, map_error_payload
+from xllama_remote.errors import STREAM_CLOSED_WITHOUT_DONE, ApiError, map_error_payload
 
 
 def iter_sse_data(lines: Iterable[str]) -> Iterator[str]:
@@ -20,6 +20,7 @@ def iter_sse_data(lines: Iterable[str]) -> Iterator[str]:
             return
         if data:
             yield data
+    raise ApiError(STREAM_CLOSED_WITHOUT_DONE)
 
 
 def delta_content(payload: dict[str, Any]) -> str:
