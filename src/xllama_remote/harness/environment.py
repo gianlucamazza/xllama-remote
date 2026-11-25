@@ -18,7 +18,10 @@ from typing import Literal
 
 Placement = Literal["user", "system", "off"]
 PLACEMENTS: tuple[Placement, ...] = ("user", "system", "off")
-# Chosen by `xlr model eval` (variants env-user vs env-system), not by hand.
+# Chosen by `xlr model eval` (suite v1, Series S, 2026-11-25), not by hand:
+#   env-user   lfm25-350m 45 · lfm25-1.2b 50 · llama32-3b 40 · lfm25-8b-a1b 55 (/57)
+#   env-system lfm25-350m 51 · lfm25-1.2b 50 · llama32-3b 29 (irrelevance 5/14)
+# The effect is model-dependent; "user" (Codex style) wins on the total.
 DEFAULT_PLACEMENT: Placement = "user"
 
 
