@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from xllama_remote.context import ELIDED, estimate_tokens, fit, reply_reserve, truncate_text
-from xllama_remote.errors import XlrError
-from xllama_remote.sessions import SessionStore
+from xllama_remote.api.errors import XlrError
+from xllama_remote.harness.context import ELIDED, estimate_tokens, fit, reply_reserve, truncate_text
+from xllama_remote.harness.sessions import SessionStore
 
 
 def test_session_roundtrip_and_latest(tmp_path: Path) -> None:

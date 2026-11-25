@@ -10,8 +10,9 @@ from typing import Annotated
 
 import typer
 
-from xllama_remote import catalog, output
-from xllama_remote.agent import Agent, AgentEvent
+from xllama_remote.api import catalog
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.api.errors import XlrError
 from xllama_remote.cli.common import (
     State,
     fail,
@@ -22,12 +23,12 @@ from xllama_remote.cli.common import (
     state,
 )
 from xllama_remote.cli.core import JsonOpt
-from xllama_remote.client import XllamaClient
-from xllama_remote.errors import XlrError
-from xllama_remote.permissions import Mode
-from xllama_remote.repl import Repl, ReplState
-from xllama_remote.sessions import SessionStore
-from xllama_remote.tools import PROFILES, get_tools
+from xllama_remote.harness.agent import Agent, AgentEvent
+from xllama_remote.harness.permissions import Mode
+from xllama_remote.harness.sessions import SessionStore
+from xllama_remote.harness.tools import PROFILES, get_tools
+from xllama_remote.ui import output
+from xllama_remote.ui.repl import Repl, ReplState
 
 sessions_app = typer.Typer(help="Saved conversations.", no_args_is_help=True)
 

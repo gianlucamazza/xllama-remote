@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from xllama_remote.permissions import Permissions, Risk
+from xllama_remote.harness.permissions import Permissions, Risk
 
 
 class ToolError(Exception):
@@ -64,7 +64,7 @@ class Tool:
 
 
 def _builtin() -> dict[str, Tool]:
-    from xllama_remote.tools import builtin
+    from xllama_remote.harness.tools import builtin
 
     return {tool.name: tool for tool in builtin.ALL}
 

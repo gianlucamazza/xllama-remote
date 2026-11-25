@@ -10,14 +10,14 @@ from typing import Any, NoReturn
 
 import typer
 
-from xllama_remote import config as cfgmod
-from xllama_remote import output
-from xllama_remote.client import RetryPolicy, XllamaClient
-from xllama_remote.config import ResolvedConfig
-from xllama_remote.errors import XlrError
-from xllama_remote.hooks import HookSpec
-from xllama_remote.permissions import Mode, Permissions
-from xllama_remote.sessions import Session, SessionStore
+from xllama_remote.api import config as cfgmod
+from xllama_remote.api.client import RetryPolicy, XllamaClient
+from xllama_remote.api.config import ResolvedConfig
+from xllama_remote.api.errors import XlrError
+from xllama_remote.harness.hooks import HookSpec
+from xllama_remote.harness.permissions import Mode, Permissions
+from xllama_remote.harness.sessions import Session, SessionStore
+from xllama_remote.ui import output
 
 
 @dataclass

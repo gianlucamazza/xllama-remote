@@ -18,22 +18,27 @@ flowchart TB
   Client --> LAN["xllama LAN API (console, foreground, opt-in)"]
 ```
 
-| Module | Role |
+Code is split by layer under `src/xllama_remote/`; lower layers never import upper ones (`api` ← `harness` ← `ui` ← `cli`).
+
+| Package / module | Role |
 | --- | --- |
-| `config` | Resolve base URL and profile; `[agent]` and `[[hooks]]` tables |
-| `catalog` | `n_ctx`, display name and tool capability per model id (the API exposes only ids) |
-| `errors` | Typed errors, each with a stable exit code |
-| `sse` | `data:` frames with `[DONE]` tracking; NDJSON for `/api/pull` |
-| `client` | Every LAN API endpoint; 503 retry; truncation detection; tool-call parsing |
-| `context` | Token estimate (chars/3) and the compaction ladder |
-| `sessions` | Append-only JSONL conversations under the platform data dir |
-| `permissions` | Decides each tool call; enforced in code, never in the prompt |
-| `tools/` | `read_file`, `list_dir`, `grep`, `write_file`, `edit_file`, `run_shell`; profiles |
-| `hooks` | User shell commands around tool calls; exit 2 blocks |
-| `agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |
-| `repl` | Multi-turn chat with slash commands and an agent mode |
-| `doctor` | Config → TCP → `/health` → `/v1/models` → one-token chat |
-| `output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |
+| `api/config` | Resolve base URL and profile; `[agent]` and `[[hooks]]` tables |
+| `api/catalog` | `n_ctx`, display name and tool capability per model id (the API exposes only ids) |
+| `api/errors` | Typed errors, each with a stable exit code |
+| `api/sse` | `data:` frames with `[DONE]` tracking; NDJSON for `/api/pull` |
+| `api/client` | Every LAN API endpoint; 503 retry; truncation detection; tool-call parsing |
+| `harness/context` | Token estimate (chars/3) and the compaction ladder |
+| `harness/sessions` | Append-only JSONL conversations under the platform data dir |
+| `harness/permissions` | Decides each tool call; enforced in code, never in the prompt |
+| `harness/tools/` | `read_file`, `list_dir`, `grep`, `write_file`, `edit_file`, `run_shell`; profiles |
+| `harness/hooks` | User shell commands around tool calls; exit 2 blocks |
+| `harness/agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |
+| `ui/repl` | Multi-turn chat with slash commands and an agent mode |
+| `ui/doctor` | Config → TCP → `/health` → `/v1/models` → one-token chat |
+| `ui/output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |
+| `cli/` | Thin typer layer: argument parsing and wiring only |
+
+Tests mirror the layers: `tests/api`, `tests/harness`, `tests/cli`, plus `tests/live` against a console.
 
 ## Wire contract (xllama `docs/api-endpoint.md`)
 

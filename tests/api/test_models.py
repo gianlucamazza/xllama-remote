@@ -7,8 +7,8 @@ import respx
 from typer.testing import CliRunner
 
 from tests.conftest import BASE_URL
+from xllama_remote.api.client import ModelInfo, parse_model
 from xllama_remote.cli import app, format_model_line
-from xllama_remote.client import ModelInfo, parse_model
 
 MODELS_BODY = {
     "object": "list",

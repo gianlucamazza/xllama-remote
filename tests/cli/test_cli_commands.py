@@ -15,11 +15,11 @@ import respx
 from typer.testing import CliRunner
 
 from tests.conftest import BASE_URL, cli_output
-from xllama_remote import doctor
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.api.config import resolve
 from xllama_remote.cli import app
-from xllama_remote.client import XllamaClient
-from xllama_remote.config import resolve
-from xllama_remote.repl import Repl, ReplState
+from xllama_remote.ui import doctor
+from xllama_remote.ui.repl import Repl, ReplState
 
 ORIGIN = "http://xbox.invalid:11434"
 CHAT_URL = f"{BASE_URL}/chat/completions"
@@ -259,7 +259,7 @@ def test_read_prompt_does_not_touch_stdin_when_words_given(monkeypatch: pytest.M
 
 
 def test_plain_messages_strip_tool_turns() -> None:
-    from xllama_remote.context import plain_messages
+    from xllama_remote.harness.context import plain_messages
 
     hist = [
         {"role": "user", "content": "q"},

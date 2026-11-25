@@ -7,7 +7,7 @@ import json
 from collections.abc import Iterable, Iterator
 from typing import Any
 
-from xllama_remote.errors import ApiError, StreamTruncatedError, map_error_payload
+from xllama_remote.api.errors import ApiError, StreamTruncatedError, map_error_payload
 
 DONE = "[DONE]"
 

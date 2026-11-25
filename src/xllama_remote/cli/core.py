@@ -8,13 +8,14 @@ from typing import Annotated, Any
 
 import typer
 
-from xllama_remote import catalog, doctor, output
-from xllama_remote import config as cfgmod
+from xllama_remote.api import catalog
+from xllama_remote.api import config as cfgmod
+from xllama_remote.api.client import Completion, ModelInfo, StreamEvent
+from xllama_remote.api.errors import EXIT_ERROR, StreamTruncatedError, XlrError
 from xllama_remote.cli.common import fail, open_session, read_prompt, state
-from xllama_remote.client import Completion, ModelInfo, StreamEvent
-from xllama_remote.context import fit, plain_messages, reply_reserve
-from xllama_remote.errors import EXIT_ERROR, StreamTruncatedError, XlrError
-from xllama_remote.sessions import SessionStore
+from xllama_remote.harness.context import fit, plain_messages, reply_reserve
+from xllama_remote.harness.sessions import SessionStore
+from xllama_remote.ui import doctor, output
 
 JsonOpt = Annotated[bool, typer.Option("--json", help="Print machine-readable JSON.")]
 

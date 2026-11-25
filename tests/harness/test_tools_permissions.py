@@ -8,10 +8,10 @@ from pathlib import Path
 
 import pytest
 
-from xllama_remote.hooks import HookSpec
-from xllama_remote.hooks import run as run_hooks
-from xllama_remote.permissions import Permissions
-from xllama_remote.tools import ToolContext, ToolError, get_tools
+from xllama_remote.harness.hooks import HookSpec
+from xllama_remote.harness.hooks import run as run_hooks
+from xllama_remote.harness.permissions import Permissions
+from xllama_remote.harness.tools import ToolContext, ToolError, get_tools
 
 
 def _perm(tmp_path: Path, **kw: object) -> Permissions:

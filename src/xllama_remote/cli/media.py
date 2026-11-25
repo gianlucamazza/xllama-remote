@@ -10,10 +10,10 @@ from typing import Annotated, Any
 import typer
 from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TransferSpeedColumn
 
-from xllama_remote import output
+from xllama_remote.api.errors import XlrError
 from xllama_remote.cli.common import fail, read_prompt, state
 from xllama_remote.cli.core import JsonOpt
-from xllama_remote.errors import XlrError
+from xllama_remote.ui import output
 
 train_app = typer.Typer(help="On-device training status.", no_args_is_help=True)
 

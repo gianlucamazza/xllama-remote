@@ -35,7 +35,7 @@ from urllib.parse import urlparse
 import tomli_w
 from platformdirs import user_config_dir
 
-from xllama_remote.errors import ConfigError
+from xllama_remote.api.errors import ConfigError
 
 APP_NAME = "xlr"
 APP_AUTHOR = "gianlucamazza"
