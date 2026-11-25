@@ -1,0 +1,111 @@
+"""Error mapping: unreachable, 503 busy, 404 missing model, SSE error events."""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+import respx
+from typer.testing import CliRunner
+
+from tests.conftest import BASE_URL, cli_output
+from xllama_remote.cli import app
+from xllama_remote.client import XllamaClient
+from xllama_remote.errors import (
+    BUSY_HINT,
+    MODEL_MISSING_HINT,
+    UNREACHABLE_HINT,
+    ApiBusyError,
+    ApiError,
+    ApiUnreachableError,
+    ModelNotFoundError,
+    map_error_payload,
+    map_httpx_error,
+)
+
+MODELS_URL = f"{BASE_URL}/models"
+CHAT_URL = f"{BASE_URL}/chat/completions"
+
+BUSY_JSON = {"error": {"message": "busy", "type": "xllama_error"}}
+MISSING_JSON = {
+    "error": {
+        "message": "model 'missing-id' is not on this console; see GET /v1/models",
+        "type": "xllama_error",
+    }
+}
+
+
+def test_map_busy_payload() -> None:
+    err = map_error_payload({"message": "busy", "type": "xllama_error"}, status_code=503)
+    assert isinstance(err, ApiBusyError)
+    assert str(err) == BUSY_HINT
+
+
+def test_map_model_missing_payload() -> None:
+    err = map_error_payload(MISSING_JSON["error"], status_code=404)
+    assert isinstance(err, ModelNotFoundError)
+    assert "missing-id" in str(err)
+    assert "xlr models" in str(err)
+    assert MODEL_MISSING_HINT in str(err)
+
+
+def test_map_connect_error() -> None:
+    err = map_httpx_error(httpx.ConnectError("Connection refused"))
+    assert isinstance(err, ApiUnreachableError)
+    assert str(err) == UNREACHABLE_HINT
+
+
+@respx.mock
+def test_cli_connection_refused(runner: CliRunner, configured_env: str) -> None:
+    respx.get(MODELS_URL).mock(side_effect=httpx.ConnectError("Connection refused"))
+    result = runner.invoke(app, ["models"], catch_exceptions=False)
+    assert result.exit_code == 1
+    text = cli_output(result)
+    assert "foreground" in text.lower()
+    assert "LAN API" in text
+
+
+@respx.mock
+def test_cli_busy_503(runner: CliRunner, configured_env: str) -> None:
+    respx.post(CHAT_URL).mock(return_value=httpx.Response(503, json=BUSY_JSON))
+    result = runner.invoke(app, ["chat", "ping"], catch_exceptions=False)
+    assert result.exit_code == 1
+    text = cli_output(result)
+    assert "busy" in text.lower()
+    assert "503" in text
+
+
+@respx.mock
+def test_cli_model_missing_404(runner: CliRunner, configured_env: str) -> None:
+    respx.post(CHAT_URL).mock(return_value=httpx.Response(404, json=MISSING_JSON))
+    result = runner.invoke(app, ["chat", "--model", "missing-id", "ping"], catch_exceptions=False)
+    assert result.exit_code == 1
+    text = cli_output(result)
+    assert "missing-id" in text
+    assert "xlr models" in text
+
+
+@respx.mock
+def test_client_busy_and_missing_raise_typed_errors(configured_env: str) -> None:
+    respx.post(CHAT_URL).mock(return_value=httpx.Response(503, json=BUSY_JSON))
+    with XllamaClient(BASE_URL) as client, pytest.raises(ApiBusyError, match="503"):
+        client.chat("ping")
+
+    respx.post(CHAT_URL).mock(return_value=httpx.Response(404, json=MISSING_JSON))
+    with XllamaClient(BASE_URL) as client, pytest.raises(ModelNotFoundError, match="missing-id"):
+        client.chat("ping", model="missing-id")
+
+
+@respx.mock
+def test_sse_error_event(configured_env: str) -> None:
+    body = (
+        'data: {"error":{"message":"generation failed","type":"xllama_error"}}\n\ndata: [DONE]\n\n'
+    )
+    respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=body,
+        )
+    )
+    with XllamaClient(BASE_URL) as client, pytest.raises(ApiError, match="generation failed"):
+        list(client.iter_chat("ping"))

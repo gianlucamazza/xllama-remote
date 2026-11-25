@@ -1,0 +1,43 @@
+name: Bug report
+description: Something in xlr does not work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran and what went wrong. Do not include console IPs or credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+    validations:
+      required: true
+  - type: dropdown
+    id: command
+    attributes:
+      label: Command
+      options:
+        - xlr config
+        - xlr models
+        - xlr chat
+        - other / install / CI
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: xlr version / commit
+  - type: input
+    id: xllama
+    attributes:
+      label: xllama app version
+      description: For example 1.7.0.0 or 1.8.0.0, if this is an API mismatch.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output
+      description: CLI output with addresses redacted to http://<console-ip>:11434/v1
+      render: shell

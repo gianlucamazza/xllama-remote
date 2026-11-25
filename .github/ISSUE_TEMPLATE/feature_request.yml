@@ -1,0 +1,26 @@
+name: Feature request
+description: Propose a client command or behaviour
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What can you not do with the current xlr commands?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Prefer a thin command that maps to a documented xllama LAN API route.
+  - type: dropdown
+    id: roadmap
+    attributes:
+      label: Roadmap slice
+      options:
+        - Already listed on docs/ROADMAP.md
+        - New slice
+        - Unsure
+    validations:
+      required: true
