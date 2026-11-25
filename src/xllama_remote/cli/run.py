@@ -23,13 +23,15 @@ from xllama_remote.cli.common import (
     open_session,
     read_prompt,
     state,
+    warn_language,
 )
-from xllama_remote.harness.agent import chat_system
-from xllama_remote.harness.context import fit, plain_messages, reply_reserve
+from xllama_remote.harness import environment
+from xllama_remote.harness.context import fit, reply_reserve
+from xllama_remote.harness.language import normalize
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.tools import get_tools
-from xllama_remote.harness.turn import offered_tools, reply_language
+from xllama_remote.harness.turn import chat_messages, offered_tools
 from xllama_remote.ui import output, render
 from xllama_remote.ui.render import OutputFormat
 from xllama_remote.ui.repl import Repl, ReplState
@@ -88,25 +90,41 @@ def run(
     cid: Annotated[str | None, typer.Option("--cid", help="Continue this session id.")] = None,
     save: Annotated[bool, typer.Option("--save", help="Save as a new session.")] = False,
     output_format: FormatOpt = "text",
+    lang: Annotated[
+        str | None, typer.Option("--lang", help="Reply language (it, en…); default: config.")
+    ] = None,
 ) -> None:
     """Do one task. -t none is plain chat; other profiles let the model use tools here."""
     st = state(ctx)
     fmt = _format(output_format)
     text = read_prompt(task)
     session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
-    language = reply_language(text)
+    language = normalize(lang) or st.cfg().language
     try:
         with st.client() as probe:
             model = st.pick_model(probe, model, session.model if session else None)
             prof = st.model_profile(probe, model)
     except XlrError as exc:
         fail(exc)
-    chosen = [] if tools == "none" else offered_tools(_profile(tools), text, follow_up=True)
-    if not chosen:
-        auto = chat_system(language, cwd.resolve() if tools != "none" else None)["content"]
+    warn_language(model, prof, language)
+    if tools == "none":
         temp = temperature if temperature is not None else prof.temperature
-        _chat(st, text, session, fmt, model, system or auto, stream, temp, max_tokens, prof.n_ctx)
+        _chat(
+            st,
+            text,
+            session,
+            fmt,
+            model,
+            system,
+            stream,
+            temp,
+            max_tokens,
+            prof.n_ctx,
+            language=language,
+            cwd=cwd.resolve(),
+        )
         return
+    chosen = offered_tools(_profile(tools), text, max_tools=prof.max_tools)
     history = list(session.messages) if session else []
     try:
         with st.client() as client:
@@ -161,18 +179,23 @@ def _chat(
     temperature: float | None,
     max_tokens: int,
     n_ctx: int,
+    *,
+    language: str | None,
+    cwd: Path,
 ) -> None:
-    # The system message is rebuilt per request (language, cwd), never stored.
-    history = [
-        m for m in plain_messages(session.messages if session else []) if m["role"] != "system"
-    ]
-    user = {"role": "user", "content": text}
-    added: list[dict[str, Any]] = [user]
-    messages = fit(
-        [{"role": "system", "content": system}, *history, user],
-        n_ctx=n_ctx,
-        reserve=reply_reserve(max_tokens),
+    # The system message and environment are rebuilt per request, never stored.
+    built = chat_messages(
+        session.messages if session else [],
+        text,
+        language=language,
+        cwd=cwd,
+        placement=environment.DEFAULT_PLACEMENT,
     )
+    if system:
+        built[0] = {"role": "system", "content": system}
+    user = built[-1]
+    added: list[dict[str, Any]] = [user]
+    messages = fit(built, n_ctx=n_ctx, reserve=reply_reserve(max_tokens))
     opts: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "temperature": temperature}
     use_stream = fmt == "stream-json" or (
         fmt == "text" and (stream if stream is not None else output.is_tty())
@@ -253,7 +276,10 @@ def launch_repl(
 
         rs = ReplState(model=chosen, tools=tools)
         rs.cwd = cwd.resolve()
-        rs.n_ctx = profile_for(chosen).n_ctx
+        prof = profile_for(chosen)
+        rs.n_ctx, rs.max_tools = prof.n_ctx, prof.max_tools
+        rs.language = st.cfg().language
+        warn_language(chosen, prof, rs.language)
 
         def factory(s: ReplState) -> Any:
             return make_agent(
@@ -269,6 +295,7 @@ def launch_repl(
 
         repl = _repl(client, rs, session, factory)
         repl.profile_for = profile_for
+        repl.on_language = lambda code: warn_language(rs.model, profile_for(rs.model), code)
         repl.run()
     if session:
         output.err().print(

@@ -17,10 +17,11 @@ from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import XlrError
 from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.context import fit, reply_reserve
+from xllama_remote.harness.language import NAMES, normalize
 from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.sessions import Session
 from xllama_remote.harness.tools import PROFILES
-from xllama_remote.harness.turn import chat_messages, offered_tools, reply_language
+from xllama_remote.harness.turn import chat_messages, offered_tools
 
 Message = dict[str, Any]
 
@@ -29,6 +30,7 @@ HELP = """\
 /model ID          switch model
 /tools PROFILE     none (plain chat), read, edit, shell, all
 /compact           shrink the history to fit the model context
+/lang CODE|auto    reply language (it, en, es…); auto = the model mirrors you
 /thinking on|off   show the reasoning of thinking models (hidden by default)
 /clear             forget the conversation
 /exit              quit (Ctrl-D works too)"""
@@ -42,7 +44,7 @@ class ReplState:
     history: list[Message] = field(default_factory=list)
     language: str | None = None
     cwd: Path | None = None
-    used_tools_last_turn: bool = False
+    max_tools: int = 6
     show_thinking: bool = False
     n_ctx: int = 2048
 
@@ -71,6 +73,7 @@ class Repl:
         self.out = out
         self.err = err
         self.profile_for: Callable[[str | None], Any] | None = None
+        self.on_language: Callable[[str | None], None] | None = None
         if session:
             state.history = list(session.messages)
 
@@ -118,11 +121,18 @@ class Repl:
         elif cmd == "/model" and arg:
             st.model = arg
             if self.profile_for is not None:
-                st.n_ctx = self.profile_for(arg).n_ctx
+                prof = self.profile_for(arg)
+                st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
             self._say(f"model: {arg}", to_err=True)
         elif cmd == "/tools" and arg in PROFILES:
             st.tools = arg
             self._say(f"tools: {arg}", to_err=True)
+        elif cmd == "/lang":
+            st.language = normalize(arg) if arg not in ("", "auto", "off") else None
+            shown = NAMES.get(st.language or "", st.language) or "auto (the model mirrors you)"
+            self._say(f"reply language: {shown}", to_err=True)
+            if self.on_language is not None:
+                self.on_language(st.language)
         elif cmd == "/thinking" and arg in ("on", "off"):
             st.show_thinking = arg == "on"
             self._say(f"thinking: {'shown' if st.show_thinking else 'hidden'}", to_err=True)
@@ -148,21 +158,14 @@ class Repl:
 
     def _turn(self, line: str) -> None:
         st = self.state
-        st.language = reply_language(line, st.language)
-        tools: list[Any] = []
-        agent: Agent | None = None
         if st.agent:
             agent = self.agent_factory(st)
-            tools = offered_tools(agent.tools, line, follow_up=st.used_tools_last_turn)
-        if agent is not None and tools:
-            agent.tools = tools
+            agent.tools = offered_tools(agent.tools, line, max_tools=st.max_tools)
             result = agent.run(line, history=st.history, language=st.language)
             st.history = result.messages
-            st.used_tools_last_turn = any(m.get("role") == "tool" for m in result.new_messages)
             self._persist(result.new_messages)
             self._say(result.final)
             return
-        st.used_tools_last_turn = False
         user = {"role": "user", "content": line}
         messages = fit(
             chat_messages(st.history, line, language=st.language, cwd=st.cwd),
@@ -190,6 +193,8 @@ class Repl:
                 self.out.flush()
 
         for event in self.client.stream(messages, model=st.model, max_tokens=st.max_tokens):
+            if event.reasoning:
+                show([(True, event.reasoning)])
             if event.text:
                 show(splitter.feed(event.text))
             finish = event.finish_reason or finish

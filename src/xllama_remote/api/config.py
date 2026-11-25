@@ -53,6 +53,7 @@ ENV_BASE_URL = "XLR_BASE_URL"
 ENV_PROFILE = "XLR_PROFILE"
 ENV_BACKEND = "XLR_BACKEND"
 ENV_MODEL = "XLR_MODEL"
+ENV_LANG = "XLR_LANG"
 ENV_API_KEY = "XLR_API_KEY"
 BACKENDS = ("auto", "xllama", "openai")
 Source = Literal["flag", "env", "profile", "file"]
@@ -74,6 +75,7 @@ class ResolvedConfig:
     profile: str | None = None
     model: str | None = None
     backend: str = "auto"  # "auto" | "xllama" | "openai"
+    language: str | None = None  # reply language (ISO 639-1); None = the model mirrors
     api_key: str | None = field(default=None, repr=False)
 
 
@@ -156,9 +158,18 @@ def resolve(
     key_env = profile.get("api_key_env") or data.get("api_key_env")
     api_key = env.get(ENV_API_KEY) or (env.get(str(key_env)) if key_env else None) or None
 
+    language = env.get(ENV_LANG) or profile.get("language") or data.get("language") or None
+
     def done(url: str, source: Source) -> ResolvedConfig:
         return ResolvedConfig(
-            normalize_base_url(url), source, path, profile_name, model, backend, api_key
+            normalize_base_url(url),
+            source,
+            path,
+            profile_name,
+            model,
+            backend,
+            str(language) if language else None,
+            api_key,
         )
 
     if cli_base_url and cli_base_url.strip():

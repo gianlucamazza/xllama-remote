@@ -20,6 +20,7 @@ from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.harness import models as models_mod
 from xllama_remote.harness.agent import Agent, AgentEvent
 from xllama_remote.harness.hooks import HookSpec
+from xllama_remote.harness.language import NAMES
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import Mode, Permissions
 from xllama_remote.harness.sessions import Session, SessionStore
@@ -199,6 +200,18 @@ JsonOpt = Annotated[bool, typer.Option("--json", help="Print machine-readable JS
 
 
 _WARNED: set[str] = set()
+
+
+def warn_language(model: str | None, profile: ModelProfile, language: str | None) -> None:
+    """Once per model+language: the model card does not list this language."""
+    key = f"lang:{model}:{language}"
+    if profile.covers(language) is False and key not in _WARNED:
+        _WARNED.add(key)
+        langs = ", ".join(profile.languages or ())
+        output.err().print(
+            f"[yellow]note:[/] {model} does not list {NAMES.get(language or '', language)} "
+            f"(model card: {langs}); replies may drift to another language."
+        )
 
 
 def mode_for(accept_edits: bool, yolo: bool) -> Mode:

@@ -224,24 +224,27 @@ def test_max_steps(tmp_path: Path) -> None:
 
 
 @respx.mock
-def test_claimed_action_without_tool_call_is_retried_fresh_and_required(tmp_path: Path) -> None:
+def test_text_reply_is_final_no_hidden_retry(tmp_path: Path) -> None:
+    """A text answer is the answer: claimed-but-not-done actions are an eval
+    metric and a server contract (xllama#563), not a client-side retry."""
+    route = respx.post(CHAT_URL).mock(return_value=_text("Ho controllato la cartella."))
+    result = _agent(tmp_path).run("quali file ci sono?")
+    assert result.stopped == "done" and route.call_count == 1
+
+
+@respx.mock
+def test_environment_block_is_sent_but_not_stored(tmp_path: Path) -> None:
     sent: list[dict[str, Any]] = []
-    replies = iter(
-        [
-            _text("Ho controllato la cartella e ci sono tre file."),
-            _call("list_dir", {}),
-            _text("ok"),
-        ]
-    )
 
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append(json.loads(request.content))
-        return next(replies)
+        return _text("ok")
 
     respx.post(CHAT_URL).mock(side_effect=handler)
-    history = [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao!"}]
-    result = _agent(tmp_path).run("quali file ci sono?", history=history)
-    assert result.stopped == "done"
-    assert sent[1]["tool_choice"] == "required"
-    assert [m["role"] for m in sent[1]["messages"]] == ["system", "user"]
-    assert any(m["role"] == "tool" for m in result.messages)
+    result = _agent(tmp_path).run("che ore sono?")
+    msgs = sent[0]["messages"]
+    assert msgs[-2]["role"] == "user" and msgs[-2]["content"].startswith("<environment_context>")
+    assert (
+        "<current_date>" in msgs[-2]["content"] and str(tmp_path.resolve()) in msgs[-2]["content"]
+    )
+    assert not any("<environment_context>" in (m.get("content") or "") for m in result.messages)

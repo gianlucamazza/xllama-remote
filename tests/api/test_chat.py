@@ -90,7 +90,8 @@ def test_chat_non_stream(runner: CliRunner, configured_env: str) -> None:
     def _check(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         assert body["messages"][0]["role"] == "system"
-        assert body["messages"][1:] == [{"role": "user", "content": "Say hi"}]
+        assert body["messages"][1]["content"].startswith("<environment_context>")
+        assert body["messages"][2:] == [{"role": "user", "content": "Say hi"}]
         assert body["max_tokens"] == 512
         assert body["stream"] is False
         assert body["model"] == "lfm25-350m"  # always explicit: model-agnostic
