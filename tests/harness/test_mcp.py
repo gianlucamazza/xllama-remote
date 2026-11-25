@@ -117,6 +117,48 @@ def test_tools_subset_and_unavailable_server(tmp_path: Path) -> None:
     assert warnings and "dead not available" in warnings[0]
 
 
+def test_a_slow_server_is_skipped_not_fatal(tmp_path: Path) -> None:
+    import asyncio
+    import contextlib
+
+    @contextlib.asynccontextmanager
+    async def hang() -> Any:
+        await asyncio.sleep(3600)
+        yield
+
+    def target(spec: mcp.ServerSpec) -> Any:
+        return hang() if spec.name == "slow" else _weather()
+
+    warnings: list[str] = []
+    specs = [
+        mcp.ServerSpec("slow", command=("x",), enabled=True),
+        mcp.ServerSpec("wx", command=("x",), enabled=True),
+    ]
+    hub = mcp.McpHub(
+        specs, cwd=tmp_path, target=target, on_warning=warnings.append, connect_timeout_s=0.5
+    )
+    with hub:
+        assert {t.server for t in hub.tools} == {"wx"}
+        assert "did not start" in hub.status()[0]["error"]
+    assert any("slow not available: did not start" in w for w in warnings)
+    assert hub._thread is None
+
+
+def test_bearer_server_gets_a_client_with_mcp_timeouts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("XLR_MCP_TOKEN", "t0ken")
+    spec = mcp.ServerSpec("gh", url="https://mcp.invalid/", bearer_token_env="XLR_MCP_TOKEN")
+    hub = mcp.McpHub([], cwd=tmp_path)
+    hub._default_target(spec)
+    (http,) = hub._http
+    assert http.headers["Authorization"] == "Bearer t0ken"
+    assert http.timeout.read == 300.0 and http.timeout.connect == 30.0
+    monkeypatch.delenv("XLR_MCP_TOKEN")
+    with pytest.raises(ConfigError, match="XLR_MCP_TOKEN is not set"):
+        hub._default_target(spec)
+
+
 def test_helpers() -> None:
     assert mcp.exposed_name("gh", "create.issue", set()) == "gh_create_issue"
     assert mcp.exposed_name("a", "x", {"x", "a_x"}) == "a_x_2"

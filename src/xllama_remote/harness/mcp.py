@@ -46,6 +46,8 @@ NAME_OK = re.compile(r"^[A-Za-z0-9_-]{1,64}$")  # what OpenAI-style APIs accept
 DESCRIPTION_CHARS = 300
 CONNECT_TIMEOUT_S = 30.0
 CALL_TIMEOUT_S = 60.0
+HTTP_TIMEOUT_S = 30.0  # connect/write/pool, as in the SDK's default HTTP client
+HTTP_READ_TIMEOUT_S = 300.0
 INSTALL_HINT = "MCP needs the optional SDK: uv tool install 'xllama-remote[mcp]'"
 SCHEMA_NOISE = ("$schema", "title")
 
@@ -216,6 +218,7 @@ class McpHub:
         self._thread: threading.Thread | None = None
         self._stop: asyncio.Event | None = None
         self._logs: list[Any] = []
+        self._http: list[Any] = []  # HTTP clients we created; the SDK closes only its own
 
     # -- lifecycle -------------------------------------------------------------
 
@@ -229,7 +232,11 @@ class McpHub:
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, name="xlr-mcp", daemon=True)
         self._thread.start()
-        self._run(self._start_all(), timeout=self.connect_timeout_s + 5)
+        try:
+            self._run(self._start_all(), timeout=self.connect_timeout_s + 10)
+        except BaseException:
+            self.close()  # never leave the loop thread or started servers behind
+            raise
         self._register()
         return self
 
@@ -246,7 +253,10 @@ class McpHub:
             self.warn(f"MCP shutdown: {exc}")
         loop.call_soon_threadsafe(loop.stop)
         thread.join(timeout=5)
-        loop.close()
+        if thread.is_alive():  # a server ignored cancellation; the daemon thread dies with us
+            self.warn("MCP: event loop did not stop within 5 s")
+        else:
+            loop.close()
         self._loop = self._thread = None
         for log in self._logs:
             log.close()
@@ -275,7 +285,12 @@ class McpHub:
                 return spec.url
             import httpx2
 
-            http = httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"})
+            # Same timeouts as the SDK's own client: a response stream may stay open.
+            http = httpx2.AsyncClient(
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=httpx2.Timeout(HTTP_TIMEOUT_S, read=HTTP_READ_TIMEOUT_S),
+            )
+            self._http.append(http)
             return streamable_http_client(spec.url, http_client=http)
         from mcp.client.stdio import StdioServerParameters
 
@@ -324,24 +339,31 @@ class McpHub:
                 return tools
 
     async def _start_all(self) -> None:
+        """Start every server; one that fails or is slow is reported and skipped."""
         self._stop = asyncio.Event()
-        readies = []
+        readies: list[asyncio.Future[None]] = []
         for server in self.servers:
             ready: asyncio.Future[None] = asyncio.get_running_loop().create_future()
             server.task = asyncio.create_task(self._serve(server, ready))
             readies.append(ready)
-        done = await asyncio.wait_for(
-            asyncio.gather(*readies, return_exceptions=True), self.connect_timeout_s
-        )
-        for server, outcome in zip(self.servers, done, strict=True):
-            if isinstance(outcome, BaseException):
-                self.warn(f"MCP server {server.spec.name} not available: {server.error or outcome}")
+        await asyncio.wait(readies, timeout=self.connect_timeout_s)
+        for server, ready in zip(self.servers, readies, strict=True):
+            if not ready.done():
+                server.error = f"did not start within {self.connect_timeout_s:g} s"
+                if server.task is not None:
+                    server.task.cancel()
+            elif ready.exception() is None:
+                continue
+            self.warn(f"MCP server {server.spec.name} not available: {server.error}")
 
     async def _stop_all(self) -> None:
         if self._stop is not None:
             self._stop.set()
         tasks = [s.task for s in self.servers if s.task is not None]
         await asyncio.gather(*tasks, return_exceptions=True)
+        for http in self._http:
+            await http.aclose()
+        self._http.clear()
 
     async def _call(self, server: _Server, name: str, args: dict[str, Any]) -> Any:
         if server.client is None:
