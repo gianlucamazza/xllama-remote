@@ -34,6 +34,16 @@ class Tool:
     risk: Risk
     run: Callable[[dict[str, Any], ToolContext], str]
     summarize: Callable[[dict[str, Any]], str] | None = None
+    server: str | None = None  # MCP server that provides it; None = built-in
+    remote_name: str | None = None  # the server's own name, if it had to be changed
+    doc: str = ""  # extra text tool retrieval matches against (e.g. a long MCP description)
+
+    @property
+    def qualified(self) -> str:
+        """Name used by permission rules: ``server.tool`` for MCP tools."""
+        if self.server is None:
+            return self.name
+        return f"{self.server}.{self.remote_name or self.name}"
 
     def schema(self) -> dict[str, Any]:
         return {
@@ -54,9 +64,13 @@ class Tool:
             if key not in args:
                 raise ToolError(f"missing required argument {key!r}")
         types = {"string": str, "integer": int, "boolean": bool}
+        # No declared properties, or additionalProperties allowed: any key is valid.
+        closed = bool(props) and self.parameters.get("additionalProperties") is not True
         for key, value in args.items():
             if key not in props:
-                raise ToolError(f"unknown argument {key!r}")
+                if closed:
+                    raise ToolError(f"unknown argument {key!r}")
+                continue
             want = types.get(props[key].get("type", ""))
             if want and (not isinstance(value, want) or (want is int and isinstance(value, bool))):
                 raise ToolError(f"argument {key!r} must be {props[key]['type']}")

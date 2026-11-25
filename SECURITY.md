@@ -17,6 +17,8 @@ Enable **Settings → LAN API** only on a network you trust. Keep xllama in the 
 - `.git`, `.ssh`, `.aws`, `.gnupg`, `.env`, `.netrc` are never written (and secret stores never read), even with `--yolo`;
 - `deny` rules in `[agent]` always win.
 
+MCP servers (`[mcp.servers.*]`, off by default) run with your user's rights, as in any MCP client. xlr starts only enabled ones and passes a stdio server only the variables you name in `env`. Each tool call asks unless the server's `allow` lists it, and `deny` rules (`server.tool`) win. Enable servers you would run yourself.
+
 Use `--yolo` only in a throwaway container or VM.
 
 ## API keys and network

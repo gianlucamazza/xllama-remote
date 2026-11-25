@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- MCP client (`[mcp]` extra, official SDK): `[mcp.servers.<name>]` with `command` (stdio) or `url` (Streamable HTTP, `bearer_token_env`), `enabled`, `allow`, `tools`, `env`, `timeout_s`. Tools join every profile but `none` and are trimmed per turn by retrieval. New risk `mcp` asks unless allowed, `deny` matches `server.tool`. `xlr mcp ls`.
+
 - Tool retrieval eval: 23 `retrieval` cases (it/en/es/fr/de) whose tool is one of 12 MCP-style `extra_tools`, a `retrieval_recall` metric (expected tool among those offered, apart from the model's call) and `--variant extra-tools` (the 12 tools on every case).
 
 - `language = "system"` (OS locale, opt-in); `config show` prints backend and reply language.
