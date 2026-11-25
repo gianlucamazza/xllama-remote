@@ -28,6 +28,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `api/sse` | `data:` frames with `[DONE]` tracking; NDJSON for `/api/pull` |
 | `api/client` | Every LAN API endpoint; 503 retry; truncation detection; tool-call parsing |
 | `harness/context` | Token estimate (chars/3) and the compaction ladder |
+| `harness/compaction` | `/compact`: the model summarizes older turns into one message |
 | `harness/sessions` | Append-only JSONL conversations under the platform data dir |
 | `harness/permissions` | Decides each tool call; enforced in code, never in the prompt |
 | `harness/tools/` | `read_file`, `list_dir`, `grep`, `write_file`, `edit_file`, `run_shell`; profiles |
@@ -69,6 +70,8 @@ What the harness does **not** do: guess the user's language, route tools by keyw
 3. Drop the oldest turn groups. An assistant message with `tool_calls` drops together with its tool results. The system message and the current turn are never dropped.
 
 The server trims too; trimming here first keeps transcripts valid (no orphaned `tool` messages) and visible.
+
+The ladder loses whatever it drops. `/compact` in the REPL (`harness/compaction.py`, the Claude Code / Codex pattern) keeps it instead. It renders everything before the latest exchange, tool calls and results included, as one text transcript, cut from the oldest side to fit `n_ctx`. It sends that on the plain path and replaces it with one `Summary of the earlier conversation:` user message. The system message and the latest exchange stay as they are. When the history first stops fitting, the REPL says so once. `/compact trim` runs the ladder at half the context instead, with no request.
 
 ## Permission model
 

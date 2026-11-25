@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: MIT
+"""Summarising compaction: replace older turns with a "state so far" message.
+
+Same pattern as Claude Code's ``/compact`` and Codex's compaction: the model
+writes a short summary of the conversation, and the history becomes that
+summary plus the latest exchange. Unlike :func:`~xllama_remote.harness.context.fit`,
+which drops whole turns, facts from the dropped turns survive in the summary.
+
+The request goes on the plain chat path (no tools), so tool calls and their
+results are rendered into one text transcript. On a 2048-token model the
+transcript is cut from the oldest side to fit; what is cut is said in it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.harness.context import estimate_tokens, reply_reserve, truncate_text
+from xllama_remote.harness.language import instruction
+from xllama_remote.harness.reasoning import strip as strip_reasoning
+
+Message = dict[str, Any]
+
+SUMMARY_PREFIX = "Summary of the earlier conversation:\n"
+SUMMARY_TOKENS = 300
+TOOL_RESULT_CHARS = 400
+PROMPT = (
+    "Summarize the conversation above so it can be continued without it: what the user "
+    "wants, facts learned (file names, contents, command results), decisions made, and "
+    "what is still open. Keep names and numbers exact. At most 150 words, no preamble."
+)
+
+
+class CompactionError(Exception):
+    """Compaction could not produce a summary; the history is left as it was."""
+
+
+@dataclass(frozen=True)
+class Compacted:
+    messages: list[Message]
+    summary: str
+    replaced: int  # messages folded into the summary
+
+
+def _latest_exchange(history: list[Message]) -> int:
+    """Index of the last user message (start of the exchange that is kept)."""
+    starts = [i for i, m in enumerate(history) if m.get("role") == "user"]
+    return starts[-1] if starts else len(history)
+
+
+def transcript(messages: list[Message]) -> str:
+    """Text rendering of a conversation, tool turns included."""
+    lines: list[str] = []
+    for m in messages:
+        role, content = m.get("role"), m.get("content")
+        text = content if isinstance(content, str) else ""
+        if role == "user":
+            lines.append(f"User: {text}")
+        elif role == "assistant":
+            if text.strip():
+                lines.append(f"Assistant: {strip_reasoning(text)}")
+            for call in m.get("tool_calls") or []:
+                fn = call.get("function", {})
+                lines.append(f"Assistant called {fn.get('name')}({fn.get('arguments') or '{}'})")
+        elif role == "tool":
+            lines.append(f"Tool result: {truncate_text(text, TOOL_RESULT_CHARS)}")
+    return "\n".join(lines)
+
+
+def request(
+    older: list[Message], *, n_ctx: int, max_tokens: int, language: str | None
+) -> list[Message]:
+    """The summarisation request, cut from the oldest side to fit ``n_ctx``."""
+    system = {"role": "system", "content": "You summarize conversations." + instruction(language)}
+    rendered = transcript(older)
+
+    def build(text: str) -> list[Message]:
+        wrapped = f"<conversation>\n{text}\n</conversation>\n\n{PROMPT}"
+        return [system, {"role": "user", "content": wrapped}]
+
+    budget = n_ctx - reply_reserve(max_tokens)
+    messages = build(rendered)
+    while estimate_tokens(messages) > budget and rendered:
+        excess = (estimate_tokens(messages) - budget) * 3 + 64
+        cut = rendered[excess:]
+        rendered = cut[cut.find("\n") + 1 :] if "\n" in cut else ""
+        messages = build("[earlier turns omitted]\n" + rendered)
+    return messages
+
+
+def compact(
+    client: XllamaClient,
+    history: list[Message],
+    *,
+    model: str | None,
+    n_ctx: int,
+    max_tokens: int = SUMMARY_TOKENS,
+    temperature: float | None = None,
+    language: str | None = None,
+) -> Compacted:
+    """Summarise everything before the latest exchange (system message kept)."""
+    system = [m for m in history[:1] if m.get("role") == "system"]
+    body = history[len(system) :]
+    keep_from = _latest_exchange(body)
+    older, recent = body[:keep_from], body[keep_from:]
+    if not older:
+        raise CompactionError("nothing to compact before the latest exchange")
+    done = client.complete(
+        request(older, n_ctx=n_ctx, max_tokens=max_tokens, language=language),
+        model=model,
+        max_tokens=max_tokens,
+        temperature=temperature,
+    )
+    summary = strip_reasoning(done.content or "").strip()
+    if not summary:
+        raise CompactionError(
+            "the model returned an empty summary"
+            + (" (it hit max_tokens)" if done.finish_reason == "length" else "")
+        )
+    note = {"role": "user", "content": SUMMARY_PREFIX + summary}
+    return Compacted([*system, note, *recent], summary, len(older))
+
+
+def describe(messages: list[Message]) -> str:
+    """Size of a history, for the REPL."""
+    return f"{len(messages)} messages, ~{estimate_tokens(messages)} tokens"

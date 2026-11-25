@@ -18,7 +18,6 @@
 
 ## Next
 
-- **Summarising compaction**: `/compact` that asks the model for a "state so far" message, for long REPL sessions.
 - **OS sandbox for `run_shell`** on Linux (bubblewrap, network off).
 - **MCP client**: MCP tools registered in the same registry, off by default, enabled per server, trimmed per turn by tool retrieval.
 - **LAN discovery**: opt-in `xlr discover` probing `/health` on the local /24.

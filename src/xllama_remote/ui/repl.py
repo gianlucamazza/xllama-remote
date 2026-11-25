@@ -16,7 +16,8 @@ from typing import Any, TextIO
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import XlrError
 from xllama_remote.harness.agent import Agent
-from xllama_remote.harness.context import fit, reply_reserve
+from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
+from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
 from xllama_remote.harness.language import NAMES, normalize
 from xllama_remote.harness.models import reply_budget
 from xllama_remote.harness.reasoning import ThinkSplitter
@@ -30,7 +31,8 @@ HELP = """\
 /help              this list
 /model ID          switch model
 /tools PROFILE     none (plain chat), read, edit, shell, all
-/compact           shrink the history to fit the model context
+/compact           summarize older turns into one message (the model writes it)
+/compact trim      drop old tool results and turns instead (no request)
 /lang CODE|auto    reply language (it, en, es…); auto = the model mirrors you
 /thinking on|off   show the reasoning of thinking models (hidden by default)
 /clear             forget the conversation
@@ -48,6 +50,7 @@ class ReplState:
     max_tools: int = 6
     show_thinking: bool = False
     n_ctx: int = 2048
+    full_noted: bool = False  # "history no longer fits" said since the last compaction
 
     @property
     def agent(self) -> bool:
@@ -143,22 +146,56 @@ class Repl:
             if self.session:
                 self.session.rewrite([])
             self._say("history cleared", to_err=True)
-        elif cmd == "/compact":
-            before = len(st.history)
-            st.history = fit(
-                st.history,
-                n_ctx=st.n_ctx // 2,
-                reserve=0,
-                keep_tool_results=1,
-            )
-            if self.session:
-                self.session.rewrite(st.history)
-            self._say(f"history: {before} → {len(st.history)} messages", to_err=True)
+        elif cmd == "/compact" and arg in ("", "trim"):
+            self._compact(trim=arg == "trim")
         else:
             self._say(f"unknown or incomplete command: {line} (try /help)", to_err=True)
         return None
 
+    def _compact(self, *, trim: bool) -> None:
+        st = self.state
+        before = describe(st.history)
+        if trim:
+            st.history = fit(st.history, n_ctx=st.n_ctx // 2, reserve=0, keep_tool_results=1)
+        else:
+            self._say("summarizing older turns…", to_err=True)
+            try:
+                done = compact(
+                    self.client,
+                    st.history,
+                    model=st.model,
+                    n_ctx=st.n_ctx,
+                    max_tokens=max(SUMMARY_TOKENS, st.max_tokens),
+                    language=st.language,
+                )
+            except (CompactionError, XlrError) as exc:
+                self._say(f"not compacted: {exc}", to_err=True)
+                return
+            st.history = done.messages
+            self._say(done.summary, to_err=True)
+        if self.session:
+            self.session.rewrite(st.history)
+        st.full_noted = False
+        self._say(f"history: {before} → {describe(st.history)}", to_err=True)
+
+    def _note_if_full(self) -> None:
+        """Say once when older turns start being left out of requests."""
+        st = self.state
+        budget = st.n_ctx - reply_reserve(st.max_tokens)
+        if st.full_noted or estimate_tokens(st.history) <= budget:
+            return
+        st.full_noted = True
+        self._say(
+            f"note: the history no longer fits {st.n_ctx} tokens, so older turns are left out "
+            "of requests; /compact summarizes them.",
+            to_err=True,
+        )
+
     def _turn(self, line: str) -> None:
+        self._answer(line)
+        self._note_if_full()
+
+    def _answer(self, line: str) -> None:
         st = self.state
         if st.agent:
             agent = self.agent_factory(st)

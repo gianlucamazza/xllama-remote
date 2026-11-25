@@ -98,7 +98,7 @@ xllama-only commands (`model pull`, `image`, `train`) say so on other backends.
 
 | Command | What it does |
 | --- | --- |
-| `xlr` | REPL. `/help`, `/model`, `/tools`, `/thinking on`, `/compact`, `/clear`, `/exit` |
+| `xlr` | REPL. `/help`, `/model`, `/tools`, `/thinking on`, `/compact` (the model summarizes older turns; `/compact trim` just drops them), `/clear`, `/exit` |
 | `xlr run TASK…` | One task. `-t none` plain chat · `read` (default) · `edit` · `shell` · `all` · `auto`; `-o text\|json\|stream-json`; `-c`, `--cid`, `--save`; `-` inserts stdin |
 | `xlr sessions ls\|show\|rm\|resume` | Saved conversations (JSONL in the platform data dir) |
 | `xlr model ls\|show\|pull\|eval` | Console models; `show` = catalogue facts; `eval` = tool-use suite (102 cases) |
