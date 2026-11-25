@@ -35,6 +35,7 @@ def ls_cmd(cwd: CwdOpt = Path("."), as_json: JsonOpt = False) -> None:
                 "error": state["error"] if state else None,
                 "tools": state["tools"] if state else [],
                 "allowed": state["allowed"] if state else [],
+                "missing": state["missing"] if state else [],
             }
         )
     if as_json:
@@ -54,3 +55,6 @@ def ls_cmd(cwd: CwdOpt = Path("."), as_json: JsonOpt = False) -> None:
         for tool in row["tools"]:
             mark = " (runs without asking)" if tool in row["allowed"] else ""
             con.print(f"  {tool}{mark}", markup=False)
+        if row["missing"]:
+            names = ", ".join(row["missing"])
+            con.print(f"  not offered by the server (check tools/allow): {names}", markup=False)

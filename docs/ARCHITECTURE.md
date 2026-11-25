@@ -69,7 +69,7 @@ What the harness does **not** do: guess the user's language, route tools by keyw
 `harness/mcp.py` uses the official Python SDK (`mcp`, optional extra), whose `Client` speaks stdio and Streamable HTTP. The SDK is async, so one event loop on a background thread owns every connection for the life of a run or REPL session (`McpHub`), and the sync agent loop calls into it with a timeout. At start it lists each server's tools, with pagination, and turns them into `Tool`s:
 
 - names stay the server's own unless they clash or contain characters OpenAI-style APIs reject (then `server_tool`);
-- the description is cut to its first paragraph (≤300 chars); the full text is still indexed by retrieval;
+- the description is put on one line, every paragraph included, and cut at 300 chars; when it is cut, the full text is still indexed by retrieval (`Tool.doc`);
 - `title` and `$schema` are stripped from input schemas.
 
 A server that fails to start is reported and skipped. A stdio server gets the SDK's safe default environment plus only the variables named in `env`. Results keep their text parts (structured content when there is no text). An `isError` result becomes a tool error the model can see.

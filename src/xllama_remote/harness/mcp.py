@@ -29,6 +29,7 @@ and tool retrieval trims them per turn to the model's ``max_tools``.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import os
 import re
@@ -37,6 +38,7 @@ from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeVar
+from urllib.parse import urlsplit
 
 from xllama_remote.api.errors import ConfigError
 from xllama_remote.harness.tools import Tool, ToolContext, ToolError
@@ -63,6 +65,16 @@ class ServerSpec:
     tools: tuple[str, ...] | None = None  # None = every tool the server lists
     enabled: bool = False
     timeout_s: float = CALL_TIMEOUT_S
+
+
+def _loopback(url: str) -> bool:
+    host = urlsplit(url).hostname or ""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _strings(value: object, where: str) -> tuple[str, ...]:
@@ -95,6 +107,16 @@ def parse_servers(section: dict[str, Any]) -> list[ServerSpec]:
         if bearer is not None and (not isinstance(bearer, str) or not url):
             raise ConfigError(
                 f"{where} bearer_token_env is an environment variable name, for url servers."
+            )
+        if (
+            bearer is not None
+            and isinstance(url, str)
+            and url.startswith("http://")
+            and not _loopback(url)
+        ):
+            raise ConfigError(
+                f"{where} bearer_token_env needs an https:// url (plain http only on localhost):"
+                " the token would cross the network unencrypted."
             )
         timeout = table.get("timeout_s", CALL_TIMEOUT_S)
         if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
@@ -137,11 +159,14 @@ def clean_schema(schema: object) -> dict[str, Any]:
 
 
 def short_description(text: str | None, fallback: str) -> str:
-    """First paragraph, at most :data:`DESCRIPTION_CHARS`: small context windows."""
-    first = (text or "").strip().split("\n\n")[0].replace("\n", " ").strip() or fallback
-    if len(first) <= DESCRIPTION_CHARS:
-        return first
-    cut = first[:DESCRIPTION_CHARS].rsplit(" ", 1)[0]
+    """The description on one line, at most :data:`DESCRIPTION_CHARS`: small context windows.
+
+    Every paragraph counts (a second one often holds the rules for the
+    arguments); what does not fit is still indexed for retrieval (``Tool.doc``)."""
+    flat = " ".join((text or "").split()) or fallback
+    if len(flat) <= DESCRIPTION_CHARS:
+        return flat
+    cut = flat[:DESCRIPTION_CHARS].rsplit(" ", 1)[0]
     return cut + "…"
 
 
@@ -186,6 +211,7 @@ class _Server:
     task: asyncio.Task[None] | None = None
     tools: list[Any] = field(default_factory=list)
     error: str | None = None
+    missing: list[str] = field(default_factory=list)  # names in tools/allow it doesn't have
 
 
 def _log_dir() -> Path:
@@ -386,6 +412,12 @@ class McpHub:
     def _register(self) -> None:
         taken = set(self.reserved)
         for server in self.servers:
+            listed = {remote.name for remote in server.tools}
+            if server.client is not None:  # a server that failed has its own warning
+                named = [*(server.spec.tools or ()), *server.spec.allow]
+                server.missing = sorted({n for n in named if n not in listed})
+                for n in server.missing:
+                    self.warn(f"MCP server {server.spec.name} has no tool {n!r} (in tools/allow)")
             wanted = server.spec.tools
             for remote in server.tools:
                 if wanted is not None and remote.name not in wanted:
@@ -406,16 +438,17 @@ class McpHub:
             return f"MCP {spec.name}.{remote.name} {shown}"
 
         full = (remote.description or "").strip()
+        short = short_description(full, remote.title or remote.name)
         return Tool(
             name,
-            short_description(full, remote.title or remote.name),
+            short,
             clean_schema(remote.input_schema),
             "mcp",
             run,
             summarize,
             server=spec.name,
             remote_name=remote.name if name != remote.name else None,
-            doc=full if len(full) > DESCRIPTION_CHARS else "",
+            doc=full if short.endswith("…") else "",  # the part the model doesn't see
         )
 
     def status(self) -> list[dict[str, Any]]:
@@ -430,6 +463,7 @@ class McpHub:
                     "error": s.error,
                     "tools": [t.name for t in mine],
                     "allowed": [t.name for t in mine if (t.remote_name or t.name) in s.spec.allow],
+                    "missing": s.missing,
                 }
             )
         return rows

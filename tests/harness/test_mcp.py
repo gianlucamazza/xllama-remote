@@ -82,7 +82,8 @@ def test_hub_registers_calls_and_reports(tmp_path: Path) -> None:
         assert set(tools) == {"get_forecast", "wx_read_file", "broken"}
         forecast = tools["get_forecast"]
         assert forecast.risk == "mcp" and forecast.qualified == "wx.get_forecast"
-        assert forecast.description == "Get the weather forecast for a location."
+        assert forecast.description == "Get the weather forecast for a location. Long details here."
+        assert forecast.doc == ""  # nothing was cut
         assert "title" not in json.dumps(forecast.parameters)
         assert forecast.parameters["required"] == ["location"]
         assert tools["wx_read_file"].qualified == "wx.read_file"
@@ -98,9 +99,49 @@ def test_hub_registers_calls_and_reports(tmp_path: Path) -> None:
                 "error": None,
                 "tools": ["get_forecast", "wx_read_file", "broken"],
                 "allowed": ["get_forecast"],
+                "missing": [],
             }
         ]
     assert hub.status()[0]["connected"] is False
+
+
+def test_names_the_server_does_not_have_are_reported(tmp_path: Path) -> None:
+    warnings: list[str] = []
+    specs = [
+        mcp.ServerSpec(
+            "wx",
+            command=("unused",),
+            enabled=True,
+            tools=("get_forecast", "get_forcast"),
+            allow=("get_forecast", "brokn"),
+        )
+    ]
+    with mcp.McpHub(
+        specs, cwd=tmp_path, target=lambda s: _weather(), on_warning=warnings.append
+    ) as hub:
+        assert [t.name for t in hub.tools] == ["get_forecast"]
+        assert hub.status()[0]["missing"] == ["brokn", "get_forcast"]
+    assert warnings == [
+        "MCP server wx has no tool 'brokn' (in tools/allow)",
+        "MCP server wx has no tool 'get_forcast' (in tools/allow)",
+    ]
+
+
+def test_bearer_tokens_need_https_except_on_loopback() -> None:
+    def spec(url: str) -> dict[str, Any]:
+        return {"servers": {"s": {"url": url, "bearer_token_env": "T", "enabled": True}}}
+
+    for url in ("http://mcp.example.com/mcp", "http://192.168.1.5:8000/mcp"):
+        with pytest.raises(ConfigError, match="https"):
+            mcp.parse_servers(spec(url))
+    for url in (
+        "https://mcp.example.com/mcp",
+        "http://localhost:8000/mcp",
+        "http://127.0.0.1:8000/mcp",
+        "http://[::1]:8000/mcp",
+    ):
+        assert mcp.parse_servers(spec(url))[0].url == url
+    assert mcp.parse_servers({"servers": {"s": {"url": "http://lan.example/mcp"}}})  # no token
 
 
 def test_tools_subset_and_unavailable_server(tmp_path: Path) -> None:
@@ -163,6 +204,11 @@ def test_helpers() -> None:
     assert mcp.exposed_name("gh", "create.issue", set()) == "gh_create_issue"
     assert mcp.exposed_name("a", "x", {"x", "a_x"}) == "a_x_2"
     assert mcp.short_description("word " * 100, "f").endswith("…")
+    rules = "Search issues.\n\nThe query MUST use GitHub syntax;\nnever free text."
+    assert mcp.short_description(rules, "f") == (
+        "Search issues. The query MUST use GitHub syntax; never free text."
+    )
+    assert mcp.short_description("  ", "fallback") == "fallback"
     assert mcp.clean_schema(
         {"title": "T", "properties": {"a": {"title": "A", "type": "string"}}}
     ) == {
@@ -249,3 +295,15 @@ def test_missing_sdk_is_a_config_error(tmp_path: Path, monkeypatch: pytest.Monke
     hub = mcp.McpHub([mcp.ServerSpec("x", command=("x",), enabled=True)], cwd=tmp_path)
     with pytest.raises(ConfigError, match=r"xllama-remote\[mcp\]"):
         hub.__enter__()
+
+
+def test_a_cut_description_is_kept_whole_for_retrieval(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    hub = mcp.McpHub([], cwd=tmp_path)
+    server = mcp._Server(mcp.ServerSpec("gh", url="https://x.example/mcp", enabled=True))
+    long = "Search issues.\n\n" + "Rules for the query. " * 30
+    remote = SimpleNamespace(name="search", title=None, description=long, input_schema={})
+    tool = hub._tool(server, remote, "search")
+    assert tool.description.endswith("…") and len(tool.description) <= mcp.DESCRIPTION_CHARS + 1
+    assert tool.doc == long.strip()

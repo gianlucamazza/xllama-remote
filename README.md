@@ -110,13 +110,13 @@ allow = ["get_current_time"]                # these run without asking; the rest
 
 [mcp.servers.github]
 url = "https://api.githubcopilot.com/mcp/"  # Streamable HTTP
-bearer_token_env = "GITHUB_TOKEN"           # the token stays in the environment
+bearer_token_env = "GITHUB_TOKEN"           # the token stays in the environment; https only
 tools = ["search_issues"]                   # register only these
 env = []                                    # stdio only: variables passed to the server
 enabled = true
 ```
 
-`xlr mcp ls` connects and lists what each server offers. MCP tools are added to any profile except `none`, and per-turn retrieval keeps the request within the model's `max_tools`. Permission rules name them `server.tool`, so `deny = ["github.create_*"]` works. A tool whose name clashes with another one is exposed as `server_tool`. Server stderr goes to `<cache>/xlr/mcp/<name>.log`.
+`xlr mcp ls` connects and lists what each server offers, and names any entry in `tools` or `allow` the server does not have (also a warning at start). MCP tools are added to any profile except `none`, and per-turn retrieval keeps the request within the model's `max_tools`. Permission rules name them `server.tool`, so `deny = ["github.create_*"]` works. A tool whose name clashes with another one is exposed as `server_tool`. Server stderr goes to `<cache>/xlr/mcp/<name>.log`.
 
 ## Commands
 
