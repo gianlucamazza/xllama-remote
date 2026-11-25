@@ -45,7 +45,10 @@ def _git_repo(cwd: Path) -> bool:
 
 
 def block(cwd: Path | None, *, now: datetime | None = None) -> str:
-    moment = (now or datetime.now()).astimezone()
+    # Local time with its offset; an aware ``now`` is kept as given.
+    moment = (
+        now if now is not None and now.tzinfo is not None else (now or datetime.now()).astimezone()
+    )
     lines = ["<environment_context>"]
     if cwd is not None:
         lines.append(f"  <cwd>{cwd}</cwd>")
