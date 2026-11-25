@@ -10,12 +10,13 @@ Enable **Settings → LAN API** only on a network you trust. Keep xllama in the 
 
 ## Tools run on your PC
 
-`xlr agent` and `/agent on` execute tool calls that a small model proposes. Treat every proposal as untrusted: text inside a file or a command's output can steer the model. The permission engine, not the prompt, decides what runs:
+`xlr run` and the REPL (any `/tools` profile but `none`) execute tool calls that a small model proposes. Treat every proposal as untrusted: text inside a file or a command's output can steer the model. The permission engine, not the prompt, decides what runs:
 
 - tools only in trusted folders (`xlr trust`; never the whole home directory); reads only inside `--cwd`;
 - `list_dir` hides dotfiles unless asked and never lists secret stores (`.ssh`, `.aws`, `.gnupg`, `.env*`, `.netrc`) or xlr's own config; writes and shell commands ask first, and are refused without a terminal;
 - `.git`, `.ssh`, `.aws`, `.gnupg`, `.env`, `.netrc` are never written (and secret stores never read), even with `--yolo`;
-- `deny` rules in `[agent]` always win.
+- `deny` rules in `[agent]` always win;
+- on Linux, `run_shell` runs in a bubblewrap sandbox (`[agent] sandbox`, default `auto`): read-only filesystem except `--cwd`, empty home, `/tmp` and `/run/user/<uid>` (no agent or keyring sockets), `.git` read-only and secret stores hidden inside `--cwd`, no network, and a cleared environment (API keys are not passed). `auto` falls back to running unconfined, with a notice, where bubblewrap cannot create a sandbox; set `sandbox = "bwrap"` to refuse instead. `--yolo` does not turn the sandbox off.
 
 MCP servers (`[mcp.servers.*]`, off by default) run with your user's rights, as in any MCP client. xlr starts only enabled ones and passes a stdio server only the variables you name in `env`. Each tool call asks unless the server's `allow` lists it, and `deny` rules (`server.tool`) win. Enable servers you would run yourself.
 

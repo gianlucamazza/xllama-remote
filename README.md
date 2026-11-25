@@ -84,6 +84,7 @@ max_tools = 6
 
 [agent]
 allow_shell = ["git status", "git diff*", "git log*"]  # no ; | & > $ .. ~ or /abs args
+sandbox = "auto"                     # run_shell in bubblewrap when it works (Linux); "bwrap" requires it, "off"
 deny = ["*rm -rf*", "write_file:*.lock"]
 
 [[hooks]]
@@ -135,7 +136,7 @@ Global: `--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) 
 
 ## Agent harness
 
-The model runs on the backend; tools run here. Tools act only in folders you trust: the first run in a folder asks (always / once / no), `xlr trust [PATH]` trusts it ahead of time, `run --trust` for one run; your home directory is never trusted as a whole. Each request offers the chosen tool profile (`read` by default: `list_dir`, `read_file`, `grep`, `get_current_time`) with `tool_choice: auto`; larger sets (e.g. MCP) are trimmed per request with BM25 retrieval to the model's `max_tools`. Every request carries a fresh `<environment_context>` (cwd, git, ISO date with timezone, OS), never stored in the session. Reasoning comes from the API's `reasoning_content` when the server provides it. Reads inside `--cwd` run freely; writes and shell commands ask on a terminal and are **refused** without one; `.git`, `.ssh`, `.env*` and xlr's own config are refused in every mode.
+The model runs on the backend; tools run here. Tools act only in folders you trust: the first run in a folder asks (always / once / no), `xlr trust [PATH]` trusts it ahead of time, `run --trust` for one run; your home directory is never trusted as a whole. Each request offers the chosen tool profile (`read` by default: `list_dir`, `read_file`, `grep`, `get_current_time`) with `tool_choice: auto`; larger sets (e.g. MCP) are trimmed per request with BM25 retrieval to the model's `max_tools`. Every request carries a fresh `<environment_context>` (cwd, git, ISO date with timezone, OS), never stored in the session. Reasoning comes from the API's `reasoning_content` when the server provides it. Reads inside `--cwd` run freely; writes and shell commands ask on a terminal and are **refused** without one; on Linux an allowed command runs in a bubblewrap sandbox (no network, writes only in `--cwd`, home and secrets hidden; `xlr doctor` shows it); `.git`, `.ssh`, `.env*` and xlr's own config are refused in every mode.
 
 Measure a model before relying on it: `xlr model eval [ID] --save`, then `--compare <report>` after a change. `--variant extra-tools` adds 12 MCP-style tools to every case; `retrieval_recall` says how often BM25 kept the tool the case needs. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
 

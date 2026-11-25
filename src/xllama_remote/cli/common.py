@@ -20,12 +20,14 @@ from xllama_remote.api.config import ResolvedConfig
 from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.harness import mcp as mcp_mod
 from xllama_remote.harness import models as models_mod
+from xllama_remote.harness import sandbox
 from xllama_remote.harness import trust as trust_mod
 from xllama_remote.harness.agent import Agent, AgentEvent
 from xllama_remote.harness.hooks import HookSpec
 from xllama_remote.harness.language import NAMES
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import Mode, Permissions
+from xllama_remote.harness.sandbox import SandboxMode
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.tools import Tool, get_tools
 from xllama_remote.ui import output
@@ -179,6 +181,14 @@ def tty_approver() -> Any:
     return ask
 
 
+def sandbox_mode() -> SandboxMode:
+    """``[agent] sandbox`` from the config file (default ``auto``)."""
+    raw = cfgmod.section("agent").get("sandbox", "auto")
+    if raw not in sandbox.MODES:
+        fail(XlrError(f"[agent] sandbox must be one of {', '.join(sandbox.MODES)}, not {raw!r}."))
+    return raw  # type: ignore[no-any-return]
+
+
 def mcp_servers() -> list[mcp_mod.ServerSpec]:
     """``[mcp.servers.*]`` from the config file, validated."""
     try:
@@ -218,7 +228,25 @@ def permissions(cwd: Path, mode: Mode) -> Permissions:
         allow_mcp=mcp_mod.allowed(mcp_servers()),
         deny=deny,
         ask=tty_approver(),
+        sandbox=sandbox_mode(),
     )
+
+
+def note_sandbox(perms: Permissions, tool_list: list[Tool]) -> None:
+    """Say once when shell commands will run unconfined under ``sandbox = "auto"``."""
+    global _SANDBOX_NOTED
+    if perms.sandbox != "auto" or _SANDBOX_NOTED:
+        return
+    if not any(t.name == "run_shell" for t in tool_list):
+        return
+    status = sandbox.probe()
+    if not status.available:
+        _SANDBOX_NOTED = True
+        output.err().print(
+            f"[yellow]note:[/] shell commands run without an OS sandbox ({status.reason}); "
+            'set [agent] sandbox = "off" to silence this or "bwrap" to require it.',
+            highlight=False,
+        )
 
 
 def hook_specs() -> list[HookSpec]:
@@ -254,6 +282,7 @@ JsonOpt = Annotated[bool, typer.Option("--json", help="Print machine-readable JS
 
 
 _WARNED: set[str] = set()
+_SANDBOX_NOTED = False
 
 
 def warn_language(model: str | None, profile: ModelProfile, language: str | None) -> None:
@@ -299,10 +328,12 @@ def make_agent(
             f"[yellow]note:[/] {model} is not known to support tool calls (source: {source}); "
             f'set [models."{model}"] tools = true if it does.'
         )
+    perms = permissions(cwd, mode)
+    note_sandbox(perms, tool_list)
     return Agent(
         client,
         tools=tool_list,
-        permissions=permissions(cwd, mode),
+        permissions=perms,
         model=model,
         hooks=hook_specs(),
         max_steps=max_steps,

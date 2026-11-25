@@ -17,7 +17,8 @@ easily steered by text inside a tool result. Evaluation order:
 5. ``write`` tools ask, unless mode is ``accept-edits`` or ``yolo``;
 6. ``exec`` tools ask, unless the command matches ``allow_shell`` with no
    shell metacharacters and no path-like argument (``/``, ``~``, ``..``,
-   ``$``), or mode is ``yolo``;
+   ``$``), or mode is ``yolo``. An allowed command then runs in the OS
+   sandbox (``sandbox``, see :mod:`xllama_remote.harness.sandbox`);
 7. ``mcp`` tools (named ``server.tool``) ask, unless listed in their
    server's ``allow`` or mode is ``yolo``. Paths mean nothing to them: the
    server decides what its tools touch.
@@ -35,19 +36,21 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from xllama_remote.harness.sandbox import SandboxMode
+
 Mode = Literal["default", "accept-edits", "yolo"]
 # "mcp": the call runs on an MCP server, outside this process and outside cwd.
 Risk = Literal["read", "write", "exec", "mcp"]
 
 # Matched case-insensitively against each path component, exactly or as a
-# prefix followed by "." (".env" also covers ".envrc", see _protected).
+# prefix followed by "." (".env" also covers ".envrc", see protected_part).
 NO_WRITE_NAMES = (".git", ".ssh", ".aws", ".gnupg", ".env", ".netrc", ".xlr", ".direnv")
 NO_READ_NAMES = (".ssh", ".aws", ".gnupg", ".env", ".netrc")
 SHELL_META = re.compile(r"[;&|`<>]|\$\(|\n")
 PATHLIKE_ARG = re.compile(r"(^|\s)(/|~)|\.\.|\$")
 
 
-def _protected(parts: tuple[str, ...], names: tuple[str, ...]) -> str | None:
+def protected_part(parts: tuple[str, ...], names: tuple[str, ...]) -> str | None:
     for part in parts:
         low = part.lower()
         for name in names:
@@ -88,6 +91,7 @@ class Permissions:
     deny: list[str] = field(default_factory=list)
     ask: Callable[[str], bool] | None = None
     protected_dirs: list[Path] = field(default_factory=_app_dirs)
+    sandbox: SandboxMode = "auto"  # how run_shell is confined, see harness/sandbox.py
 
     def __post_init__(self) -> None:
         self.cwd = self.cwd.resolve()
@@ -120,9 +124,9 @@ class Permissions:
             if path == root or root in path.parents:
                 return "is xlr's own config or data"
         parts = path.relative_to(self.cwd).parts
-        if risk == "write" and (hit := _protected(parts, NO_WRITE_NAMES)):
+        if risk == "write" and (hit := protected_part(parts, NO_WRITE_NAMES)):
             return f"is a protected path ({hit})"
-        if hit := _protected(parts, NO_READ_NAMES):
+        if hit := protected_part(parts, NO_READ_NAMES):
             return f"may hold secrets ({hit})"
         return None
 

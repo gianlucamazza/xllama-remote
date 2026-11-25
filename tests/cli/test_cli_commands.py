@@ -242,14 +242,14 @@ def test_doctor_walks_layers(isolated_config: Path, monkeypatch: pytest.MonkeyPa
     checks = doctor.run(
         cfg, lambda: XllamaClient(BASE_URL), probe=lambda h, p, t: doctor.Check("tcp", True, "ok")
     )
-    assert [c.name for c in checks] == ["config", "tcp", "health", "models", "chat"]
+    assert [c.name for c in checks] == ["config", "sandbox", "tcp", "health", "models", "chat"]
     assert all(c.ok for c in checks)
     down = doctor.run(
         cfg,
         lambda: XllamaClient(BASE_URL),
         probe=lambda h, p, t: doctor.Check("tcp", False, "refused", "foreground?"),
     )
-    assert [c.name for c in down] == ["config", "tcp"] and not down[-1].ok
+    assert [c.name for c in down] == ["config", "sandbox", "tcp"] and not down[-1].ok
 
 
 @respx.mock
