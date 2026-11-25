@@ -83,7 +83,7 @@ max_tools = 6
 [agent]
 allow_shell = ["git status", "git diff*", "git log*"]  # no ; | & > $ .. ~ or /abs args
 sandbox = "auto"                     # run_shell in bubblewrap when it works (Linux); "bwrap" requires it, "off"
-sandbox_read = ["~/.local/share/uv"] # extra read-only paths in it, e.g. where uv keeps Python
+sandbox_read = ["~/.local/share/uv"] # extra read-only toolchain paths (not home, not a secret store)
 deny = ["*rm -rf*", "write_file:*.lock"]
 
 [[hooks]]

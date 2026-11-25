@@ -12,17 +12,24 @@ and Flatpak's Linux sandboxes. Inside it:
   empty, so no host Unix socket (Docker, D-Bus, ssh-agent, keyrings) can
   be reached;
 * the working directory is mounted read-write, plus any ``sandbox_read``
-  paths read-only (e.g. ``~/.local/share/uv`` for a uv-managed Python);
+  paths read-only (e.g. ``~/.local/share/uv`` for a uv-managed Python).
+  A read path that is ``/``, home, contains home or is a secret store is
+  refused;
 * inside the working directory, protected entries (``.git``, ``.xlr``…) are
   read-only and secret stores (``.env*``, ``.ssh``…) are unreadable (the
-  target when the entry is a symlink), matching the file tools' rules;
+  target when the entry is a symlink), matching the file tools' rules.
+  Secret stores inside read paths are unreadable too;
 * there is no network (``--unshare-all``), and the environment is reduced
   to a short allowlist, so API keys in the parent environment do not leak;
 * the process tree dies with xlr (``--die-with-parent``) and cannot reach
   the terminal (``--new-session``).
 
 Limits: protected entries are found when the command starts, skipping
-``SKIP_WALK`` directories, so a file the command creates is not masked;
+``SKIP_WALK`` directories, so a file the command creates is not masked.
+The working directory is searched before every command (a command can
+create entries there) and refused past ``WALK_LIMIT`` entries, which would
+make every command slow; read paths cannot change from inside, so they are
+searched once per process, up to ``READ_WALK_LIMIT``;
 and whatever the command writes in the working directory stays there for
 later tools and for you (a ``Makefile``, an ``.envrc``). A working directory
 that is ``/``, your home or contains it is refused: it would expose home.
@@ -48,7 +55,14 @@ SandboxMode = Literal["auto", "bwrap", "off"]
 MODES: tuple[SandboxMode, ...] = ("auto", "bwrap", "off")
 ENV_ALLOW = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "USER", "LOGNAME", "SHELL")
 # Directories not searched for protected entries (large, never hold them).
-SKIP_WALK = {"node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".tox"}
+SKIP_WALK = {
+    *("node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".tox"),
+    *("target", ".gradle", ".next", ".cache"),
+}
+# Entries searched for protected names: before each command in the working
+# directory (0.7 s per 50 000 on a laptop SSD), once per process in read paths.
+WALK_LIMIT = 50_000
+READ_WALK_LIMIT = 250_000
 # Top-level directories mounted read-only (symlinks such as /bin -> usr/bin kept).
 SYSTEM_DIRS = ("usr", "bin", "sbin", "lib", "lib32", "lib64", "libx32", "etc", "opt", "var", "sys")
 # Emptied even though their parent is visible: shared temp and runtime sockets.
@@ -107,17 +121,26 @@ def active(mode: SandboxMode) -> bool:
 
 
 def _protected_entries(
-    cwd: Path, no_write: Iterable[str], no_read: Iterable[str]
+    top: Path, no_write: Iterable[str], no_read: Iterable[str], *, limit: int
 ) -> tuple[list[Path], list[Path]]:
-    """Entries under ``cwd`` to make read-only and to hide, by name."""
+    """Entries under ``top`` to make read-only and to hide, by name.
+
+    Raises :class:`SandboxRefused` past ``limit`` entries."""
     from xllama_remote.harness.permissions import protected_part
 
     no_write, no_read = tuple(no_write), tuple(no_read)
     readonly: list[Path] = []
     hidden: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(cwd):
+    seen = 0
+    for dirpath, dirnames, filenames in os.walk(top):
         base = Path(dirpath)
         keep = []
+        seen += len(dirnames) + len(filenames)
+        if seen > limit:
+            raise SandboxRefused(
+                f"won't sandbox in {top}: more than {limit:,} entries to check for "
+                "secrets before each command; use a narrower --cwd (or sandbox_read path)"
+            )
         for name in [*dirnames, *filenames]:
             path = base / name
             if protected_part((name,), no_read):
@@ -130,8 +153,33 @@ def _protected_entries(
     return readonly, hidden
 
 
+@functools.cache
+def _read_path_secrets(path: Path, no_read: tuple[str, ...]) -> tuple[Path, ...]:
+    """Secret stores under a read-only path: a command cannot add any, so once."""
+    return tuple(_protected_entries(path, (), no_read, limit=READ_WALK_LIMIT)[1])
+
+
 def _inside(path: Path, roots: Iterable[Path]) -> bool:
     return any(path == r or r in path.parents for r in roots)
+
+
+def check_read_paths(
+    paths: Iterable[Path], *, no_read: Iterable[str], home: Path | None = None
+) -> list[Path]:
+    """``sandbox_read`` paths, resolved; refuses any that would expose home or a secret store."""
+    from xllama_remote.harness.permissions import protected_part
+
+    home = (home or Path.home()).resolve()
+    no_read = tuple(no_read)
+    resolved = []
+    for raw in paths:
+        path = raw.expanduser().resolve()
+        if path == home or path in home.parents:
+            raise SandboxRefused(f"sandbox_read {raw}: it is or contains your home directory")
+        if hit := protected_part(path.parts, no_read):
+            raise SandboxRefused(f"sandbox_read {raw}: {hit} is a secret store")
+        resolved.append(path)
+    return resolved
 
 
 def command(
@@ -167,7 +215,8 @@ def command(
         if not (root / emptied.lstrip("/")).is_symlink():
             argv += ["--tmpfs", emptied]
     argv += ["--tmpfs", str(home)]  # an empty, writable $HOME
-    extra = [p.expanduser().resolve() for p in read_paths]
+    no_read = tuple(no_read)
+    extra = check_read_paths(read_paths, no_read=no_read, home=home)
     for path in extra:
         if path.exists():
             argv += ["--ro-bind", str(path), str(path)]
@@ -177,7 +226,10 @@ def command(
         if path.is_dir() and _inside(path, [cwd]):
             argv += ["--tmpfs", str(path)]
     visible = [cwd, *extra, *(root / name for name in SYSTEM_DIRS)]
-    readonly, hidden = _protected_entries(cwd, no_write, no_read)
+    readonly, hidden = _protected_entries(cwd, no_write, no_read, limit=WALK_LIMIT)
+    for path in extra:
+        if path.is_dir():
+            hidden += _read_path_secrets(path, no_read)
     for path in readonly:
         # bwrap cannot mount onto a symlink: protect what it points to, if visible.
         target = path.resolve() if path.is_symlink() else path

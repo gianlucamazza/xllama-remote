@@ -109,6 +109,49 @@ def test_protected_dirs_inside_cwd_are_hidden(tmp_path: Path) -> None:
     assert str(cfg) in _pairs(argv, "--tmpfs")
 
 
+def test_read_paths_that_expose_home_or_secrets_are_refused(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".local" / "share" / "uv").mkdir(parents=True)
+    for bad in (home, tmp_path, Path("/"), home / ".ssh", home / "proj" / ".env"):
+        with pytest.raises(sandbox.SandboxRefused):
+            sandbox.check_read_paths([bad], no_read=NO_READ_NAMES, home=home)
+    ok = sandbox.check_read_paths(
+        [home / ".local" / "share" / "uv"], no_read=NO_READ_NAMES, home=home
+    )
+    assert ok == [(home / ".local" / "share" / "uv").resolve()]
+    with pytest.raises(sandbox.SandboxRefused, match="home"):
+        _argv(home / "proj", home, read_paths=[home])
+
+
+def test_secrets_inside_read_paths_are_masked(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    cwd = tmp_path / "proj"
+    cwd.mkdir()
+    tool = home / ".local" / "tool"
+    (tool / "conf").mkdir(parents=True)
+    (tool / "conf" / ".netrc").write_text("password x")
+    (tool / ".aws").mkdir()
+    argv = _argv(cwd, home, read_paths=[tool])
+    i = argv.index(str(tool / "conf" / ".netrc"))
+    assert argv[i - 2 : i] == ["--ro-bind", "/dev/null"]
+    assert str(tool / ".aws") in _pairs(argv, "--tmpfs")
+
+
+def test_a_cwd_too_large_to_check_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cwd = tmp_path / "proj"
+    for i in range(12):
+        (cwd / f"d{i}").mkdir(parents=True)
+    (cwd / "target" / "big").mkdir(parents=True)  # skipped, never counted
+    monkeypatch.setattr(sandbox, "WALK_LIMIT", 20)
+    assert _argv(cwd, tmp_path / "home")[0] == "bwrap"
+    monkeypatch.setattr(sandbox, "WALK_LIMIT", 10)
+    with pytest.raises(sandbox.SandboxRefused, match="narrower"):
+        _argv(cwd, tmp_path / "home")
+
+
 def test_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(False, "no bwrap"))
     assert sandbox.active("off") is False
@@ -179,3 +222,30 @@ def test_live_cwd_in_home_is_refused_cleanly(
     ctx = ToolContext(tmp_path, Permissions(cwd=tmp_path, sandbox="bwrap"))
     with pytest.raises(ToolError, match="home"):
         run_shell({"command": "echo hi"}, ctx)
+
+
+@live
+def test_live_secret_inside_a_read_path_is_unreadable(tmp_path: Path) -> None:
+    cwd, tool = tmp_path / "proj", tmp_path / "tool"
+    cwd.mkdir()
+    tool.mkdir()
+    (tool / "bin.txt").write_text("visible")
+    (tool / ".env").write_text("SECRET=1")
+    perms = Permissions(cwd=cwd, sandbox="bwrap", sandbox_read=[tool])
+    out = run_shell({"command": f"cat {tool}/bin.txt {tool}/.env"}, ToolContext(cwd, perms))
+    assert "visible" in out and "SECRET" not in out
+
+
+def test_config_sandbox_read_is_checked_at_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import typer
+
+    from xllama_remote.cli import common
+
+    monkeypatch.setenv("HOME", str(tmp_path))  # what both Path.home and ~ read
+    (tmp_path / "uv").mkdir()
+    assert common.sandbox_read(["~/uv"]) == [(tmp_path / "uv").resolve()]
+    for bad in (["~"], ["~/.aws"], "~/uv", [3]):
+        with pytest.raises(typer.Exit):
+            common.sandbox_read(bad)
