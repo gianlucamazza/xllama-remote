@@ -4,11 +4,14 @@
 Cases (``cases_v1.jsonl``) follow BFCL v4's categories: ``single`` (one
 right call), ``irrelevance`` (no call should be made), ``multiturn``
 (after chat or after a tool exchange) and ``missing_param`` (must not
-invent arguments). Every case goes through the same pipeline users run
-(:func:`xllama_remote.harness.turn.offered_tools` + :class:`Agent`), for
-one step, in a temporary directory with known files.
+invent arguments), plus ``environment`` (date, time, folder) and
+``retrieval`` (the right tool is one of the MCP-style ``extra_tools``, so
+BM25 retrieval must keep it among ``max_tools``). Every case goes through
+the same pipeline users run (:func:`xllama_remote.harness.turn.offered_tools`
++ :class:`Agent`), for one step, in a temporary directory with known files.
 
-Metrics: tool accuracy, argument accuracy, "text instead of an expected
+Metrics: tool accuracy, argument accuracy, retrieval recall (an expected
+tool was among those offered), "text instead of an expected
 call" (the hallucinated-action failure, measured here instead of patched
 at runtime), reply-language match (``pip install xllama-remote[eval]`` for
 Lingua) and latency.
@@ -32,6 +35,7 @@ from xllama_remote import __version__
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT
+from xllama_remote.harness.evals.extra_tools import EXTRA
 from xllama_remote.harness.models import reply_budget
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.tools import get_tools
@@ -47,6 +51,8 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "lang": {"environment": DEFAULT_PLACEMENT, "explicit_language": True, "style": "short"},
     "lang-full": {"environment": DEFAULT_PLACEMENT, "explicit_language": True, "style": "full"},
     "mirror": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "mirror": True},
+    # Every agent case gets the extra tools too: do they distract the model?
+    "extra-tools": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "extra": True},
 }
 LANG_NAMES = {"it": "ITALIAN", "en": "ENGLISH", "es": "SPANISH", "fr": "FRENCH", "de": "GERMAN"}
 
@@ -62,6 +68,7 @@ class Case:
     history: tuple[dict[str, Any], ...] = ()
     contains: tuple[str, ...] = ()  # "{hour}", "{day}", "{cwd}" checked in the reply text
     mode: str = "agent"  # "agent" = tools offered (REPL default); "chat" = -t none
+    extra_tools: bool = False  # offer read + extra_tools.EXTRA (retrieval cases)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Case:
@@ -77,6 +84,7 @@ class Case:
             history=tuple(raw.get("history") or ()),
             contains=tuple(raw.get("contains") or ()),
             mode=raw.get("mode", "agent"),
+            extra_tools=bool(raw.get("extra_tools", False)),
         )
 
 
@@ -102,6 +110,8 @@ class CaseResult:
     error: str | None = None
     content_ok: bool | None = None
     reply: str = ""
+    offered: list[str] = field(default_factory=list)
+    offered_ok: bool | None = None  # an expected tool was offered (None: no call expected)
 
     @property
     def ok(self) -> bool:
@@ -133,11 +143,13 @@ class EvalReport:
         langs = [r for r in self.results if r.lang_ok is not None]
         expected_calls = [r for r in self.results if None not in r.expect]
         content = [r for r in self.results if r.content_ok is not None]
+        retrieved = [r for r in self.results if r.offered_ok is not None]
         return {
             "content_match": f"{sum(bool(r.content_ok) for r in content)}/{len(content)}",
             "passed": sum(r.ok for r in self.results),
             "total": len(self.results),
             "by_category": {k: rate(v) for k, v in sorted(by_cat.items())},
+            "retrieval_recall": f"{sum(bool(r.offered_ok) for r in retrieved)}/{len(retrieved)}",
             "text_instead_of_call": f"{sum(r.text_instead_of_call for r in self.results)}"
             f"/{len(expected_calls)}",
             "language_match": f"{sum(bool(r.lang_ok) for r in langs)}/{len(langs)}"
@@ -253,13 +265,16 @@ def _one(
     options = dict(agent_options)
     variant = VARIANTS[options.pop("variant", "base")]
     prof = options.get("profile")
+    pool = get_tools("read")
+    if case.extra_tools or variant.get("extra"):
+        pool += EXTRA
     tools = (
         []
         if case.mode == "chat"
-        else offered_tools(
-            get_tools("read"), case.prompt, max_tools=prof.max_tools if prof is not None else 6
-        )
+        else offered_tools(pool, case.prompt, max_tools=prof.max_tools if prof is not None else 6)
     )
+    offered = [t.name for t in tools]
+    wanted = [name for name in case.expect if name]
     language = case.lang if variant["explicit_language"] else None
     placement = variant["environment"]
     try:
@@ -324,6 +339,8 @@ def _one(
         error=error,
         content_ok=content_ok,
         reply=reply[:300],
+        offered=offered,
+        offered_ok=bool(set(wanted) & set(offered)) if wanted and tools else None,
     )
 
 

@@ -101,7 +101,7 @@ xllama-only commands (`model pull`, `image`, `train`) say so on other backends.
 | `xlr` | REPL. `/help`, `/model`, `/tools`, `/thinking on`, `/compact`, `/clear`, `/exit` |
 | `xlr run TASK…` | One task. `-t none` plain chat · `read` (default) · `edit` · `shell` · `all` · `auto`; `-o text\|json\|stream-json`; `-c`, `--cid`, `--save`; `-` inserts stdin |
 | `xlr sessions ls\|show\|rm\|resume` | Saved conversations (JSONL in the platform data dir) |
-| `xlr model ls\|show\|pull\|eval` | Console models; `show` = catalogue facts; `eval` = 11-case tool-use check |
+| `xlr model ls\|show\|pull\|eval` | Console models; `show` = catalogue facts; `eval` = tool-use suite (102 cases) |
 | `xlr embed` · `xlr image` | `/v1/embeddings` · SD-Turbo `/v1/images/generations` |
 | `xlr train status\|prefs` | On-device training snapshot · preference samples |
 | `xlr config show\|set\|use\|profile add\|rm\|ls` | Console address and named profiles |
@@ -114,7 +114,7 @@ Global: `--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) 
 
 The model runs on the backend; tools run here. Tools act only in folders you trust: the first run in a folder asks (always / once / no), `xlr trust [PATH]` trusts it ahead of time, `run --trust` for one run; your home directory is never trusted as a whole. Each request offers the chosen tool profile (`read` by default: `list_dir`, `read_file`, `grep`, `get_current_time`) with `tool_choice: auto`; larger sets (e.g. MCP) are trimmed per request with BM25 retrieval to the model's `max_tools`. Every request carries a fresh `<environment_context>` (cwd, git, ISO date with timezone, OS), never stored in the session. Reasoning comes from the API's `reasoning_content` when the server provides it. Reads inside `--cwd` run freely; writes and shell commands ask on a terminal and are **refused** without one; `.git`, `.ssh`, `.env*` and xlr's own config are refused in every mode.
 
-Measure a model before relying on it: `xlr model eval [ID] --save`, then `--compare <report>` after a change. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
+Measure a model before relying on it: `xlr model eval [ID] --save`, then `--compare <report>` after a change. `--variant extra-tools` adds 12 MCP-style tools to every case; `retrieval_recall` says how often BM25 kept the tool the case needs. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
 
 ## Security
 

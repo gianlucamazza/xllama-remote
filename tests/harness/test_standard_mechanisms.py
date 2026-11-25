@@ -101,6 +101,26 @@ def test_bm25_keeps_core_and_ranks_the_rest() -> None:
     assert len(tool_retrieval.select(get_tools("read"), "anything", 6)) == 4
 
 
+def test_bm25_indexes_parameter_names_and_descriptions() -> None:
+    fetch = Tool(
+        "fetch",
+        "Fetches content.",
+        {"type": "object", "properties": {"url": {"type": "string", "description": "page URL"}}},
+        "read",
+        lambda a, c: "",
+    )
+    tools = [*get_tools("read"), _tool("send_email", "Send an email."), fetch]
+    assert "url" in tool_retrieval.document(fetch)
+    picked = [t.name for t in tool_retrieval.select(tools, "open this url", 3)]
+    assert picked[-1] == "fetch"
+
+
+def test_bm25_ties_keep_profile_order() -> None:
+    tools = [*get_tools("read"), _tool("zeta", "Unrelated."), _tool("alpha", "Unrelated.")]
+    picked = [t.name for t in tool_retrieval.select(tools, "nothing matches", 4)]
+    assert picked == ["list_dir", "read_file", "grep", "get_current_time"]
+
+
 def test_environment_block() -> None:
     now = datetime(2026, 11, 25, 14, 29, tzinfo=timezone(timedelta(hours=1)))
     text = environment.block(Path("/tmp/x"), now=now)

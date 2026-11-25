@@ -143,9 +143,10 @@ def pull(
 def eval_cmd(
     ctx: typer.Context,
     model_id: Annotated[str | None, typer.Argument(metavar="[ID]", help="Default: active.")] = None,
-    variant: Annotated[str, typer.Option("--variant", help="Name stored with the report.")] = (
-        "base"
-    ),
+    variant: Annotated[
+        str,
+        typer.Option("--variant", help="Harness variant: base, extra-tools, lang, mirror, env-*."),
+    ] = ("base"),
     save: Annotated[bool, typer.Option("--save", help="Store the report for comparisons.")] = False,
     compare_to: Annotated[
         Path | None, typer.Option("--compare", help="A saved report to compare against.")
@@ -170,6 +171,7 @@ def eval_cmd(
         extra = f" lang={r.reply_lang}" if r.reply_lang else ""
         extra += f" args={r.got_args}" if r.args_ok is False else ""
         extra += f" error={r.error}" if r.error else ""
+        extra += f" offered={','.join(r.offered)}" if r.offered_ok is False else ""
         con.print(
             f"{mark} {r.id:22} want={want:15} got={r.got or '-':10} {r.seconds:5.1f}s{extra}",
             markup=False,
@@ -203,7 +205,8 @@ def eval_cmd(
         f"{model} [{variant}] suite {report.suite}: {summary['passed']}/{summary['total']}",
         markup=False,
     )
-    for key in ("by_category", "text_instead_of_call", "language_match", "median_seconds"):
+    keys = ("by_category", "retrieval_recall", "text_instead_of_call", "language_match")
+    for key in (*keys, "median_seconds"):
         out.print(f"  {key}: {summary[key]}", markup=False)
     if "compare" in data:
         out.print(f"  vs baseline: {data['compare']}", markup=False)

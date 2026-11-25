@@ -23,6 +23,7 @@ def test_suite_loads_with_all_categories() -> None:
         "multiturn",
         "missing_param",
         "environment",
+        "retrieval",
     }
     assert {c.lang for c in cases} >= {"it", "en", "es", "fr", "de"}
     assert len({c.id for c in cases}) == len(cases)
@@ -93,3 +94,64 @@ def test_compare_counts_content_failures() -> None:
         ]
     }
     assert evals.compare(now, base) == {"passed": "1 → 0", "fixed": [], "broken": ["x"]}
+
+
+def test_extra_tools_are_mcp_shaped_and_never_run(tmp_path: Path) -> None:
+    from xllama_remote.harness.evals.extra_tools import EXTRA, STUB
+    from xllama_remote.harness.permissions import Permissions
+    from xllama_remote.harness.tools import ToolContext, get_tools
+
+    names = [t.name for t in EXTRA]
+    assert len(names) == len(set(names)) >= 10
+    assert not set(names) & {t.name for t in get_tools("all")}
+    ctx = ToolContext(tmp_path, Permissions(cwd=tmp_path))
+    assert all(t.run({}, ctx) == STUB for t in EXTRA)
+    for case in evals.load_cases():
+        if case.category == "retrieval":
+            assert case.extra_tools and set(case.expect) <= set(names), case.id
+
+
+@respx.mock
+def test_retrieval_recall_is_scored_apart_from_the_call() -> None:
+    cases = [
+        evals.Case(
+            "r0",
+            "retrieval",
+            "en",
+            "what's the weather in Rome?",
+            ("get_forecast",),
+            extra_tools=True,
+        ),
+        evals.Case(
+            "r1",
+            "retrieval",
+            "en",
+            "remember my name is Ada",
+            ("create_entities",),
+            extra_tools=True,
+        ),
+        evals.Case("i0", "irrelevance", "en", "hello", (None,)),
+    ]
+    respx.post(f"{BASE_URL}/chat/completions").mock(
+        side_effect=[_call("get_forecast", {"location": "Rome"}), _text("ok"), _text("hi")]
+    )
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=cases)
+    by_id = {r.id: r for r in report.results}
+    assert by_id["r0"].ok and by_id["r0"].offered_ok
+    assert len(by_id["r0"].offered) == 6 and by_id["r0"].offered[:2] == ["list_dir", "read_file"]
+    assert by_id["r1"].offered_ok is not None and not by_id["r1"].ok
+    assert by_id["i0"].offered_ok is None
+    assert report.summary()["retrieval_recall"].endswith("/2")
+
+
+@respx.mock
+def test_extra_tools_variant_offers_them_on_every_agent_case() -> None:
+    route = respx.post(f"{BASE_URL}/chat/completions").mock(return_value=_text("hi"))
+    case = evals.Case("i0", "irrelevance", "en", "hello", (None,))
+    with XllamaClient(BASE_URL) as client:
+        base = evals.run(client, "m", cases=[case])
+        extra = evals.run(client, "m", cases=[case], variant="extra-tools")
+    assert len(base.results[0].offered) == 4 and len(extra.results[0].offered) == 6
+    sent = json.loads(route.calls[-1].request.content)
+    assert len(sent["tools"]) == 6

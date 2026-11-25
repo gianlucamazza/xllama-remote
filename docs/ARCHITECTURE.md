@@ -55,7 +55,7 @@ Tests mirror the layers: `tests/api`, `tests/harness`, `tests/cli`, plus `tests/
 `harness/turn.py` builds every turn the same way for the REPL, `xlr run` and `xlr model eval`:
 
 1. Resolve the `ModelProfile` (`harness/models.py`): per field, override → backend probe → models.dev → xllama catalogue → default.
-2. Offer the chosen tool profile with `tool_choice: auto`; BM25 retrieval (`harness/tool_retrieval.py`) trims only sets larger than `max_tools`.
+2. Offer the chosen tool profile with `tool_choice: auto`; BM25 retrieval (`harness/tool_retrieval.py`) trims only sets larger than `max_tools`. It keeps `list_dir` and `read_file`, indexes each tool by name, description and parameters, and breaks ties in profile order. Matching is lexical, so `retrieval` eval cases measure its recall (`retrieval_recall`).
 3. System prompt = one base prompt (or a `[models."<id>"] system_prompt` override that won an eval) + the configured reply language; a fresh `<environment_context>` goes in at request time and is never stored.
 4. For each proposed call: validate → permissions → `pre_tool` hooks → run → truncate → `post_tool` hooks → `tool` message.
 5. Guards: `--max-steps`, identical consecutive calls (doom loop), malformed-call budget, `context_length_exceeded` recovery.

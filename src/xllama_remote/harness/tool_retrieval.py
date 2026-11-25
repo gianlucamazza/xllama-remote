@@ -5,6 +5,13 @@ The standard pattern (Anthropic tool search, "Less-is-More", DATE 2025):
 keep a few core tools always loaded and retrieve the rest per request. It
 only runs when the offered set exceeds ``ModelProfile.max_tools`` (e.g.
 with MCP servers); the built-in profiles fit without it.
+
+Each tool is indexed by its name, description, parameter names and parameter
+descriptions, as in Anthropic's BM25 tool search. Matching is lexical: a
+request worded differently from the tool ("meetings" for ``list_events``) or
+in another language than its description can miss. ``xlr model eval``
+measures this as ``retrieval_recall`` (``retrieval`` cases and the
+``extra-tools`` variant).
 """
 
 from __future__ import annotations
@@ -23,9 +30,21 @@ def _tokens(text: str) -> list[str]:
     return TOKEN.findall(text.lower().replace("_", " "))
 
 
+def document(tool: Tool) -> str:
+    """The text a tool is retrieved by."""
+    parts = [tool.name, tool.description]
+    props = tool.parameters.get("properties", {})
+    for name, spec in props.items() if isinstance(props, dict) else ():
+        parts.append(name)
+        if isinstance(spec, dict) and isinstance(spec.get("description"), str):
+            parts.append(spec["description"])
+    return " ".join(parts)
+
+
 def rank(tools: list[Tool], query: str, *, k1: float = 1.5, b: float = 0.75) -> list[Tool]:
-    """Tools ordered by BM25 score of ``query`` against name + description."""
-    docs = [_tokens(f"{t.name} {t.description}") for t in tools]
+    """Tools ordered by BM25 score of ``query`` against :func:`document`; ties
+    keep the given order, so profile tools stay ahead of added ones."""
+    docs = [_tokens(document(t)) for t in tools]
     avg = sum(map(len, docs)) / max(len(docs), 1)
     df: Counter[str] = Counter(term for doc in docs for term in set(doc))
     n = len(docs)
