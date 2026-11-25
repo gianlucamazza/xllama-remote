@@ -63,7 +63,7 @@ def test_chat_warns_on_length(runner: CliRunner, configured_env: str) -> None:
     respx.post(CHAT_URL).mock(return_value=httpx.Response(200, json=_completion("cut", "length")))
     result = runner.invoke(app, ["run", "-t", "none", "long story", "--max-tokens", "4"])
     assert result.exit_code == 0
-    assert "max-tokens 4" in cli_output(result)
+    assert "max_tokens 4 (--max-tokens)" in cli_output(result)
 
 
 @respx.mock

@@ -55,6 +55,8 @@ DEFAULTS: dict[str, Any] = {
 XLLAMA_DEFAULT_N_CTX = catalog.DEFAULT_N_CTX
 # Reasoning models spend tokens thinking before the call or the answer.
 MIN_REASONING_TOKENS = 512
+# Left free when a reply may use the rest of n_ctx: the token estimate is approximate.
+BUDGET_MARGIN = 32
 
 
 @dataclass(frozen=True)
@@ -296,7 +298,31 @@ def resolve(
 
 
 def reply_budget(requested: int, profile: ModelProfile | None) -> int:
-    """max_tokens for a request: the same rule on every path (agent, chat, evals)."""
+    """The reply budget history is fitted around: the same rule on every path."""
     if profile is not None and profile.reasoning:
         return max(requested, MIN_REASONING_TOKENS)
     return requested
+
+
+def request_budget(max_tokens: int, *, reasoning: bool, n_ctx: int, prompt_tokens: int) -> int:
+    """``max_tokens`` to send once the prompt is fitted.
+
+    A reasoning model may use everything the prompt leaves in ``n_ctx``: its
+    thinking comes out of the same budget as the answer, and a fixed cap cut
+    lfm25-8b-a1b off inside ``<think>`` on a long answer (656 prompt tokens,
+    512 generated, no answer; n_ctx 2048). The history was fitted around
+    ``max_tokens``, so the result is never smaller. Other models keep the
+    configured budget."""
+    if not reasoning:
+        return max_tokens
+    return max(max_tokens, n_ctx - prompt_tokens - BUDGET_MARGIN)
+
+
+def empty_reply_note(max_tokens: int, *, reasoning: bool) -> str:
+    """Why a reply that hit ``max_tokens`` has no text at all."""
+    if reasoning:
+        return (
+            f"no answer: the model spent all {max_tokens} reply tokens reasoning. "
+            "Ask for something shorter, /compact the history, or use a model with more context."
+        )
+    return f"no answer: the reply hit max_tokens ({max_tokens}) before any text."

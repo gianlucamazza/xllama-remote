@@ -152,3 +152,15 @@ def test_reply_budget_same_rule_everywhere() -> None:
     plain = models.resolve("lfm25-350m", backend="xllama", overrides={})
     assert models.reply_budget(256, thinking) == 512 and models.reply_budget(1024, thinking) == 1024
     assert models.reply_budget(256, plain) == 256 and models.reply_budget(256, None) == 256
+
+
+def test_request_budget_gives_reasoning_models_the_rest_of_n_ctx() -> None:
+    # The 2026-11-25 console case: 656 prompt tokens, n_ctx 2048, 512 was not enough.
+    room = 2048 - 656 - models.BUDGET_MARGIN
+    assert models.request_budget(512, reasoning=True, n_ctx=2048, prompt_tokens=656) == room
+    assert models.request_budget(512, reasoning=False, n_ctx=2048, prompt_tokens=656) == 512
+    # Never below what the history was fitted around.
+    assert models.request_budget(512, reasoning=True, n_ctx=2048, prompt_tokens=1900) == 512
+    assert "reasoning" in models.empty_reply_note(1360, reasoning=True)
+    assert "1360" in models.empty_reply_note(1360, reasoning=True)
+    assert "reasoning" not in models.empty_reply_note(256, reasoning=False)

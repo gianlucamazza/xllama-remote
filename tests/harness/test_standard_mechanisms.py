@@ -144,3 +144,36 @@ def test_language_styles_mirror_and_system_locale() -> None:
     assert language.from_locale({"LC_MESSAGES": "C.UTF-8"}) is None
     assert language.from_locale({"LANG": "en_US.UTF-8"}) is None
     assert language.normalize("auto") is None
+
+
+@respx.mock
+def test_reasoning_model_gets_the_room_and_an_empty_cutoff_is_explained(tmp_path: Path) -> None:
+    from xllama_remote.harness.agent import AgentEvent
+    from xllama_remote.harness.context import estimate_tokens
+
+    msg = {"role": "assistant", "content": None, "reasoning_content": "Let me recall the hymn"}
+    route = respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(
+            200, json={"choices": [{"message": msg, "finish_reason": "length"}]}
+        )
+    )
+    prof = models.resolve(
+        "m", backend="openai", overrides={"reasoning": True, "n_ctx": 2048}, database={}
+    )
+    events: list[AgentEvent] = []
+    with XllamaClient(BASE_URL) as client:
+        agent = Agent(
+            client,
+            tools=[],
+            permissions=Permissions(cwd=tmp_path),
+            profile=prof,
+            on_event=events.append,
+        )
+        result = agent.run("dimmi l'inno di Mameli")
+    sent = json.loads(route.calls[0].request.content)
+    prompt = estimate_tokens(sent["messages"])
+    assert sent["max_tokens"] == 2048 - prompt - models.BUDGET_MARGIN > 512
+    assert result.final == "" and result.new_messages[-1]["content"] == ""  # never null
+    kinds = {e.kind: e.message for e in events}
+    assert kinds["reasoning"] == "Let me recall the hymn"  # shown with /thinking on
+    assert "spent all" in kinds["warning"] and str(sent["max_tokens"]) in kinds["warning"]
