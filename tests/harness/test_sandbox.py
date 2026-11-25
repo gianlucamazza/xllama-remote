@@ -20,7 +20,6 @@ def _argv(cwd: Path, home: Path, **kw: object) -> list[str]:
         no_write=NO_WRITE_NAMES,
         no_read=NO_READ_NAMES,
         home=home,
-        uid=99999,  # no /run/user/99999
         environ={"PATH": "/usr/bin", "OPENAI_API_KEY": "sk-secret", "LANG": "C.UTF-8"},
         **kw,  # type: ignore[arg-type]
     )
@@ -30,7 +29,16 @@ def _pairs(argv: list[str], flag: str) -> list[str]:
     return [argv[i + 1] for i, a in enumerate(argv) if a == flag]
 
 
-def test_argv_confines_to_cwd_without_network_or_secrets(tmp_path: Path) -> None:
+def _fake_root(tmp_path: Path) -> Path:
+    root = tmp_path / "root"
+    for name in ("usr/bin", "etc", "var/tmp", "run", "srv/other-project"):
+        (root / name).mkdir(parents=True)
+    (root / "bin").symlink_to("usr/bin")
+    return root
+
+
+def test_argv_shows_only_system_dirs_cwd_and_extra_reads(tmp_path: Path) -> None:
+    root = _fake_root(tmp_path)
     home = tmp_path / "home"
     cwd = home / "proj"
     (cwd / ".git").mkdir(parents=True)
@@ -39,14 +47,29 @@ def test_argv_confines_to_cwd_without_network_or_secrets(tmp_path: Path) -> None
     (cwd / ".ssh").mkdir()
     (cwd / "node_modules" / ".env").parent.mkdir()
     (cwd / "node_modules" / ".env").write_text("skipped dir")
-    argv = _argv(cwd, home)
-    assert argv[:4] == ["bwrap", "--ro-bind", "/", "/"]
-    assert str(home) in _pairs(argv, "--tmpfs") and "/tmp" in _pairs(argv, "--tmpfs")
+    uv = home / ".local" / "share" / "uv"
+    uv.mkdir(parents=True)
+    argv = _argv(cwd, home, root=root, read_paths=[uv])
+    assert argv[0] == "bwrap" and "/" not in _pairs(argv, "--ro-bind")
+    assert _pairs(argv, "--ro-bind")[:3] == [
+        str(root / "usr"),
+        str(root / "etc"),
+        str(root / "var"),
+    ]
+    assert argv[argv.index("--symlink") : argv.index("--symlink") + 3] == [
+        "--symlink",
+        "usr/bin",
+        "/bin",
+    ]
+    assert str(root / "srv") not in argv  # other projects are not mounted at all
+    tmpfs = _pairs(argv, "--tmpfs")
+    assert {"/tmp", "/var/tmp", "/run", str(home)} <= set(tmpfs)  # no host sockets
+    assert str(uv) in _pairs(argv, "--ro-bind")
     bind = argv.index("--bind")
     assert argv[bind + 1 : bind + 3] == [str(cwd), str(cwd)]
-    assert argv.index("--tmpfs", argv.index("/tmp")) < bind  # home hidden, then cwd back
+    assert argv.index(str(home)) < bind  # empty home first, then cwd on top
     assert str(cwd / ".git") in _pairs(argv, "--ro-bind")
-    assert str(cwd / ".ssh") in _pairs(argv, "--tmpfs")
+    assert str(cwd / ".ssh") in tmpfs
     i = argv.index(str(cwd / "app" / ".env.local"))
     assert argv[i - 2 : i] == ["--ro-bind", "/dev/null"]
     assert str(cwd / "node_modules" / ".env") not in argv
@@ -56,18 +79,33 @@ def test_argv_confines_to_cwd_without_network_or_secrets(tmp_path: Path) -> None
     assert argv[-3:] == ["/bin/sh", "-c", "echo hi"]
 
 
-def test_home_inside_cwd_stays_hidden(tmp_path: Path) -> None:
+def test_symlinked_protected_entries_mask_their_target(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    cwd = tmp_path / "proj"
+    cwd.mkdir()
+    (cwd / "secrets.txt").write_text("TOKEN=x")
+    (cwd / ".env").symlink_to("secrets.txt")
+    (cwd / ".aws").symlink_to(home / "nowhere")  # dangling: nothing to mask
+    argv = _argv(cwd, home, root=_fake_root(tmp_path))
+    assert str(cwd / ".env") not in argv  # bwrap can't mount onto a symlink
+    i = argv.index(str(cwd / "secrets.txt"))
+    assert argv[i - 2 : i] == ["--ro-bind", "/dev/null"]
+    assert str(cwd / ".aws") not in argv
+
+
+def test_refuses_a_cwd_that_is_or_contains_home(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    argv = _argv(tmp_path, home)
-    assert argv.index("--tmpfs", argv.index("--bind")) > argv.index("--bind")
-    assert _pairs(argv, "--tmpfs").count(str(home)) == 2
+    for cwd in (home, tmp_path, Path("/")):
+        with pytest.raises(sandbox.SandboxRefused, match="home"):
+            _argv(cwd, home)
 
 
 def test_protected_dirs_inside_cwd_are_hidden(tmp_path: Path) -> None:
-    cfg = tmp_path / "xlr-config"
-    cfg.mkdir()
-    argv = _argv(tmp_path, tmp_path / "elsewhere", protected_dirs=[cfg])
+    cwd = tmp_path / "proj"
+    cfg = cwd / "xlr-config"
+    cfg.mkdir(parents=True)
+    argv = _argv(cwd, tmp_path / "elsewhere", protected_dirs=[cfg])
     assert str(cfg) in _pairs(argv, "--tmpfs")
 
 
@@ -114,7 +152,30 @@ def test_live_sandbox_blocks_network_home_and_protected_writes(
     assert not sh("touch .git/x").startswith("exit 0")
     assert not sh("touch /usr/xlr-test").startswith("exit 0")
     assert sh("ls -A ~ | wc -l") == "exit 0\n0"
+    assert (
+        sh("test -e /srv && echo shown || echo absent; ls -A /run | wc -l") == "exit 0\nabsent\n0"
+    )
+    assert not sh("cat /run/docker.sock").startswith("exit 0")
     assert sh("echo ${XLR_TEST_SECRET:-none}") == "exit 0\nnone"
     # Own network namespace: only loopback, nothing to route through.
     ifaces = sh("tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' '")
     assert ifaces == "exit 0\nlo"
+
+
+@live
+def test_live_symlinked_env_does_not_break_commands(tmp_path: Path) -> None:
+    (tmp_path / "secrets.txt").write_text("SECRET=1")
+    (tmp_path / ".env").symlink_to("secrets.txt")
+    ctx = ToolContext(tmp_path, Permissions(cwd=tmp_path, sandbox="bwrap"))
+    assert run_shell({"command": "echo ok"}, ctx) == "exit 0\nok"
+    assert "SECRET" not in run_shell({"command": "cat .env secrets.txt"}, ctx)
+
+
+@live
+def test_live_cwd_in_home_is_refused_cleanly(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    ctx = ToolContext(tmp_path, Permissions(cwd=tmp_path, sandbox="bwrap"))
+    with pytest.raises(ToolError, match="home"):
+        run_shell({"command": "echo hi"}, ctx)
