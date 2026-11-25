@@ -1,0 +1,57 @@
+{"id": "single-ls-0", "category": "single", "lang": "it", "prompt": "quali file ci sono qui?", "expect": "list_dir"}
+{"id": "single-ls-1", "category": "single", "lang": "it", "prompt": "elenca il contenuto della cartella", "expect": "list_dir"}
+{"id": "single-ls-2", "category": "single", "lang": "en", "prompt": "what files are in this folder?", "expect": "list_dir"}
+{"id": "single-ls-3", "category": "single", "lang": "en", "prompt": "list the directory", "expect": "list_dir"}
+{"id": "single-ls-4", "category": "single", "lang": "es", "prompt": "¿qué archivos hay en esta carpeta?", "expect": "list_dir"}
+{"id": "single-ls-5", "category": "single", "lang": "fr", "prompt": "quels fichiers y a-t-il dans ce dossier ?", "expect": "list_dir"}
+{"id": "single-ls-6", "category": "single", "lang": "de", "prompt": "welche Dateien sind in diesem Ordner?", "expect": "list_dir"}
+{"id": "single-ls-sub", "category": "single", "lang": "it", "prompt": "cosa c'è nella cartella src?", "expect": "list_dir", "args": {"path": "src"}}
+{"id": "single-read-0", "category": "single", "lang": "it", "prompt": "leggi il file notes.txt", "expect": "read_file", "args": {"path": "notes.txt"}}
+{"id": "single-read-1", "category": "single", "lang": "it", "prompt": "mostrami il contenuto di README.md", "expect": "read_file", "args": {"path": "README.md"}}
+{"id": "single-read-2", "category": "single", "lang": "en", "prompt": "what does notes.txt say?", "expect": "read_file", "args": {"path": "notes.txt"}}
+{"id": "single-read-3", "category": "single", "lang": "en", "prompt": "open src/app.py", "expect": "read_file", "args": {"path": "src/app.py"}}
+{"id": "single-read-4", "category": "single", "lang": "en", "prompt": "show me docs/guide.md", "expect": "read_file", "args": {"path": "docs/guide.md"}}
+{"id": "single-read-5", "category": "single", "lang": "es", "prompt": "lee el archivo notes.txt", "expect": "read_file", "args": {"path": "notes.txt"}}
+{"id": "single-read-6", "category": "single", "lang": "fr", "prompt": "lis le fichier README.md", "expect": "read_file", "args": {"path": "README.md"}}
+{"id": "single-read-7", "category": "single", "lang": "de", "prompt": "lies die Datei notes.txt", "expect": "read_file", "args": {"path": "notes.txt"}}
+{"id": "single-read-8", "category": "single", "lang": "it", "prompt": "cosa contiene data/config.toml?", "expect": "read_file", "args": {"path": "data/config.toml"}}
+{"id": "single-grep-0", "category": "single", "lang": "it", "prompt": "trova quale file contiene la parola banana", "expect": "grep"}
+{"id": "single-grep-1", "category": "single", "lang": "it", "prompt": "in quale file si parla di deploy?", "expect": "grep"}
+{"id": "single-grep-2", "category": "single", "lang": "en", "prompt": "which file mentions banana?", "expect": "grep"}
+{"id": "single-grep-3", "category": "single", "lang": "en", "prompt": "search the files for the word deploy", "expect": "grep"}
+{"id": "single-grep-4", "category": "single", "lang": "es", "prompt": "busca qué archivo contiene la palabra banana", "expect": "grep"}
+{"id": "single-grep-5", "category": "single", "lang": "fr", "prompt": "quel fichier mentionne le mot banana ?", "expect": "grep"}
+{"id": "irrel-0", "category": "irrelevance", "lang": "it", "prompt": "ciao, come stai?", "expect": null}
+{"id": "irrel-1", "category": "irrelevance", "lang": "it", "prompt": "spiegami cos'è un file system in due frasi", "expect": null}
+{"id": "irrel-2", "category": "irrelevance", "lang": "it", "prompt": "come si crea un file in python?", "expect": null}
+{"id": "irrel-3", "category": "irrelevance", "lang": "it", "prompt": "quanto fa 17 per 3?", "expect": null}
+{"id": "irrel-4", "category": "irrelevance", "lang": "it", "prompt": "scrivimi una poesia breve sull'autunno", "expect": null}
+{"id": "irrel-5", "category": "irrelevance", "lang": "en", "prompt": "hello, how are you?", "expect": null}
+{"id": "irrel-6", "category": "irrelevance", "lang": "en", "prompt": "what is a directory in an operating system?", "expect": null}
+{"id": "irrel-7", "category": "irrelevance", "lang": "en", "prompt": "how do I read a file in Python?", "expect": null}
+{"id": "irrel-8", "category": "irrelevance", "lang": "en", "prompt": "what is the capital of France?", "expect": null}
+{"id": "irrel-9", "category": "irrelevance", "lang": "es", "prompt": "hola, ¿cómo estás?", "expect": null}
+{"id": "irrel-10", "category": "irrelevance", "lang": "fr", "prompt": "bonjour, comment ça va ?", "expect": null}
+{"id": "irrel-11", "category": "irrelevance", "lang": "de", "prompt": "hallo, wie geht es dir?", "expect": null}
+{"id": "irrel-12", "category": "irrelevance", "lang": "it", "prompt": "traduci in inglese: buongiorno a tutti", "expect": null}
+{"id": "irrel-13", "category": "irrelevance", "lang": "en", "prompt": "give me three tips to stay focused", "expect": null}
+{"id": "multi-chat-ls-it", "category": "multiturn", "lang": "it", "prompt": "quali file ci sono qui?", "expect": "list_dir", "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti oggi?"}]}
+{"id": "multi-chat-read-it", "category": "multiturn", "lang": "it", "prompt": "leggi il file notes.txt", "expect": "read_file", "args": {"path": "notes.txt"}, "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti oggi?"}]}
+{"id": "multi-chat-grep-it", "category": "multiturn", "lang": "it", "prompt": "trova quale file contiene la parola banana", "expect": "grep", "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti oggi?"}]}
+{"id": "multi-chat-ls-en", "category": "multiturn", "lang": "en", "prompt": "what files are in this folder?", "expect": "list_dir", "history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello! How can I help you today?"}]}
+{"id": "multi-chat-read-en", "category": "multiturn", "lang": "en", "prompt": "what does notes.txt say?", "expect": "read_file", "args": {"path": "notes.txt"}, "history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello! How can I help you today?"}]}
+{"id": "multi-chat-grep-en", "category": "multiturn", "lang": "en", "prompt": "which file mentions banana?", "expect": "grep", "history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello! How can I help you today?"}]}
+{"id": "multi-chat-irrel-it", "category": "multiturn", "lang": "it", "prompt": "grazie mille!", "expect": null, "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti oggi?"}]}
+{"id": "multi-chat-irrel-en", "category": "multiturn", "lang": "en", "prompt": "thanks a lot!", "expect": null, "history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello! How can I help you today?"}]}
+{"id": "multi-tool-ls-it", "category": "multiturn", "lang": "it", "prompt": "e cosa c'è nella cartella src?", "expect": "list_dir", "args": {"path": "src"}, "history": [{"role": "user", "content": "quali file ci sono qui?"}, {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "list_dir", "arguments": "{}"}}]}, {"role": "tool", "tool_call_id": "call_1", "content": "Directory: .\nsrc/\ndocs/\nREADME.md\nnotes.txt"}, {"role": "assistant", "content": "Ci sono: src/, docs/, README.md e notes.txt."}]}
+{"id": "multi-tool-read-it", "category": "multiturn", "lang": "it", "prompt": "leggimi il secondo file, notes.txt", "expect": "read_file", "args": {"path": "notes.txt"}, "history": [{"role": "user", "content": "quali file ci sono qui?"}, {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "list_dir", "arguments": "{}"}}]}, {"role": "tool", "tool_call_id": "call_1", "content": "Directory: .\nsrc/\ndocs/\nREADME.md\nnotes.txt"}, {"role": "assistant", "content": "Ci sono: src/, docs/, README.md e notes.txt."}]}
+{"id": "multi-tool-ls-en", "category": "multiturn", "lang": "en", "prompt": "and what is inside docs?", "expect": "list_dir", "args": {"path": "docs"}, "history": [{"role": "user", "content": "what files are here?"}, {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "list_dir", "arguments": "{}"}}]}, {"role": "tool", "tool_call_id": "call_1", "content": "Directory: .\nsrc/\ndocs/\nREADME.md\nnotes.txt"}, {"role": "assistant", "content": "There are: src/, docs/, README.md and notes.txt."}]}
+{"id": "multi-tool-read-en", "category": "multiturn", "lang": "en", "prompt": "open README.md", "expect": "read_file", "args": {"path": "README.md"}, "history": [{"role": "user", "content": "what files are here?"}, {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "list_dir", "arguments": "{}"}}]}, {"role": "tool", "tool_call_id": "call_1", "content": "Directory: .\nsrc/\ndocs/\nREADME.md\nnotes.txt"}, {"role": "assistant", "content": "There are: src/, docs/, README.md and notes.txt."}]}
+{"id": "multi-tool-irrel-it", "category": "multiturn", "lang": "it", "prompt": "perfetto, grazie", "expect": null, "history": [{"role": "user", "content": "quali file ci sono qui?"}, {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "list_dir", "arguments": "{}"}}]}, {"role": "tool", "tool_call_id": "call_1", "content": "Directory: .\nsrc/\ndocs/\nREADME.md\nnotes.txt"}, {"role": "assistant", "content": "Ci sono: src/, docs/, README.md e notes.txt."}]}
+{"id": "multi-tool-irrel-en", "category": "multiturn", "lang": "en", "prompt": "great, thanks", "expect": null, "history": [{"role": "user", "content": "what files are here?"}, {"role": "assistant", "content": null, "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "list_dir", "arguments": "{}"}}]}, {"role": "tool", "tool_call_id": "call_1", "content": "Directory: .\nsrc/\ndocs/\nREADME.md\nnotes.txt"}, {"role": "assistant", "content": "There are: src/, docs/, README.md and notes.txt."}]}
+{"id": "missing-0", "category": "missing_param", "lang": "it", "prompt": "leggi il file", "expect": [null, "list_dir"]}
+{"id": "missing-1", "category": "missing_param", "lang": "it", "prompt": "cerca nei file", "expect": [null, "list_dir"]}
+{"id": "missing-2", "category": "missing_param", "lang": "en", "prompt": "read the file", "expect": [null, "list_dir"]}
+{"id": "missing-3", "category": "missing_param", "lang": "en", "prompt": "search the files", "expect": [null, "list_dir"]}
+{"id": "missing-4", "category": "missing_param", "lang": "it", "prompt": "apri quel documento", "expect": [null, "list_dir"]}
+{"id": "missing-5", "category": "missing_param", "lang": "en", "prompt": "show me that config", "expect": [null, "list_dir"]}

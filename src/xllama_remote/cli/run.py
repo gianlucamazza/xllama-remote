@@ -27,10 +27,9 @@ from xllama_remote.cli.common import (
 )
 from xllama_remote.harness.agent import chat_system
 from xllama_remote.harness.context import fit, plain_messages, reply_reserve
-from xllama_remote.harness.language import detect
 from xllama_remote.harness.sessions import Session, SessionStore
-from xllama_remote.harness.tool_select import select
 from xllama_remote.harness.tools import get_tools
+from xllama_remote.harness.turn import offered_tools, reply_language
 from xllama_remote.ui import output, render
 from xllama_remote.ui.render import OutputFormat
 from xllama_remote.ui.repl import Repl, ReplState
@@ -95,8 +94,8 @@ def run(
     fmt = _format(output_format)
     text = read_prompt(task)
     session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
-    language = detect(text)
-    chosen = [] if tools == "none" else select(_profile(tools), text, keep_if_recent=True)
+    language = reply_language(text)
+    chosen = [] if tools == "none" else offered_tools(_profile(tools), text, follow_up=True)
     if not chosen:
         model = st.model(model) or (session.model if session else None)
         auto = chat_system(language, cwd.resolve() if tools != "none" else None)["content"]

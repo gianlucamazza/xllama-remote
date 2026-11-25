@@ -16,13 +16,12 @@ from typing import Any, TextIO
 from xllama_remote.api import catalog
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import XlrError
-from xllama_remote.harness.agent import Agent, chat_system
-from xllama_remote.harness.context import fit, plain_messages, reply_reserve
-from xllama_remote.harness.language import detect
+from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.context import fit, reply_reserve
 from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.sessions import Session
-from xllama_remote.harness.tool_select import select
 from xllama_remote.harness.tools import PROFILES
+from xllama_remote.harness.turn import chat_messages, offered_tools, reply_language
 
 Message = dict[str, Any]
 
@@ -146,12 +145,12 @@ class Repl:
 
     def _turn(self, line: str) -> None:
         st = self.state
-        st.language = detect(line) or st.language
+        st.language = reply_language(line, st.language)
         tools: list[Any] = []
         agent: Agent | None = None
         if st.agent:
             agent = self.agent_factory(st)
-            tools = select(agent.tools, line, keep_if_recent=st.used_tools_last_turn)
+            tools = offered_tools(agent.tools, line, follow_up=st.used_tools_last_turn)
         if agent is not None and tools:
             agent.tools = tools
             result = agent.run(line, history=st.history, language=st.language)
@@ -162,9 +161,8 @@ class Repl:
             return
         st.used_tools_last_turn = False
         user = {"role": "user", "content": line}
-        prior = [m for m in plain_messages(st.history) if m["role"] != "system"]
         messages = fit(
-            [chat_system(st.language, st.cwd), *prior, user],
+            chat_messages(st.history, line, language=st.language, cwd=st.cwd),
             n_ctx=catalog.n_ctx(st.model),
             reserve=reply_reserve(st.max_tokens),
         )

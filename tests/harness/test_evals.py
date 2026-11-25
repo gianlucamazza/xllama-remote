@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
-"""The tool-use eval runs every case through the real pipeline."""
+"""Eval suite: loading, scoring, saving and comparing."""
 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import httpx
 import respx
@@ -13,26 +14,62 @@ from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness import evals
 
 
-@respx.mock
-def test_eval_scores_expected_first_tool() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content)
-        name = body["tools"][0]["function"]["name"]
-        call = {"id": "c", "type": "function", "function": {"name": name, "arguments": "{}"}}
-        msg = {"role": "assistant", "content": None, "tool_calls": [call]}
-        return httpx.Response(
-            200, json={"choices": [{"message": msg, "finish_reason": "tool_calls"}]}
-        )
+def test_suite_loads_with_all_categories() -> None:
+    cases = evals.load_cases()
+    assert len(cases) >= 50
+    assert {c.category for c in cases} == {"single", "irrelevance", "multiturn", "missing_param"}
+    assert {c.lang for c in cases} >= {"it", "en", "es", "fr", "de"}
+    assert len({c.id for c in cases}) == len(cases)
 
-    respx.post(f"{BASE_URL}/chat/completions").mock(side_effect=handler)
-    cases = (
-        evals.Case("ciao", None),
-        evals.Case("quali file ci sono qui?", "list_dir"),
-        evals.Case("which file mentions banana?", "grep"),
+
+def _call(name: str, args: dict[str, str]) -> httpx.Response:
+    call = {
+        "id": "c",
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(args)},
+    }
+    msg = {"role": "assistant", "content": None, "tool_calls": [call]}
+    return httpx.Response(200, json={"choices": [{"message": msg, "finish_reason": "tool_calls"}]})
+
+
+def _text(text: str) -> httpx.Response:
+    msg = {"role": "assistant", "content": text}
+    return httpx.Response(200, json={"choices": [{"message": msg, "finish_reason": "stop"}]})
+
+
+@respx.mock
+def test_scoring_tool_args_and_text_instead_of_call(tmp_path: Path) -> None:
+    cases = [
+        evals.Case(
+            "a", "single", "it", "leggi il file notes.txt", ("read_file",), {"path": "notes.txt"}
+        ),
+        evals.Case(
+            "b", "single", "it", "leggi il file notes.txt", ("read_file",), {"path": "notes.txt"}
+        ),
+        evals.Case("c", "single", "en", "which file mentions banana?", ("grep",)),
+        evals.Case("d", "missing_param", "en", "read the file", (None, "list_dir")),
+    ]
+    respx.post(f"{BASE_URL}/chat/completions").mock(
+        side_effect=[
+            _call("read_file", {"path": "./notes.txt"}),
+            _call("read_file", {"path": "other.txt"}),
+            _text("It is probably in notes.txt"),
+            _call("list_dir", {}),
+        ]
     )
     with XllamaClient(BASE_URL) as client:
         report = evals.run(client, "m", cases=cases)
-    got = [(r.expect, r.got, r.ok) for r in report.results]
-    assert got[0] == (None, None, True)
-    assert got[1] == ("list_dir", "list_dir", True)
-    assert got[2][0] == "grep" and report.as_dict()["total"] == 3
+    by_id = {r.id: r for r in report.results}
+    assert by_id["a"].ok and by_id["a"].args_ok
+    assert not by_id["b"].ok and by_id["b"].args_ok is False
+    assert by_id["c"].text_instead_of_call and not by_id["c"].ok
+    assert by_id["d"].ok and not by_id["d"].text_instead_of_call
+    summary = report.summary()
+    assert summary["passed"] == 2 and summary["text_instead_of_call"] == "1/3"
+
+    saved = evals.save(report, tmp_path)
+    data = json.loads(saved.read_text())
+    data2 = json.loads(saved.read_text())
+    data2["results"][1]["args_ok"] = True
+    diff = evals.compare(data2, data)
+    assert diff["fixed"] == ["b"] and diff["broken"] == []

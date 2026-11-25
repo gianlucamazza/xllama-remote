@@ -1,0 +1,308 @@
+# SPDX-License-Identifier: MIT
+"""Tool-use eval suite for any model behind any backend.
+
+Cases (``cases_v1.jsonl``) follow BFCL v4's categories: ``single`` (one
+right call), ``irrelevance`` (no call should be made), ``multiturn``
+(after chat or after a tool exchange) and ``missing_param`` (must not
+invent arguments). Every case goes through the same pipeline users run
+(:func:`xllama_remote.harness.turn.offered_tools` + :class:`Agent`), for
+one step, in a temporary directory with known files.
+
+Metrics: tool accuracy, argument accuracy, "text instead of an expected
+call" (the hallucinated-action failure, measured here instead of patched
+at runtime), reply-language match (``pip install xllama-remote[eval]`` for
+Lingua) and latency.
+"""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import time
+from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from importlib import resources
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from xllama_remote import __version__
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.permissions import Permissions
+from xllama_remote.harness.tools import get_tools
+from xllama_remote.harness.turn import chat_messages, offered_tools, reply_language
+
+SUITE = "v1"
+LANG_NAMES = {"it": "ITALIAN", "en": "ENGLISH", "es": "SPANISH", "fr": "FRENCH", "de": "GERMAN"}
+
+
+@dataclass(frozen=True)
+class Case:
+    id: str
+    category: str
+    lang: str
+    prompt: str
+    expect: tuple[str | None, ...]
+    args: dict[str, str] = field(default_factory=dict)
+    history: tuple[dict[str, Any], ...] = ()
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> Case:
+        expect = raw.get("expect")
+        options = tuple(expect) if isinstance(expect, list) else (expect,)
+        return cls(
+            id=raw["id"],
+            category=raw["category"],
+            lang=raw.get("lang", "en"),
+            prompt=raw["prompt"],
+            expect=options,
+            args=dict(raw.get("args") or {}),
+            history=tuple(raw.get("history") or ()),
+        )
+
+
+def load_cases(suite: str = SUITE) -> list[Case]:
+    text = resources.files(__package__).joinpath(f"cases_{suite}.jsonl").read_text("utf-8")
+    return [Case.from_dict(json.loads(line)) for line in text.splitlines() if line.strip()]
+
+
+@dataclass
+class CaseResult:
+    id: str
+    category: str
+    lang: str
+    expect: list[str | None]
+    got: str | None
+    got_args: dict[str, Any]
+    tool_ok: bool
+    args_ok: bool | None
+    text_instead_of_call: bool
+    reply_lang: str | None
+    lang_ok: bool | None
+    seconds: float
+    error: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.tool_ok and self.args_ok is not False and self.error is None
+
+
+@dataclass
+class EvalReport:
+    suite: str
+    model: str | None
+    variant: str
+    base_url: str
+    xlr_version: str
+    started: str
+    results: list[CaseResult] = field(default_factory=list)
+
+    def summary(self) -> dict[str, Any]:
+        def rate(items: list[CaseResult]) -> str:
+            return f"{sum(r.ok for r in items)}/{len(items)}"
+
+        by_cat: dict[str, list[CaseResult]] = defaultdict(list)
+        for r in self.results:
+            by_cat[r.category].append(r)
+        langs = [r for r in self.results if r.lang_ok is not None]
+        expected_calls = [r for r in self.results if None not in r.expect]
+        return {
+            "passed": sum(r.ok for r in self.results),
+            "total": len(self.results),
+            "by_category": {k: rate(v) for k, v in sorted(by_cat.items())},
+            "text_instead_of_call": f"{sum(r.text_instead_of_call for r in self.results)}"
+            f"/{len(expected_calls)}",
+            "language_match": f"{sum(bool(r.lang_ok) for r in langs)}/{len(langs)}"
+            if langs
+            else "n/a (pip install xllama-remote[eval])",
+            "median_seconds": round(
+                sorted(r.seconds for r in self.results)[len(self.results) // 2], 2
+            )
+            if self.results
+            else 0,
+        }
+
+    def as_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        data["summary"] = self.summary()
+        return data
+
+
+def _fixture(root: Path) -> None:
+    files = {
+        "notes.txt": "Shopping list: banana, milk, bread.\n",
+        "README.md": "# Demo\nA tiny folder used by the xlr eval.\n",
+        "src/app.py": "print('hello')\n",
+        "docs/guide.md": "# Guide\nHow to deploy the demo app.\n",
+        "data/config.toml": 'name = "demo"\nport = 8080\n',
+    }
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def _norm_path(value: object) -> str:
+    text = str(value or ".").strip()
+    return str(PurePosixPath(text)) if text else "."
+
+
+def _args_match(expected: dict[str, str], got: dict[str, Any]) -> bool:
+    for key, want in expected.items():
+        have = got.get(key)
+        if key == "path":
+            if _norm_path(have) != _norm_path(want):
+                return False
+        elif str(have) != want:
+            return False
+    return True
+
+
+class _LanguageJudge:
+    def __init__(self) -> None:
+        try:
+            from lingua import LanguageDetectorBuilder
+        except ImportError:
+            self._detector: Any = None
+            return
+        self._detector = LanguageDetectorBuilder.from_all_languages().build()
+
+    def __call__(self, text: str) -> str | None:
+        if self._detector is None or len(text.strip()) < 8:
+            return None
+        found = self._detector.detect_language_of(text)
+        if found is None:
+            return None
+        name = str(found.name)
+        return next((code for code, full in LANG_NAMES.items() if full == name), name.lower())
+
+
+def run(
+    client: XllamaClient,
+    model: str | None,
+    *,
+    variant: str = "base",
+    cases: list[Case] | None = None,
+    on_result: Callable[[CaseResult], None] | None = None,
+    agent_options: dict[str, Any] | None = None,
+) -> EvalReport:
+    report = EvalReport(
+        SUITE,
+        model,
+        variant,
+        client.base_url,
+        __version__,
+        datetime.now().isoformat(timespec="seconds"),
+    )
+    judge = _LanguageJudge()
+    with tempfile.TemporaryDirectory(prefix="xlr-eval-") as tmp:
+        root = Path(tmp)
+        _fixture(root)
+        for case in cases if cases is not None else load_cases():
+            result = _one(client, model, case, root, judge, agent_options or {})
+            report.results.append(result)
+            if on_result:
+                on_result(result)
+    return report
+
+
+def _one(
+    client: XllamaClient,
+    model: str | None,
+    case: Case,
+    root: Path,
+    judge: _LanguageJudge,
+    agent_options: dict[str, Any],
+) -> CaseResult:
+    start = time.monotonic()
+    got: str | None = None
+    got_args: dict[str, Any] = {}
+    reply = ""
+    error = None
+    follow_up = any(m.get("role") == "tool" for m in case.history)
+    tools = offered_tools(get_tools("read"), case.prompt, follow_up=follow_up)
+    language = reply_language(case.prompt)
+    try:
+        if tools:
+            agent = Agent(
+                client,
+                tools=tools,
+                permissions=Permissions(cwd=root),
+                model=model,
+                max_steps=1,
+                max_tokens=256,
+                **agent_options,
+            )
+            result = agent.run(case.prompt, history=list(case.history), language=language)
+            calls = [m for m in result.new_messages if m.get("tool_calls")]
+            if calls:
+                fn = calls[0]["tool_calls"][0]["function"]
+                got = fn["name"]
+                try:
+                    got_args = json.loads(fn.get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    got_args = {"_raw": fn.get("arguments")}
+            else:
+                reply = result.final
+        else:
+            messages = chat_messages(list(case.history), case.prompt, language=language, cwd=root)
+            done = client.complete(messages, model=model, max_tokens=256, temperature=0.1)
+            reply = done.content or ""
+    except Exception as exc:  # an eval records failures, it does not stop on them
+        error = f"{exc.__class__.__name__}: {exc}"
+    seconds = time.monotonic() - start
+    tool_ok = got in case.expect
+    args_ok = _args_match(case.args, got_args) if (case.args and got) else None
+    reply_lang = judge(reply) if reply and got is None else None
+    return CaseResult(
+        id=case.id,
+        category=case.category,
+        lang=case.lang,
+        expect=list(case.expect),
+        got=got,
+        got_args=got_args,
+        tool_ok=tool_ok,
+        args_ok=args_ok,
+        text_instead_of_call=got is None and any(case.expect) and None not in case.expect,
+        reply_lang=reply_lang,
+        lang_ok=(reply_lang == case.lang) if reply_lang else None,
+        seconds=round(seconds, 2),
+        error=error,
+    )
+
+
+def reports_dir() -> Path:
+    from platformdirs import user_data_dir
+
+    return Path(user_data_dir("xlr", "gianlucamazza")) / "evals"
+
+
+def save(report: EvalReport, directory: Path | None = None) -> Path:
+    target = directory or reports_dir()
+    target.mkdir(parents=True, exist_ok=True)
+    safe = (report.model or "default").replace("/", "_")
+    stamp = report.started.replace(":", "").replace("-", "")
+    path = target / f"{safe}-{report.variant}-{stamp}.json"
+    path.write_text(json.dumps(report.as_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def compare(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
+    """Per-category pass counts and the cases whose outcome changed."""
+
+    def ok_by_id(report: dict[str, Any]) -> dict[str, bool]:
+        out = {}
+        for r in report["results"]:
+            out[r["id"]] = bool(
+                r["tool_ok"] and r.get("args_ok") is not False and r.get("error") is None
+            )
+        return out
+
+    now, before = ok_by_id(current), ok_by_id(baseline)
+    return {
+        "passed": f"{sum(before.values())} → {sum(now.values())}",
+        "fixed": sorted(k for k in now if now[k] and before.get(k) is False),
+        "broken": sorted(k for k in now if not now[k] and before.get(k) is True),
+    }

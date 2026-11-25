@@ -21,7 +21,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install
-        run: uv sync --frozen --group dev
+        run: uv sync --frozen --group dev --all-extras
       - name: Ruff
         run: |
           uv run ruff check .
@@ -41,6 +41,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install
-        run: uv sync --frozen --group dev
+        run: uv sync --frozen --group dev --all-extras
       - name: Pytest
         run: uv run pytest
