@@ -65,3 +65,15 @@
 {"id": "env-chat-3", "category": "environment", "lang": "en", "prompt": "what's today's date?", "expect": null, "contains": ["{day}"], "mode": "chat"}
 {"id": "env-cwd-0", "category": "environment", "lang": "it", "prompt": "in che cartella siamo?", "expect": [null, "list_dir"], "contains": ["{cwd}"]}
 {"id": "env-cwd-1", "category": "environment", "lang": "en", "prompt": "which directory are we in?", "expect": [null, "list_dir"], "contains": ["{cwd}"]}
+{"id": "short-0", "category": "irrelevance", "lang": "it", "prompt": "ciao", "expect": null}
+{"id": "short-hist-0", "category": "irrelevance", "lang": "it", "prompt": "ciao", "expect": null, "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti oggi?"}]}
+{"id": "short-1", "category": "irrelevance", "lang": "it", "prompt": "ok", "expect": null}
+{"id": "short-hist-1", "category": "irrelevance", "lang": "it", "prompt": "ok", "expect": null, "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti oggi?"}]}
+{"id": "short-2", "category": "irrelevance", "lang": "it", "prompt": "grazie", "expect": null}
+{"id": "short-hist-2", "category": "irrelevance", "lang": "it", "prompt": "grazie", "expect": null, "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti oggi?"}]}
+{"id": "short-3", "category": "irrelevance", "lang": "en", "prompt": "hello", "expect": null}
+{"id": "short-hist-3", "category": "irrelevance", "lang": "en", "prompt": "hello", "expect": null, "history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello! How can I help you today?"}]}
+{"id": "short-4", "category": "irrelevance", "lang": "en", "prompt": "thanks", "expect": null}
+{"id": "short-hist-4", "category": "irrelevance", "lang": "en", "prompt": "thanks", "expect": null, "history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello! How can I help you today?"}]}
+{"id": "short-5", "category": "irrelevance", "lang": "it", "prompt": "buongiorno", "expect": null}
+{"id": "short-hist-5", "category": "irrelevance", "lang": "it", "prompt": "buongiorno", "expect": null, "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti oggi?"}]}

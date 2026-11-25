@@ -73,3 +73,42 @@ def test_auto_backend_and_gated_commands(runner: CliRunner, monkeypatch) -> None
     respx.get(f"{ORIGIN}/health").mock(return_value=httpx.Response(404, json={"error": "nope"}))
     r = runner.invoke(app, ["model", "pull", "lfm25-350m"])
     assert r.exit_code == 2 and "needs an xllama console" in cli_output(r)
+
+
+def test_health_capabilities_from_xllama_572() -> None:
+    from xllama_remote.api.backend import from_health
+
+    body = {
+        "status": "ok",
+        "service": "xllama",
+        "version": "1.8.1.1805",
+        "api": 1,
+        "capabilities": {
+            "tools": True,
+            "embeddings": True,
+            "images": False,
+            "pull": True,
+            "preferences": True,
+            "training_status": True,
+            "reasoning_content": True,
+        },
+    }
+    caps = from_health(body)
+    assert caps is not None and {"pull", "train", "prefs", "embeddings"} <= caps
+    assert "image" not in caps
+    assert from_health({"status": "ok", "service": "xllama"}) is None  # older server
+
+
+@respx.mock
+def test_command_gated_by_reported_capability(runner: CliRunner, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setenv("XLR_BASE_URL", BASE_URL)
+    monkeypatch.setenv("XLR_BACKEND", "auto")
+    respx.get(f"{ORIGIN}/health").mock(
+        return_value=httpx.Response(
+            200, json={"status": "ok", "service": "xllama", "capabilities": {"images": False}}
+        )
+    )
+    r = runner.invoke(app, ["image", "a cat"])
+    assert r.exit_code == 2 and "does not report the 'image' capability" in " ".join(
+        cli_output(r).split()
+    )

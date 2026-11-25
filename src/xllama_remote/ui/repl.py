@@ -18,6 +18,7 @@ from xllama_remote.api.errors import XlrError
 from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.context import fit, reply_reserve
 from xllama_remote.harness.language import NAMES, normalize
+from xllama_remote.harness.models import reply_budget
 from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.sessions import Session
 from xllama_remote.harness.tools import PROFILES
@@ -123,6 +124,7 @@ class Repl:
             if self.profile_for is not None:
                 prof = self.profile_for(arg)
                 st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
+                st.max_tokens = reply_budget(512, prof)
             self._say(f"model: {arg}", to_err=True)
         elif cmd == "/tools" and arg in PROFILES:
             st.tools = arg

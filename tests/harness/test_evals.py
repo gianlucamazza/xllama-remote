@@ -79,3 +79,17 @@ def test_scoring_tool_args_and_text_instead_of_call(tmp_path: Path) -> None:
     data2["results"][1]["args_ok"] = True
     diff = evals.compare(data2, data)
     assert diff["fixed"] == ["b"] and diff["broken"] == []
+
+
+def test_compare_counts_content_failures() -> None:
+    base = {
+        "results": [
+            {"id": "x", "tool_ok": True, "args_ok": None, "content_ok": True, "error": None}
+        ]
+    }
+    now = {
+        "results": [
+            {"id": "x", "tool_ok": True, "args_ok": None, "content_ok": False, "error": None}
+        ]
+    }
+    assert evals.compare(now, base) == {"passed": "1 → 0", "fixed": [], "broken": ["x"]}

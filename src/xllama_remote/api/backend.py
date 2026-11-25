@@ -38,3 +38,34 @@ def require(kind: str, capability: Capability, command: str) -> None:
         raise UnsupportedError(
             f"`{command}` needs an xllama console; this profile's backend is {kind!r}."
         )
+
+
+# /health capability names (xllama #572) mapped to xlr's capability names.
+HEALTH_CAPABILITIES = {
+    "pull": "pull",
+    "images": "image",
+    "training_status": "train",
+    "preferences": "prefs",
+    "embeddings": "embeddings",
+}
+
+
+def from_health(body: dict[str, object]) -> frozenset[str] | None:
+    """Capabilities the server reports, or None for servers that predate them."""
+    caps = body.get("capabilities")
+    if not isinstance(caps, dict):
+        return None
+    found = {ours for theirs, ours in HEALTH_CAPABILITIES.items() if caps.get(theirs) is True}
+    return frozenset(found | {"health"})
+
+
+def require_in(
+    capabilities: frozenset[str], kind: str, capability: Capability, command: str
+) -> None:
+    if capability not in capabilities:
+        if kind != "xllama":
+            require(kind, capability, command)
+        raise UnsupportedError(
+            f"`{command}` is not available on this backend ({kind}); the server does not "
+            f"report the {capability!r} capability."
+        )

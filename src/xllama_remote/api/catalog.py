@@ -89,9 +89,6 @@ def reasoning(model_id: str | None) -> bool:
     return bool(found and found.reasoning)
 
 
-MIN_REASONING_TOKENS = 512
-
-
 def tools_validated(model_id: str | None) -> bool:
     found = entry(model_id)
     return bool(found and found.tools)

@@ -49,6 +49,8 @@ def show(ctx: typer.Context, as_json: JsonOpt = False) -> None:
                 "source": cfg.source,
                 "profile": cfg.profile,
                 "model": cfg.model,
+                "backend": cfg.backend,
+                "language": cfg.language,
                 "config_file": str(cfg.config_path),
                 "profiles": names,
             }
@@ -61,6 +63,8 @@ def show(ctx: typer.Context, as_json: JsonOpt = False) -> None:
         f"Source: {label}",
         f"Profile: {cfg.profile}" if cfg.profile else "",
         f"Default model: {cfg.model}" if cfg.model else "",
+        f"Backend: {cfg.backend}",
+        f"Reply language: {cfg.language or 'auto (the model mirrors you)'}",
         f"Profiles: {', '.join(names)}" if names else "",
         f"Config file: {cfg.config_path}",
     ):

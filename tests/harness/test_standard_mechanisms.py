@@ -111,3 +111,16 @@ def test_environment_block() -> None:
 def test_language_coverage_from_profile() -> None:
     prof = models.resolve("lfm25-350m", backend="xllama", overrides={})
     assert prof.covers("it") is False and prof.covers("fr") is True
+
+
+def test_language_styles_mirror_and_system_locale() -> None:
+    assert language.instruction("it", "short") == " Reply in Italian."
+    full = language.instruction("it", "full")
+    assert full.startswith(" Always reply in Italian, even if the user writes")
+    assert "file paths" in full
+    assert language.instruction(None, mirror=True) == language.MIRROR
+    assert language.instruction(None, mirror=False) == ""
+    assert language.from_locale({"LC_ALL": "", "LANG": "it_IT.UTF-8"}) == "it"
+    assert language.from_locale({"LC_MESSAGES": "C.UTF-8"}) is None
+    assert language.from_locale({"LANG": "en_US.UTF-8"}) is None
+    assert language.normalize("auto") is None

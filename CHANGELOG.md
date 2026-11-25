@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `language = "system"` (OS locale, opt-in); `config show` prints backend and reply language.
+- xllama `/health` capabilities and `/v1/models` metadata (xllama #572) are used when the server reports them.
+- 12 short-turn irrelevance cases ("ciao", "ok", "grazie"…). On lfm25-8b-a1b (console): 77/79 → 79/79 with the fix below.
+
+### Fixed
+
+- Trust prompt in the home directory offers only once/no (it used to accept "always" and silently not save it).
+- Reasoning models got too few tokens on the plain chat path (empty replies); one `reply_budget` rule now covers agent, chat and evals.
+- `xlr model eval --compare` counted content-check failures as passes.
+
+
+### Added
+
 - Workspace trust (`xlr trust`, `run --trust`, REPL prompt always/once/no); home is never trusted as a whole.
 - `get_current_time` tool in every profile (MCP `time` server pattern). Eval, local lfm25-1.2b: date/time/cwd questions with tools 6/18 → 15/18.
 - Eval suite v1 + `environment` category (10 cases, content checks, agent and chat modes).

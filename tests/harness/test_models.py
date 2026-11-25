@@ -127,3 +127,28 @@ def test_models_dev_is_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("XLR_OFFLINE", "1")
     (tmp_path / "db.json").unlink()
     assert models.load_models_dev() == {}
+
+
+def test_xllama_572_model_entry() -> None:
+    entry = {
+        "id": "lfm25-350m",
+        "object": "model",
+        "owned_by": "xllama",
+        "kind": "gguf",
+        "role": "",
+        "n_ctx": 2048,
+        "capabilities": {"tools": True, "reasoning": False, "embedding": False},
+    }
+    found = models.from_models_entry(entry)
+    assert found == {"n_ctx": 2048, "tools": True, "reasoning": False}
+    no_tools = models.from_models_entry({"id": "e", "capabilities": {"tools": False}})
+    assert no_tools["tools"] is False  # an explicit False is not "unknown"
+    prof = models.resolve("lfm25-350m", backend="xllama", entry=entry, overrides={})
+    assert prof.sources["n_ctx"] == "backend" and prof.sources["tools"] == "backend"
+
+
+def test_reply_budget_same_rule_everywhere() -> None:
+    thinking = models.resolve("lfm25-8b-a1b", backend="xllama", overrides={})
+    plain = models.resolve("lfm25-350m", backend="xllama", overrides={})
+    assert models.reply_budget(256, thinking) == 512 and models.reply_budget(1024, thinking) == 1024
+    assert models.reply_budget(256, plain) == 256 and models.reply_budget(256, None) == 256

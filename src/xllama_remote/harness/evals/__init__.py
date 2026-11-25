@@ -32,6 +32,7 @@ from xllama_remote import __version__
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT
+from xllama_remote.harness.models import reply_budget
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.tools import get_tools
 from xllama_remote.harness.turn import chat_messages, offered_tools
@@ -43,7 +44,9 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "env-user": {"environment": "user", "explicit_language": False},
     "env-system": {"environment": "system", "explicit_language": False},
     "env-off": {"environment": "off", "explicit_language": False},
-    "lang": {"environment": DEFAULT_PLACEMENT, "explicit_language": True},
+    "lang": {"environment": DEFAULT_PLACEMENT, "explicit_language": True, "style": "short"},
+    "lang-full": {"environment": DEFAULT_PLACEMENT, "explicit_language": True, "style": "full"},
+    "mirror": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "mirror": True},
 }
 LANG_NAMES = {"it": "ITALIAN", "en": "ENGLISH", "es": "SPANISH", "fr": "FRENCH", "de": "GERMAN"}
 
@@ -269,6 +272,8 @@ def _one(
                 max_steps=1,
                 max_tokens=256,
                 environment=placement,
+                language_style=variant.get("style"),
+                language_mirror=variant.get("mirror"),
                 **options,
             )
             result = agent.run(case.prompt, history=list(case.history), language=language)
@@ -284,10 +289,17 @@ def _one(
                 reply = result.final
         else:
             messages = chat_messages(
-                list(case.history), case.prompt, language=language, cwd=root, placement=placement
+                list(case.history),
+                case.prompt,
+                language=language,
+                cwd=root,
+                placement=placement,
+                style=variant.get("style"),
+                mirror=variant.get("mirror"),
             )
             temp = prof.temperature if prof is not None else None
-            done = client.complete(messages, model=model, max_tokens=256, temperature=temp)
+            budget = reply_budget(256, prof)
+            done = client.complete(messages, model=model, max_tokens=budget, temperature=temp)
             reply = done.content or ""
     except Exception as exc:  # an eval records failures, it does not stop on them
         error = f"{exc.__class__.__name__}: {exc}"
@@ -348,12 +360,16 @@ def compare(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]
     """Per-category pass counts and the cases whose outcome changed."""
 
     def ok_by_id(report: dict[str, Any]) -> dict[str, bool]:
-        out = {}
-        for r in report["results"]:
-            out[r["id"]] = bool(
-                r["tool_ok"] and r.get("args_ok") is not False and r.get("error") is None
+        # Same rule as CaseResult.ok (content checks included).
+        return {
+            r["id"]: bool(
+                r["tool_ok"]
+                and r.get("args_ok") is not False
+                and r.get("content_ok") is not False
+                and r.get("error") is None
             )
-        return out
+            for r in report["results"]
+        }
 
     now, before = ok_by_id(current), ok_by_id(baseline)
     return {

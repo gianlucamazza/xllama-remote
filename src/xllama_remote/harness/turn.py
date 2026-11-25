@@ -20,6 +20,7 @@ from xllama_remote.harness import environment
 from xllama_remote.harness.agent import chat_system
 from xllama_remote.harness.context import plain_messages
 from xllama_remote.harness.environment import Placement
+from xllama_remote.harness.language import Style
 from xllama_remote.harness.tool_retrieval import select
 from xllama_remote.harness.tools import Tool
 
@@ -38,9 +39,13 @@ def chat_messages(
     language: str | None,
     cwd: Path | None,
     placement: Placement = environment.DEFAULT_PLACEMENT,
+    style: Style | None = None,
+    mirror: bool | None = None,
 ) -> list[Message]:
     """Messages for the plain chat path: a fresh system message, no tool turns."""
     prior = [m for m in plain_messages(history) if m["role"] != "system"]
-    system = chat_system(language, cwd if placement == "system" else None, placement)
+    system = chat_system(
+        language, cwd if placement == "system" else None, placement, style=style, mirror=mirror
+    )
     env = [{"role": "user", "content": environment.block(cwd)}] if placement == "user" else []
     return [system, *prior, *env, {"role": "user", "content": text}]
