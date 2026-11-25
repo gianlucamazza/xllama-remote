@@ -29,7 +29,7 @@ WORKERS = 64
 # What may be scanned: RFC 1918 and IPv4 link-local. Not Python's is_private,
 # which also accepts 0.0.0.0/8, 100.64/10's neighbours, TEST-NETs and 240/4.
 LAN_RANGES = tuple(
-    ipaddress.ip_network(n)
+    ipaddress.IPv4Network(n)
     for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16")
 )
 # Any routable address works: connect() on UDP only picks the route.
