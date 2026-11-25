@@ -11,7 +11,8 @@ from the dropped turns survive in the summary.
 
 The request goes on the plain chat path (no tools), so tool calls and their
 results are rendered into one text transcript. On a 2048-token model the
-transcript is cut from the oldest side to fit; what is cut is said in it.
+transcript is cut from the oldest side to fit (at a line, or inside one
+long line); what is cut is said in it.
 If nothing would be left, compaction refuses instead of summarising nothing.
 """
 
@@ -89,7 +90,8 @@ def request(
     while estimate_tokens(messages) > budget and rendered:
         excess = (estimate_tokens(messages) - budget) * 3 + 64
         cut = rendered[excess:]
-        rendered = cut[cut.find("\n") + 1 :] if "\n" in cut else ""
+        # Start at a line when there is one; a single long line is cut inside.
+        rendered = cut[cut.find("\n") + 1 :] if "\n" in cut else cut
         messages = build("[earlier turns omitted]\n" + rendered)
     if not rendered.strip() or estimate_tokens(messages) > budget:
         raise CompactionError(
@@ -114,6 +116,8 @@ def compact(
     body = history[len(system) :]
     keep_from = _latest_exchange(body)
     older, recent = body[:keep_from], body[keep_from:]
+    if not recent:
+        raise CompactionError("no user message to keep after compacting")
     if not older:
         raise CompactionError("nothing to compact before the latest exchange")
     done = client.complete(

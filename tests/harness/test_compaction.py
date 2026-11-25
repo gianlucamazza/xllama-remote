@@ -58,6 +58,17 @@ def test_request_is_cut_from_the_oldest_side_to_fit() -> None:
     assert body.endswith(compaction.PROMPT) and "Italian" in messages[0]["content"]
 
 
+def test_one_long_line_is_cut_inside_instead_of_refused() -> None:
+    older = [
+        {"role": "user", "content": "summarize this"},
+        {"role": "assistant", "content": "word " * 12_000 + "LAST"},  # 60k chars, no newline
+    ]
+    messages = compaction.request(older, n_ctx=4096, max_tokens=300, language=None)
+    assert estimate_tokens(messages) <= 4096 - reply_reserve(300)
+    body = messages[1]["content"]
+    assert "[earlier turns omitted]" in body and "LAST" in body
+
+
 @respx.mock
 def test_compact_keeps_system_summary_and_latest_exchange() -> None:
     route = respx.post(CHAT_URL).mock(
@@ -82,6 +93,8 @@ def test_compact_refuses_without_older_turns_or_with_an_empty_summary() -> None:
     with XllamaClient(BASE_URL) as client:
         with pytest.raises(compaction.CompactionError, match="nothing to compact"):
             compaction.compact(client, HISTORY[:1] + HISTORY[5:], model="m", n_ctx=2048)
+        with pytest.raises(compaction.CompactionError, match="no user message"):
+            compaction.compact(client, [HISTORY[0], HISTORY[4]], model="m", n_ctx=2048)
         with pytest.raises(compaction.CompactionError, match="max_tokens"):
             compaction.compact(client, HISTORY, model="m", n_ctx=2048)
         before = len(respx.calls)
