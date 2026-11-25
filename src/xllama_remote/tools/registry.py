@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: MIT
+"""Tool registry and profiles.
+
+Small models do best with few tools, conventional names (``read_file``,
+``path``) and one-line descriptions, so each request offers one profile of
+at most six tools.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from xllama_remote.permissions import Permissions, Risk
+
+
+class ToolError(Exception):
+    """A tool failed in a way the model should see and may repair."""
+
+
+@dataclass(frozen=True)
+class ToolContext:
+    cwd: Path
+    permissions: Permissions
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    risk: Risk
+    run: Callable[[dict[str, Any], ToolContext], str]
+    summarize: Callable[[dict[str, Any]], str] | None = None
+
+    def schema(self) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }
+
+    def validate(self, args: object) -> dict[str, Any]:
+        """Check required keys and primitive types against the JSON schema."""
+        if not isinstance(args, dict):
+            raise ToolError("arguments must be a JSON object")
+        props: dict[str, Any] = self.parameters.get("properties", {})
+        for key in self.parameters.get("required", []):
+            if key not in args:
+                raise ToolError(f"missing required argument {key!r}")
+        types = {"string": str, "integer": int, "boolean": bool}
+        for key, value in args.items():
+            if key not in props:
+                raise ToolError(f"unknown argument {key!r}")
+            want = types.get(props[key].get("type", ""))
+            if want and (not isinstance(value, want) or (want is int and isinstance(value, bool))):
+                raise ToolError(f"argument {key!r} must be {props[key]['type']}")
+        return args
+
+
+def _builtin() -> dict[str, Tool]:
+    from xllama_remote.tools import builtin
+
+    return {tool.name: tool for tool in builtin.ALL}
+
+
+PROFILES: dict[str, tuple[str, ...]] = {
+    "none": (),
+    "read": ("read_file", "list_dir", "grep"),
+    "edit": ("read_file", "list_dir", "grep", "write_file", "edit_file"),
+    "shell": ("read_file", "list_dir", "run_shell"),
+    "all": ("read_file", "list_dir", "grep", "write_file", "edit_file", "run_shell"),
+}
+
+
+def get_tools(profile: str) -> list[Tool]:
+    if profile not in PROFILES:
+        known = ", ".join(PROFILES)
+        raise ValueError(f"Unknown tool profile {profile!r} (known: {known}).")
+    table = _builtin()
+    return [table[name] for name in PROFILES[profile]]
