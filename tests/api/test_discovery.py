@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ipaddress
+import sys
 from pathlib import Path
 
 import httpx
@@ -87,19 +88,37 @@ def test_local_subnet_must_be_a_lan_range(monkeypatch: pytest.MonkeyPatch) -> No
             return (FakeSocket.address, 0)
 
     monkeypatch.setattr(discovery.socket, "socket", FakeSocket)
+    prefix: list[int | None] = [24]
+    monkeypatch.setattr(discovery, "prefix_length", lambda _a: prefix[0])
     FakeSocket.address = "192.168.4.20"
-    assert str(discovery.local_subnet()) == "192.168.4.0/24"
+    assert discovery.local_subnet() == (ipaddress.IPv4Network("192.168.4.0/24"), None)
+    prefix[0] = 23  # the whole network when it fits the limit
+    assert discovery.local_subnet() == (ipaddress.IPv4Network("192.168.4.0/23"), None)
+    prefix[0] = 16  # too large: the /24 around us, said
+    net, note = discovery.local_subnet()
+    assert str(net) == "192.168.4.0/24" and note and "/16" in note and "--subnet" in note
+    prefix[0] = None  # not Linux, or not found
+    net, note = discovery.local_subnet()
+    assert str(net) == "192.168.4.0/24" and note and "unknown" in note
+    prefix[0] = 24
     FakeSocket.address = "100.101.102.103"  # CGNAT / Tailscale
     with pytest.raises(ConfigError, match="pass --subnet"):
         discovery.local_subnet()
 
 
-def test_local_subnet_is_a_private_24() -> None:
+def test_local_subnet_is_a_scannable_lan_range() -> None:
     try:
-        net = discovery.local_subnet()
+        net, _note = discovery.local_subnet()
     except ConfigError:
         pytest.skip("no IPv4 route here")
-    assert net.prefixlen == 24
+    assert net.num_addresses <= discovery.MAX_HOSTS
+    assert any(net.subnet_of(lan) for lan in discovery.LAN_RANGES)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="SIOCGIFNETMASK is Linux")
+def test_prefix_length_reads_the_loopback_netmask() -> None:
+    assert discovery.prefix_length("127.0.0.1") == 8
+    assert discovery.prefix_length("192.0.2.1") is None  # on no interface
 
 
 def test_discover_cli_saves_a_single_console(

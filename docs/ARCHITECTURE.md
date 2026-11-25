@@ -24,7 +24,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | --- | --- |
 | `api/config` | Resolve base URL and profile; `[agent]` and `[[hooks]]` tables |
 | `api/catalog` | `n_ctx`, display name and tool capability per model id (the API exposes only ids) |
-| `api/discovery` | `xlr discover`: TCP connect + `/health` over a private /24, xllama replies only |
+| `api/discovery` | `xlr discover`: TCP connect + `/health` over a private range (this network via the Linux netmask, capped to a /24), xllama replies only |
 | `api/errors` | Typed errors, each with a stable exit code |
 | `api/sse` | `data:` frames with `[DONE]` tracking; NDJSON for `/api/pull` |
 | `api/client` | Every LAN API endpoint; 503 retry; truncation detection; tool-call parsing |

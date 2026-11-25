@@ -167,7 +167,10 @@ def health(ctx: typer.Context, as_json: JsonOpt = False) -> None:
 
 def discover_cmd(
     subnet: Annotated[
-        str | None, typer.Option("--subnet", help="Private IPv4 range, default: this /24.")
+        str | None,
+        typer.Option(
+            "--subnet", help="Private IPv4 range, default: this network (a /24 of a larger one)."
+        ),
     ] = None,
     port: Annotated[int, typer.Option("--port", min=1, max=65535)] = discovery.DEFAULT_PORT,
     timeout: Annotated[float, typer.Option("--timeout", help="TCP connect timeout (s).")] = 0.5,
@@ -178,10 +181,12 @@ def discover_cmd(
 ) -> None:
     """Find xllama consoles on the local network (probes /health; private ranges only)."""
     try:
-        net = discovery.parse_subnet(subnet) if subnet else discovery.local_subnet()
+        net, note = (discovery.parse_subnet(subnet), None) if subnet else discovery.local_subnet()
     except XlrError as exc:
         fail(exc)
     con = output.err()
+    if note:
+        con.print(note, markup=False)
     con.print(f"scanning {net} port {port}…", markup=False)
     found = discovery.scan(net, port=port, timeout=timeout)
     if as_json:

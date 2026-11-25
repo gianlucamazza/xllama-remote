@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `xlr discover [--subnet CIDR] [--port] [--save]`: finds xllama consoles on the local network (TCP connect, then `/health` must say `service: xllama`), RFC 1918 and link-local IPv4 ranges of ≤1024 addresses only (the default /24 too), no proxy; `--save` stores the single console found as `base_url`.
+- `xlr discover [--subnet CIDR] [--port] [--save]`: finds xllama consoles on the local network (TCP connect, then `/health` must say `service: xllama`), RFC 1918 and link-local IPv4 ranges of ≤1024 addresses only; by default this machine's network (netmask on Linux), or the /24 around it when the network is larger or its size unknown, with a note, no proxy; `--save` stores the single console found as `base_url`.
 
 - Tool retrieval eval: 23 `retrieval` cases (it/en/es/fr/de) whose tool is one of 12 MCP-style `extra_tools`, a `retrieval_recall` metric (expected tool among those offered, apart from the model's call) and `--variant extra-tools` (the 12 tools on every case).
 

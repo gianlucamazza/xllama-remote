@@ -3,8 +3,10 @@
 
 Nothing here runs unless the user asks. The scan is limited to private
 IPv4 ranges (RFC 1918 / link-local) of at most 1024 addresses: by default
-the /24 of the interface that holds the default route, found by "connecting"
-a UDP socket, which sends no packet. Each address gets a TCP connect on the
+the network of the interface that holds the default route, found by
+"connecting" a UDP socket, which sends no packet. Its size comes from the
+interface netmask on Linux; a larger network, or an unknown size, gets the
+/24 around this machine, and the caller says so. Each address gets a TCP connect on the
 LAN API port with a short timeout; open ports get ``GET /health``, and only
 ``{"status": "ok", "service": "xllama"}`` counts as a console.
 """
@@ -13,6 +15,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import sys
 import threading
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -34,6 +37,8 @@ LAN_RANGES = tuple(
 )
 # Any routable address works: connect() on UDP only picks the route.
 ROUTE_PROBE = ("192.0.2.1", 9)  # RFC 5737 TEST-NET-1, never answered
+FALLBACK_PREFIX = 24
+SIOCGIFADDR, SIOCGIFNETMASK = 0x8915, 0x891B  # linux/sockios.h
 
 
 @dataclass(frozen=True)
@@ -48,17 +53,51 @@ class Console:
         return f"http://{self.host}:{self.port}/v1"
 
 
-def local_subnet() -> ipaddress.IPv4Network:
-    """The /24 of this machine's primary IPv4 address, if it is a LAN range."""
+def prefix_length(address: str) -> int | None:
+    """Netmask length of the interface whose primary address is ``address``.
+
+    Linux only (``SIOCGIFNETMASK``, no dependency); None elsewhere or if not found."""
+    if not sys.platform.startswith("linux"):
+        return None
+    import fcntl
+    import struct
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        for _index, name in socket.if_nameindex():
+            request = struct.pack("256s", name.encode()[:15])
+            try:
+                own = fcntl.ioctl(sock.fileno(), SIOCGIFADDR, request)[20:24]
+                if socket.inet_ntoa(own) != address:
+                    continue
+                mask = fcntl.ioctl(sock.fileno(), SIOCGIFNETMASK, request)[20:24]
+            except OSError:
+                continue  # no IPv4 address on this interface
+            return ipaddress.IPv4Network(f"0.0.0.0/{socket.inet_ntoa(mask)}").prefixlen
+    return None
+
+
+def local_subnet() -> tuple[ipaddress.IPv4Network, str | None]:
+    """This machine's LAN network, and a note when only part of it is scanned."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         try:
             sock.connect(ROUTE_PROBE)
             address = sock.getsockname()[0]
         except OSError as exc:
             raise ConfigError(f"No IPv4 route found ({exc}); pass --subnet.") from exc
-    net = ipaddress.ip_network(f"{address}/24", strict=False)
+    prefix = prefix_length(address)
+    note = None
+    if prefix is None:
+        prefix = FALLBACK_PREFIX
+        note = "network size unknown here: scanning the /24 around this machine"
+    elif 2 ** (32 - prefix) > MAX_HOSTS:
+        note = (
+            f"your network is a /{prefix}: scanning the /24 around this machine; "
+            "pass --subnet for other parts"
+        )
+        prefix = FALLBACK_PREFIX
+    net = ipaddress.ip_network(f"{address}/{prefix}", strict=False)
     try:
-        return parse_subnet(str(net))
+        return parse_subnet(str(net)), note
     except ConfigError as exc:
         raise ConfigError(
             f"This machine's address is not on a LAN range ({exc}); pass --subnet."
