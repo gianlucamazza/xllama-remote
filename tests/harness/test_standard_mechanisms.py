@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: MIT
+"""Reasoning fields, explicit language, BM25 retrieval, environment block."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import httpx
+import pytest
+import respx
+
+from tests.conftest import BASE_URL
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.harness import environment, language, models, tool_retrieval
+from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.permissions import Permissions
+from xllama_remote.harness.tools import Tool, get_tools
+
+CHAT_URL = f"{BASE_URL}/chat/completions"
+USER = [{"role": "user", "content": "hi"}]
+
+
+@respx.mock
+@pytest.mark.parametrize("key", ["reasoning_content", "reasoning", "thinking"])
+def test_reasoning_field_json(key: str) -> None:
+    msg = {"role": "assistant", "content": "Ciao!", key: "the user greets"}
+    respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(200, json={"choices": [{"message": msg}]})
+    )
+    with XllamaClient(BASE_URL) as client:
+        done = client.complete(USER)
+    assert (done.content, done.reasoning) == ("Ciao!", "the user greets")
+
+
+@respx.mock
+def test_reasoning_deltas_in_sse_are_not_answer_text() -> None:
+    frames = [
+        {"choices": [{"delta": {"reasoning_content": "thinking…"}}]},
+        {"choices": [{"delta": {"content": "Ciao"}}]},
+        {"choices": [{"delta": {}, "finish_reason": "stop"}]},
+    ]
+    body = "".join(f"data: {json.dumps(f)}\n\n" for f in frames) + "data: [DONE]\n\n"
+    respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=body
+        )
+    )
+    with XllamaClient(BASE_URL) as client:
+        events = list(client.stream(USER))
+    assert "".join(e.text for e in events) == "Ciao"
+    assert "".join(e.reasoning for e in events) == "thinking…"
+
+
+@respx.mock
+def test_keep_reasoning_follows_the_profile(tmp_path: Path) -> None:
+    msg = {"role": "assistant", "content": "done", "reasoning_content": "why"}
+    respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(200, json={"choices": [{"message": msg}]})
+    )
+    for keep in (True, False):
+        prof = models.resolve(
+            "m", backend="openai", overrides={"keep_reasoning": keep}, database={}
+        )
+        with XllamaClient(BASE_URL) as client:
+            agent = Agent(client, tools=[], permissions=Permissions(cwd=tmp_path), profile=prof)
+            stored = agent.run("x").new_messages[-1]
+        assert ("reasoning_content" in stored) is keep
+
+
+def test_language_setting() -> None:
+    assert language.normalize("IT") == "it" and language.normalize("it-IT") == "it"
+    assert language.normalize("Italian") == "it" and language.normalize("") is None
+    assert language.instruction("it") == " Reply in Italian." and language.instruction(None) == ""
+
+
+def test_language_from_config(tmp_path: Path) -> None:
+    from xllama_remote.api.config import resolve, save_profile
+
+    path = tmp_path / "c.toml"
+    save_profile("x", "http://h.invalid:1", make_default=True, config_path=path)
+    path.write_text(path.read_text() + 'language = "it"\n')
+    assert resolve(config_path=path, environ={}).language == "it"
+    assert resolve(config_path=path, environ={"XLR_LANG": "es"}).language == "es"
+
+
+def _tool(name: str, description: str) -> Tool:
+    return Tool(name, description, {"type": "object", "properties": {}}, "read", lambda a, c: "")
+
+
+def test_bm25_keeps_core_and_ranks_the_rest() -> None:
+    extra = [
+        _tool("weather_now", "Current weather for a city."),
+        _tool("send_email", "Send an email to someone."),
+        _tool("calendar_add", "Add an event to the calendar."),
+    ]
+    tools = [*get_tools("read"), *extra]
+    picked = [t.name for t in tool_retrieval.select(tools, "what's the weather in Rome?", 3)]
+    assert picked == ["list_dir", "read_file", "weather_now"]
+    assert len(tool_retrieval.select(get_tools("read"), "anything", 6)) == 3
+
+
+def test_environment_block() -> None:
+    now = datetime(2026, 11, 25, 14, 29, tzinfo=timezone(timedelta(hours=1)))
+    text = environment.block(Path("/tmp/x"), now=now)
+    assert "<current_date>2026-11-25T14:29+01:00</current_date>" in text
+    assert "<cwd>/tmp/x</cwd>" in text and "<os>" in text
+
+
+def test_language_coverage_from_profile() -> None:
+    prof = models.resolve("lfm25-350m", backend="xllama", overrides={})
+    assert prof.covers("it") is False and prof.covers("fr") is True

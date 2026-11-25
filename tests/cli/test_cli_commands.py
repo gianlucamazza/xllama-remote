@@ -25,6 +25,15 @@ ORIGIN = "http://xbox.invalid:11434"
 CHAT_URL = f"{BASE_URL}/chat/completions"
 
 
+def _convo(messages: list[dict[str, Any]]) -> list[Any]:
+    """Message contents without the system prompt and the environment block."""
+    return [
+        m["content"]
+        for m in messages
+        if m["role"] != "system" and not str(m.get("content")).startswith("<environment_context>")
+    ]
+
+
 def _completion(text: str, finish: str = "stop") -> dict[str, Any]:
     return {
         "model": "lfm25-350m",
@@ -85,7 +94,7 @@ def test_chat_sessions_save_and_continue(runner: CliRunner, configured_env: str)
     assert first.exit_code == 0, cli_output(first)
     second = runner.invoke(app, ["run", "-t", "none", "-c", "what did I ask?"])
     assert second.exit_code == 0, cli_output(second)
-    assert [m["content"] for m in sent[1][1:]] == ["who are you?", "I am xlr.", "what did I ask?"]
+    assert _convo(sent[1]) == ["who are you?", "I am xlr.", "what did I ask?"]
     assert sent[1][0]["role"] == "system"
     listed = runner.invoke(app, ["sessions", "ls", "--json"])
     items = json.loads(listed.stdout)
@@ -270,8 +279,8 @@ def test_repl_chat_and_slash_commands() -> None:
             err=err,
         ).run()
     assert out.getvalue().count("pong") == 3
-    assert [m["content"] for m in sent[1][1:]] == ["ping", "pong", "again"]
-    assert [m["content"] for m in sent[2][1:]] == ["fresh"]
+    assert _convo(sent[1]) == ["ping", "pong", "again"]
+    assert _convo(sent[2]) == ["fresh"]
     assert state.model == "phi4-mini"
     assert "unknown or incomplete command" in err.getvalue()
 

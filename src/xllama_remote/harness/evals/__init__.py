@@ -30,11 +30,20 @@ from typing import Any
 from xllama_remote import __version__
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.environment import DEFAULT_PLACEMENT
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.tools import get_tools
-from xllama_remote.harness.turn import chat_messages, offered_tools, reply_language
+from xllama_remote.harness.turn import chat_messages, offered_tools
 
 SUITE = "v1"
+# Named options measured against each other; never model-specific patches.
+VARIANTS: dict[str, dict[str, Any]] = {
+    "base": {"environment": DEFAULT_PLACEMENT, "explicit_language": False},
+    "env-user": {"environment": "user", "explicit_language": False},
+    "env-system": {"environment": "system", "explicit_language": False},
+    "env-off": {"environment": "off", "explicit_language": False},
+    "lang": {"environment": DEFAULT_PLACEMENT, "explicit_language": True},
+}
 LANG_NAMES = {"it": "ITALIAN", "en": "ENGLISH", "es": "SPANISH", "fr": "FRENCH", "de": "GERMAN"}
 
 
@@ -188,6 +197,8 @@ def run(
     on_result: Callable[[CaseResult], None] | None = None,
     agent_options: dict[str, Any] | None = None,
 ) -> EvalReport:
+    if variant not in VARIANTS:
+        raise ValueError(f"unknown variant {variant!r}; known: {', '.join(VARIANTS)}")
     report = EvalReport(
         SUITE,
         model,
@@ -201,7 +212,8 @@ def run(
         root = Path(tmp)
         _fixture(root)
         for case in cases if cases is not None else load_cases():
-            result = _one(client, model, case, root, judge, agent_options or {})
+            options = {**(agent_options or {}), "variant": variant}
+            result = _one(client, model, case, root, judge, options)
             report.results.append(result)
             if on_result:
                 on_result(result)
@@ -221,9 +233,14 @@ def _one(
     got_args: dict[str, Any] = {}
     reply = ""
     error = None
-    follow_up = any(m.get("role") == "tool" for m in case.history)
-    tools = offered_tools(get_tools("read"), case.prompt, follow_up=follow_up)
-    language = reply_language(case.prompt)
+    options = dict(agent_options)
+    variant = VARIANTS[options.pop("variant", "base")]
+    prof = options.get("profile")
+    tools = offered_tools(
+        get_tools("read"), case.prompt, max_tools=prof.max_tools if prof is not None else 6
+    )
+    language = case.lang if variant["explicit_language"] else None
+    placement = variant["environment"]
     try:
         if tools:
             agent = Agent(
@@ -233,7 +250,8 @@ def _one(
                 model=model,
                 max_steps=1,
                 max_tokens=256,
-                **agent_options,
+                environment=placement,
+                **options,
             )
             result = agent.run(case.prompt, history=list(case.history), language=language)
             calls = [m for m in result.new_messages if m.get("tool_calls")]
@@ -247,8 +265,9 @@ def _one(
             else:
                 reply = result.final
         else:
-            messages = chat_messages(list(case.history), case.prompt, language=language, cwd=root)
-            prof = agent_options.get("profile")
+            messages = chat_messages(
+                list(case.history), case.prompt, language=language, cwd=root, placement=placement
+            )
             temp = prof.temperature if prof is not None else None
             done = client.complete(messages, model=model, max_tokens=256, temperature=temp)
             reply = done.content or ""

@@ -80,6 +80,7 @@ class Completion:
     finish_reason: str | None = None
     model: str | None = None
     usage: dict[str, int] = field(default_factory=dict)
+    reasoning: str | None = None  # reasoning_content / reasoning / thinking
 
     def as_message(self) -> Message:
         msg: Message = {"role": "assistant", "content": self.content}
@@ -97,6 +98,7 @@ class StreamEvent:
     model: str | None = None
     usage: dict[str, int] = field(default_factory=dict)
     tool_calls: list[ToolCall] = field(default_factory=list)
+    reasoning: str = ""
 
 
 @dataclass(frozen=True)
@@ -147,6 +149,19 @@ def _as_int(value: object) -> int | None:
 
 def _str_or_none(value: object) -> str | None:
     return value if isinstance(value, str) else None
+
+
+REASONING_KEYS = ("reasoning_content", "reasoning", "thinking")
+
+
+def _reasoning(part: dict[str, Any]) -> str | None:
+    """Reasoning text under the names servers use (llama.cpp/vLLM/DeepSeek,
+    OpenRouter, Ollama)."""
+    for key in REASONING_KEYS:
+        value = part.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
 
 
 def _usage(payload: dict[str, Any]) -> dict[str, int]:
@@ -208,6 +223,7 @@ def parse_completion(payload: dict[str, Any]) -> Completion:
         finish_reason=_str_or_none(choice.get("finish_reason")),
         model=_str_or_none(payload.get("model")),
         usage=_usage(payload),
+        reasoning=_reasoning(message),
     )
 
 
@@ -463,6 +479,9 @@ class XllamaClient:
                 delta = choice.get("delta") or {}
                 if isinstance(delta, dict):
                     calls.add(delta.get("tool_calls"))
+                    thought = _reasoning(delta)
+                    if thought:
+                        yield StreamEvent(reasoning=thought, model=model)
                     text = delta.get("content")
                     if isinstance(text, str) and text:
                         partial.append(text)

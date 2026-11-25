@@ -1,8 +1,14 @@
 # SPDX-License-Identifier: MIT
-"""How a turn decides which tools to offer: one function for REPL, run and evals.
+"""How a turn is built: one place for the REPL, ``xlr run`` and the evals.
 
-Keeping this in one place means ``xlr model eval`` always measures exactly
-what users run, whatever the policy is.
+Keeping it in one place means ``xlr model eval`` measures exactly what users
+run. Policy (standard, no heuristics):
+
+* the tool profile chosen by the user is offered with ``tool_choice: auto``;
+  BM25 retrieval trims it only when it exceeds the model's ``max_tools``;
+* ``-t none`` is plain chat;
+* the reply language is the user's setting (None = the model mirrors);
+* the environment block is added at request time, never stored.
 """
 
 from __future__ import annotations
@@ -10,28 +16,31 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from xllama_remote.harness import environment
 from xllama_remote.harness.agent import chat_system
 from xllama_remote.harness.context import plain_messages
-from xllama_remote.harness.language import detect
-from xllama_remote.harness.tool_select import select
+from xllama_remote.harness.environment import Placement
+from xllama_remote.harness.tool_retrieval import select
 from xllama_remote.harness.tools import Tool
 
 Message = dict[str, Any]
 
 
-def offered_tools(profile: list[Tool], text: str, *, follow_up: bool = False) -> list[Tool]:
-    """The tools to send with this turn (empty = plain chat)."""
-    return select(profile, text, keep_if_recent=follow_up)
-
-
-def reply_language(text: str, previous: str | None = None) -> str | None:
-    """The language to state in the system prompt for this turn."""
-    return detect(text) or previous
+def offered_tools(profile: list[Tool], text: str, *, max_tools: int) -> list[Tool]:
+    """The tools sent with this turn."""
+    return select(profile, text, max_tools)
 
 
 def chat_messages(
-    history: list[Message], text: str, *, language: str | None, cwd: Path | None
+    history: list[Message],
+    text: str,
+    *,
+    language: str | None,
+    cwd: Path | None,
+    placement: Placement = environment.DEFAULT_PLACEMENT,
 ) -> list[Message]:
     """Messages for the plain chat path: a fresh system message, no tool turns."""
     prior = [m for m in plain_messages(history) if m["role"] != "system"]
-    return [chat_system(language, cwd), *prior, {"role": "user", "content": text}]
+    system = chat_system(language, cwd if placement == "system" else None, placement)
+    env = [{"role": "user", "content": environment.block(cwd)}] if placement == "user" else []
+    return [system, *prior, *env, {"role": "user", "content": text}]

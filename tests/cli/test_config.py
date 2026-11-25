@@ -116,7 +116,10 @@ def test_profile_from_env_and_default(isolated_config: Path) -> None:
         "lfm25-350m",
     )
     flag = resolve(FLAG_URL, "a", config_path=isolated_config, environ={})
-    assert flag.source == "flag" and flag.model == "lfm25-350m"
+    # The profile's model belongs to the profile's server, not to --base-url.
+    assert flag.source == "flag" and flag.model is None
+    forced = resolve(FLAG_URL, "a", config_path=isolated_config, environ={"XLR_MODEL": "m"})
+    assert forced.model == "m"
     with pytest.raises(ConfigError, match="Unknown profile"):
         resolve(None, "zzz", config_path=isolated_config, environ={})
 

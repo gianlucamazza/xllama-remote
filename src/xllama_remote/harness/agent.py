@@ -15,7 +15,6 @@ budget for ``param=messages``).
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,7 +22,9 @@ from typing import Any, Literal
 
 from xllama_remote.api.client import Completion, ToolCall, XllamaClient
 from xllama_remote.api.errors import ContextLengthError
+from xllama_remote.harness import environment
 from xllama_remote.harness.context import fit, plain_messages, reply_reserve, truncate_text
+from xllama_remote.harness.environment import DEFAULT_PLACEMENT, Placement
 from xllama_remote.harness.hooks import HookSpec
 from xllama_remote.harness.hooks import run as run_hooks
 from xllama_remote.harness.language import instruction
@@ -48,19 +49,16 @@ SYSTEM_PROMPT = (
 CHAT_PROMPT = "You are xlr, a helpful assistant."
 
 
-def chat_system(language: str | None, cwd: Path | None = None) -> Message:
+def chat_system(
+    language: str | None, cwd: Path | None = None, placement: Placement = "user"
+) -> Message:
     """System message for the plain chat path (no tools offered)."""
-    text = CHAT_PROMPT + (f" Current directory: {cwd}." if cwd else "")
+    text = CHAT_PROMPT
+    if placement == "system":
+        text += "\n\n" + environment.block(cwd)
     return {"role": "system", "content": text + instruction(language)}
 
 
-# "I checked the folder…" with no tool call: the model invented the action.
-CLAIMED_ACTION = re.compile(
-    r"\b(ho (controllato|elencato|letto|verificato|guardato|trovato|aperto)|"
-    r"i (have )?(checked|looked|listed|read|opened|found)|here are the files|"
-    r"ecco (i|l'elenco dei) file)",
-    re.IGNORECASE,
-)
 DEFAULT_N_CTX = 2048
 MIN_REASONING_TOKENS = 512
 DOOM_REPEATS = 3  # identical consecutive calls
@@ -100,8 +98,10 @@ class Agent:
         on_event: Callable[[AgentEvent], None] | None = None,
         system_prompt: str | None = None,
         profile: ModelProfile | None = None,
+        environment: Placement | None = None,
     ) -> None:
         self.profile = profile
+        self.environment = environment or DEFAULT_PLACEMENT
         self.system_prompt = (
             system_prompt or (profile.system_prompt if profile else None) or SYSTEM_PROMPT
         )
@@ -122,8 +122,22 @@ class Agent:
         self.on_event = on_event or (lambda _e: None)
 
     def system_message(self, language: str | None = None) -> Message:
-        text = self.system_prompt + instruction(language)
-        return {"role": "system", "content": text}
+        text = self.system_prompt
+        if self.environment == "system":
+            text += "\n\n" + environment.block(self.permissions.cwd)
+        return {"role": "system", "content": text + instruction(language)}
+
+    def _with_environment(self, messages: list[Message]) -> list[Message]:
+        """Add the environment block before the latest user turn (request only)."""
+        if self.environment != "user":
+            return messages
+        last_user = max(
+            (i for i, m in enumerate(messages) if m.get("role") == "user"), default=None
+        )
+        if last_user is None:
+            return messages
+        env = {"role": "user", "content": environment.block(self.permissions.cwd)}
+        return [*messages[:last_user], env, *messages[last_user:]]
 
     def _emit(self, kind: EventKind, message: str, **data: Any) -> None:
         self.on_event(AgentEvent(kind, message, data))
@@ -132,7 +146,7 @@ class Agent:
         self, messages: list[Message], tools: list[Tool], n_ctx: int, tool_choice: str = "auto"
     ) -> Completion:
         schemas = [t.schema() for t in tools]
-        fitted = self._fitted(messages, tools, n_ctx)
+        fitted = self._with_environment(self._fitted(messages, tools, n_ctx))
         return self.client.complete(
             fitted,
             model=self.model,
@@ -174,7 +188,6 @@ class Agent:
         repeats = 0
         repairs = 0
         ctx_retries = 0
-        retried_claim = False
         step = 0
         while step < self.max_steps:
             step += 1
@@ -201,21 +214,13 @@ class Agent:
 
             for name, value in done.usage.items():
                 usage[name] = usage.get(name, 0) + value
-            if (
-                not done.tool_calls
-                and tools
-                and not retried_claim
-                and CLAIMED_ACTION.search(done.content or "")
-            ):
-                # Retry once from a clean context with a required call: in the
-                # console tests a fresh request calls the tool far more often.
-                retried_claim = True
-                self._emit("retry", "the reply claimed an action without a tool call; retrying")
-                fresh = [messages[0], *[m for m in messages[1:] if m is messages[-1]]]
-                done = self._turn(fresh, tools, n_ctx, tool_choice="required")
             message = done.as_message()
-            if isinstance(message.get("content"), str):
+            if isinstance(message.get("content"), str) and not done.reasoning:
+                # Fallback for servers that do not separate reasoning yet.
                 message["content"] = strip_reasoning(message["content"]) or None
+            if done.reasoning and self.profile and self.profile.keep_reasoning:
+                # Some providers (DeepSeek with tools) require it back in history.
+                message["reasoning_content"] = done.reasoning
             push(message)
             if not done.tool_calls:
                 if done.finish_reason == "length":

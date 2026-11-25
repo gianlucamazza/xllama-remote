@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Any OpenAI-compatible backend (`backend = "openai"`, `api_key_env`), xllama auto-detected; xllama-only commands gated.
+- Layered `ModelProfile` with per-field sources (override, backend probe, models.dev, xllama catalogue, defaults); `XLR_MODEL`; no default model in code.
+- Eval suite v1 (57 cases) with `xlr model eval --save/--compare/--variant/--only`.
+- Explicit reply language (`language`, `XLR_LANG`, `--lang`, `/lang`) with model-card coverage warnings.
+- `<environment_context>` block per request; reasoning from `reasoning_content`/`reasoning`/`thinking`.
+
+### Removed
+
+- Keyword tool router, stopword language detection, the "claimed action" regex retry, the translated-weekday date line (replaced by the standard mechanisms above).
+
+
 ### Changed (breaking)
 
 - `xlr` alone opens the REPL; `xlr run` replaces `chat` and `agent` (`-t none` is plain chat, `-o text|json|stream-json`).
