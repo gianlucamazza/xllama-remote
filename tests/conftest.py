@@ -36,6 +36,7 @@ def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
     monkeypatch.delenv("XLR_API_KEY", raising=False)
     monkeypatch.setenv("XLR_BACKEND", "xllama")
     monkeypatch.setenv("XLR_OFFLINE", "1")  # never fetch models.dev in tests
+    monkeypatch.setenv("XLR_TRUST", "1")  # workspace trust has its own tests
     monkeypatch.setenv("XLR_WAIT", "0")  # no real backoff sleeps in tests
     monkeypatch.setattr(
         "xllama_remote.harness.sessions.default_root", lambda: tmp_path / "sessions"

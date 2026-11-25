@@ -73,10 +73,18 @@ PROFILES: dict[str, tuple[str, ...]] = {
     "none": (),
     # Order matters to small models: with read_file before list_dir,
     # lfm25-1.2b stopped calling list_dir for "which files are here?".
-    "read": ("list_dir", "read_file", "grep"),
-    "edit": ("list_dir", "read_file", "grep", "write_file", "edit_file"),
-    "shell": ("list_dir", "read_file", "run_shell"),
-    "all": ("list_dir", "read_file", "grep", "write_file", "edit_file", "run_shell"),
+    "read": ("list_dir", "read_file", "grep", "get_current_time"),
+    "edit": ("list_dir", "read_file", "grep", "write_file", "edit_file", "get_current_time"),
+    "shell": ("list_dir", "read_file", "run_shell", "get_current_time"),
+    "all": (
+        "list_dir",
+        "read_file",
+        "grep",
+        "write_file",
+        "edit_file",
+        "run_shell",
+        "get_current_time",
+    ),
 }
 
 

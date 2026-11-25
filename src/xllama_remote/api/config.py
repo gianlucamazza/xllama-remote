@@ -281,3 +281,23 @@ def model_overrides(model_id: str | None, *, config_path: Path | None = None) ->
         return {}
     entry = raw.get(model_id)
     return entry if isinstance(entry, dict) else {}
+
+
+def trusted_dirs(*, config_path: Path | None = None) -> list[Path]:
+    """Folders where the user allowed tools (``[trust] dirs``)."""
+    raw = section("trust", config_path=config_path).get("dirs")
+    return (
+        [Path(d).expanduser() for d in raw if isinstance(d, str)] if isinstance(raw, list) else []
+    )
+
+
+def trust_dir(path: Path, *, config_path: Path | None = None) -> Path:
+    data = load_file(config_path)
+    raw = data.get("trust")
+    trust: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    dirs = [d for d in trust.get("dirs", []) if isinstance(d, str)]
+    if str(path) not in dirs:
+        dirs.append(str(path))
+    trust["dirs"] = dirs
+    data["trust"] = trust
+    return save_file(data, config_path)

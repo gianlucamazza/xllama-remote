@@ -17,7 +17,13 @@ from xllama_remote.harness import evals
 def test_suite_loads_with_all_categories() -> None:
     cases = evals.load_cases()
     assert len(cases) >= 50
-    assert {c.category for c in cases} == {"single", "irrelevance", "multiturn", "missing_param"}
+    assert {c.category for c in cases} == {
+        "single",
+        "irrelevance",
+        "multiturn",
+        "missing_param",
+        "environment",
+    }
     assert {c.lang for c in cases} >= {"it", "en", "es", "fr", "de"}
     assert len({c.id for c in cases}) == len(cases)
 

@@ -98,7 +98,7 @@ def test_bm25_keeps_core_and_ranks_the_rest() -> None:
     tools = [*get_tools("read"), *extra]
     picked = [t.name for t in tool_retrieval.select(tools, "what's the weather in Rome?", 3)]
     assert picked == ["list_dir", "read_file", "weather_now"]
-    assert len(tool_retrieval.select(get_tools("read"), "anything", 6)) == 3
+    assert len(tool_retrieval.select(get_tools("read"), "anything", 6)) == 4
 
 
 def test_environment_block() -> None:

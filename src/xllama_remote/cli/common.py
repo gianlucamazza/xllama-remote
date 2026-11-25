@@ -18,6 +18,7 @@ from xllama_remote.api.client import ModelInfo, RetryPolicy, XllamaClient
 from xllama_remote.api.config import ResolvedConfig
 from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.harness import models as models_mod
+from xllama_remote.harness import trust as trust_mod
 from xllama_remote.harness.agent import Agent, AgentEvent
 from xllama_remote.harness.hooks import HookSpec
 from xllama_remote.harness.language import NAMES
@@ -252,3 +253,34 @@ def make_agent(
         on_event=on_event,
         profile=profile,
     )
+
+
+def ensure_trust(cwd: Path, tools: str, *, assume: bool = False) -> str:
+    """The tool profile to use in ``cwd``: unchanged if trusted, else ask or refuse."""
+    import os
+
+    if tools == "none" or assume or os.environ.get("XLR_TRUST") == "1":
+        return tools
+    here = cwd.resolve()
+    if trust_mod.is_trusted(here, cfgmod.trusted_dirs()):
+        return tools
+    home = trust_mod.is_home(here)
+    if not (output.is_tty(sys.stdin) and output.is_tty(sys.stderr)):
+        hint = "pass --trust, or run `xlr trust` in that folder once"
+        fail(ConfigError(f"{here} is not a trusted folder for tools; {hint} (or use -t none)."))
+    con = output.err()
+    if home:
+        con.print(
+            "[yellow]This is your home directory:[/] tools here can see every project and "
+            "dotfile. Prefer starting xlr inside a project folder."
+        )
+    con.print(f"Let xlr use tools ([bold]{tools}[/]) in {here}?")
+    answer = typer.prompt("[a]lways / [o]nce / [N]o", default="n", err=True).strip().lower()
+    if answer.startswith("a") and not home:
+        cfgmod.trust_dir(here)
+        con.print(f"trusted: {here}")
+        return tools
+    if answer.startswith(("a", "o")):
+        return tools
+    con.print("tools off for this session (plain chat). `xlr trust` to change it.")
+    return "none"
