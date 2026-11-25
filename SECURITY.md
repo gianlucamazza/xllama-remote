@@ -10,12 +10,13 @@ Enable **Settings → LAN API** only on a network you trust. Keep xllama in the 
 
 ## Tools run on your PC
 
-`xlr agent` and `/agent on` execute tool calls that a small model proposes. Treat every proposal as untrusted: text inside a file or a command's output can steer the model. The permission engine, not the prompt, decides what runs:
+`xlr run` and the REPL (any `/tools` profile but `none`) execute tool calls that a small model proposes. Treat every proposal as untrusted: text inside a file or a command's output can steer the model. The permission engine, not the prompt, decides what runs:
 
 - tools only in trusted folders (`xlr trust`; never the whole home directory); reads only inside `--cwd`;
 - `list_dir` hides dotfiles unless asked and never lists secret stores (`.ssh`, `.aws`, `.gnupg`, `.env*`, `.netrc`) or xlr's own config; writes and shell commands ask first, and are refused without a terminal;
 - `.git`, `.ssh`, `.aws`, `.gnupg`, `.env`, `.netrc` are never written (and secret stores never read), even with `--yolo`;
-- `deny` rules in `[agent]` always win.
+- `deny` rules in `[agent]` always win;
+- on Linux, `run_shell` runs in a bubblewrap sandbox (`[agent] sandbox`, default `auto`). Only system directories (`/usr`, `/etc`, `/opt`, `/var`…) are visible, read-only; home, `/srv`, `/mnt` and other projects are not mounted. `/tmp`, `/var/tmp` and `/run` are empty, so Docker, D-Bus, agent and keyring sockets cannot be reached. `--cwd` is writable, and `sandbox_read` paths are read-only: a `sandbox_read` path that is `/`, your home, contains it or is a secret store is refused when the config loads. Inside `--cwd`, `.git` is read-only and secret stores are unreadable (through symlinks too); secret stores inside `sandbox_read` paths are unreadable as well. Anything else in a `sandbox_read` path is visible to commands and to the model, so list toolchains (`~/.local/share/uv`), not config directories that hold tokens (`~/.config/gh`). There is no network, and the environment is cleared (API keys are not passed). Limits: entries are masked when the command starts, so a file the command creates is not; what it writes in `--cwd` (a `Makefile`, an `.envrc`) is still there for you to run later; a `--cwd` that is `/`, your home or contains it is refused; and so is a `--cwd` with more than 50 000 entries to check (build and dependency folders such as `node_modules`, `.venv`, `target` are skipped), because it is searched before every command. `auto` falls back to running unconfined, with a notice, where bubblewrap cannot create a sandbox; `sandbox = "bwrap"` refuses instead. `--yolo` does not turn the sandbox off.
 
 Use `--yolo` only in a throwaway container or VM.
 
