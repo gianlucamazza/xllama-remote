@@ -31,6 +31,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `harness/sessions` | Append-only JSONL conversations under the platform data dir |
 | `harness/permissions` | Decides each tool call; enforced in code, never in the prompt |
 | `harness/tools/` | `read_file`, `list_dir`, `grep`, `write_file`, `edit_file`, `run_shell`; profiles |
+| `harness/sandbox` | bubblewrap confinement for `run_shell` (Linux): system dirs read-only, no sockets, no network, writes only in cwd |
 | `harness/hooks` | User shell commands around tool calls; exit 2 blocks |
 | `harness/agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |
 | `ui/repl` | Multi-turn chat with slash commands and an agent mode |
@@ -73,6 +74,8 @@ The server trims too; trimming here first keeps transcripts valid (no orphaned `
 ## Permission model
 
 Order: `deny` patterns (any mode) → path must resolve inside `--cwd` (symlinks resolved) → protected paths (`.git`, `.ssh`, `.aws`, `.gnupg`, `.env`, `.netrc`) never written; secret stores never read → reads allowed → writes ask (or `--accept-edits`) → shell asks unless it matches `allow_shell` without shell metacharacters (or `--yolo`). Without an interactive terminal, anything that would ask is denied.
+
+The permission engine decides whether a command runs; the sandbox (`harness/sandbox.py`, `[agent] sandbox = auto|bwrap|off`) limits what it reaches once it does. On Linux, `run_shell` runs under bubblewrap with a Flatpak-style allowlist. The system directories (`SYSTEM_DIRS`) are read-only binds, and `/bin`-style symlinks are recreated. `/tmp`, `/var/tmp`, `/run` and home are tmpfs, because a read-only bind does not stop `connect()` on a Unix socket and Docker's socket means root. cwd is bound read-write, `sandbox_read` paths read-only. Protected entries in cwd are read-only and secret stores masked; for a symlink, the mask goes on its target, because bwrap cannot mount onto a symlink. The process runs with `--unshare-all` (no network), `--die-with-parent`, `--new-session`, and `--clearenv` with a short allowlist. A cwd that is `/` or contains home is refused, and so is one past `WALK_LIMIT` entries: cwd is searched before every command, because a command can add entries there, while `sandbox_read` paths (read-only inside, checked against home and secret-store names at config load) are searched once per process. `auto` probes once per process and falls back with a notice; `bwrap` makes `run_shell` fail instead.
 
 ## Exit codes
 
