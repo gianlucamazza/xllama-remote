@@ -30,6 +30,11 @@ from xllama_remote.harness.permissions import NO_READ_NAMES, Mode, Permissions
 from xllama_remote.harness.sandbox import SandboxMode
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.tools import Tool, get_tools
+from xllama_remote.harness.tools.registry import WEB_TOOLS
+from xllama_remote.harness.web import Web
+from xllama_remote.harness.web import extract as web_extract
+from xllama_remote.harness.web import settings as web_settings_mod
+from xllama_remote.harness.web.fetch import Fetcher
 from xllama_remote.ui import output
 
 
@@ -217,8 +222,17 @@ def mcp_hub(tools: str, cwd: Path) -> Iterator[mcp_mod.McpHub]:
         fail(exc)
 
 
+def web_settings() -> web_settings_mod.WebSettings:
+    """``[web]`` from the config file, validated."""
+    try:
+        return web_settings_mod.parse(cfgmod.section("web"))
+    except XlrError as exc:
+        fail(exc)
+
+
 def permissions(cwd: Path, mode: Mode) -> Permissions:
     agent_cfg = cfgmod.section("agent")
+    web = web_settings()
     allow = [s for s in agent_cfg.get("allow_shell", []) if isinstance(s, str)]
     deny = [s for s in agent_cfg.get("deny", []) if isinstance(s, str)]
     return Permissions(
@@ -230,6 +244,8 @@ def permissions(cwd: Path, mode: Mode) -> Permissions:
         ask=tty_approver(),
         sandbox=sandbox_mode(),
         sandbox_read=sandbox_read(agent_cfg.get("sandbox_read", [])),
+        allow_web=web.allow_domains,
+        allow_search=web.allow_search,
     )
 
 
@@ -285,7 +301,9 @@ def open_session(
 ToolsOpt = Annotated[
     str,
     typer.Option(
-        "--tools", "-t", help="Tool profile: none (plain chat), read, edit, shell, all, auto."
+        "--tools",
+        "-t",
+        help="Tool profile: none (plain chat), read, edit, shell, web, all, auto.",
     ),
 ]
 CwdOpt = Annotated[Path, typer.Option("--cwd", help="Working directory the tools are confined to.")]
@@ -330,6 +348,9 @@ def make_agent(
         tool_list = get_tools("all" if tools == "auto" else tools)
     except ValueError as exc:
         fail(XlrError(str(exc)))
+    web = web_settings()
+    if web.provider is None:  # never offer a tool that cannot work
+        tool_list = [t for t in tool_list if t.name != "web_search"]
     if tools != "none":
         tool_list += extra_tools or []
     if profile and tool_list and not profile.tools and model not in _WARNED:
@@ -341,6 +362,10 @@ def make_agent(
         )
     perms = permissions(cwd, mode)
     note_sandbox(perms, tool_list)
+    has_web = any(t.name in WEB_TOOLS for t in tool_list)
+    if has_web and not web_extract.available() and "web-extract" not in _WARNED:
+        _WARNED.add("web-extract")
+        output.err().print(f"[yellow]note:[/] {web_extract.INSTALL_HINT}", highlight=False)
     return Agent(
         client,
         tools=tool_list,
@@ -351,6 +376,7 @@ def make_agent(
         max_tokens=max_tokens,
         on_event=on_event,
         profile=profile,
+        web=Web(Fetcher(max_bytes=web.max_bytes), web.provider) if has_web else None,
     )
 
 

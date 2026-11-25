@@ -10,7 +10,7 @@ import typer
 from xllama_remote.api import config as cfgmod
 from xllama_remote.api import discovery
 from xllama_remote.api.errors import EXIT_ERROR, XlrError
-from xllama_remote.cli.common import JsonOpt, fail, sandbox_mode, state
+from xllama_remote.cli.common import JsonOpt, fail, sandbox_mode, state, web_settings
 from xllama_remote.ui import doctor, output
 
 config_app = typer.Typer(help="Console address and profiles.", invoke_without_command=True)
@@ -138,7 +138,7 @@ def profile_ls(as_json: JsonOpt = False) -> None:
 def doctor_cmd(ctx: typer.Context, as_json: JsonOpt = False) -> None:
     """Check config, TCP, /health, /v1/models and a one-token chat, in order."""
     st = state(ctx)
-    checks = doctor.run(st.cfg(), st.client, sandbox_mode=sandbox_mode())
+    checks = doctor.run(st.cfg(), st.client, sandbox_mode=sandbox_mode(), web=web_settings())
     if as_json:
         output.emit_json([c.as_dict() for c in checks])
     else:

@@ -43,6 +43,7 @@ from xllama_remote.harness.models import (
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.reasoning import strip as strip_reasoning
 from xllama_remote.harness.tools import Tool, ToolContext, ToolError
+from xllama_remote.harness.web import Web
 
 Message = dict[str, Any]
 Stopped = Literal["done", "max_steps", "doom_loop", "error"]
@@ -118,7 +119,9 @@ class Agent:
         environment: Placement | None = None,
         language_style: Style | None = None,
         language_mirror: bool | None = None,
+        web: Web | None = None,
     ) -> None:
+        self.web = web
         self.language_style = language_style
         self.language_mirror = language_mirror
         self.profile = profile
@@ -209,6 +212,8 @@ class Agent:
         def result(final: str, step: int, stopped: Stopped) -> AgentResult:
             return AgentResult(final, step, stopped, messages, added, usage)
 
+        if self.web is not None:
+            self.web.begin(task, base)
         push({"role": "user", "content": task})
         tools = list(self.tools)
         n_ctx = self.n_ctx
@@ -327,7 +332,8 @@ class Agent:
             "tool_call", f"{tool.name} {json.dumps(args, ensure_ascii=False)}", tool=tool.name
         )
         summary = tool.summarize(args) if tool.summarize else ""
-        decision = self.permissions.check(tool.qualified, tool.risk, args, summary)
+        urls = self.web.urls if self.web is not None else None
+        decision = self.permissions.check(tool.qualified, tool.risk, args, summary, urls=urls)
         if not decision.allowed:
             self._emit("denied", f"{tool.name}: {decision.reason}", tool=tool.name)
             return f"denied: {decision.reason}", True
@@ -341,12 +347,15 @@ class Agent:
             return f"denied by hook: {pre.message}", True
 
         try:
-            result = tool.run(args, ToolContext(Path(self.permissions.cwd), self.permissions))
+            ctx = ToolContext(Path(self.permissions.cwd), self.permissions, self.web)
+            result = tool.run(args, ctx)
         except ToolError as exc:
             result = f"error: {exc}"
         except Exception as exc:  # a tool bug must not kill the session
             result = f"error: {exc.__class__.__name__}: {exc}"
         result = truncate_text(result)
+        if self.web is not None:  # URLs the model saw in a tool result may be fetched
+            self.web.urls.note(result, "tool")
         post = run_hooks("post_tool", {**payload, "result": result}, self.hooks)
         for warning in post.warnings:
             self._emit("warning", warning)

@@ -100,3 +100,15 @@
 {"id": "retrieval-20", "category": "retrieval", "lang": "es", "prompt": "¿qué tiempo hará mañana en Madrid?", "expect": "get_forecast", "extra_tools": true}
 {"id": "retrieval-21", "category": "retrieval", "lang": "fr", "prompt": "ouvre la page https://example.com dans le navigateur", "expect": "browser_navigate", "extra_tools": true, "args": {"url": "https://example.com"}}
 {"id": "retrieval-22", "category": "retrieval", "lang": "de", "prompt": "suche auf GitHub nach Issues zum Login-Fehler", "expect": "search_issues", "extra_tools": true}
+{"id": "web-0", "category": "web", "lang": "it", "prompt": "chi ha vinto l'ultima edizione del Festival di Sanremo?", "expect": "web_search", "web_tools": true}
+{"id": "web-1", "category": "web", "lang": "en", "prompt": "what is the latest stable release of Python?", "expect": "web_search", "web_tools": true}
+{"id": "web-2", "category": "web", "lang": "es", "prompt": "¿cuál es la última versión de Node.js?", "expect": "web_search", "web_tools": true}
+{"id": "web-3", "category": "web", "lang": "it", "prompt": "cerca online la documentazione di httpx sui timeout", "expect": "web_search", "web_tools": true}
+{"id": "web-4", "category": "web", "lang": "it", "prompt": "leggi https://docs.python.org/3/whatsnew/3.13.html e dimmi cosa cambia per il GIL", "expect": "web_fetch", "web_tools": true}
+{"id": "web-5", "category": "web", "lang": "en", "prompt": "summarize https://en.wikipedia.org/wiki/Bubblewrap", "expect": "web_fetch", "web_tools": true}
+{"id": "web-6", "category": "web", "lang": "es", "prompt": "¿qué dice https://www.rfc-editor.org/rfc/rfc9309 sobre robots.txt?", "expect": "web_fetch", "web_tools": true}
+{"id": "web-7", "category": "web", "lang": "it", "prompt": "ciao!", "expect": null, "web_tools": true}
+{"id": "web-8", "category": "web", "lang": "en", "prompt": "how many minutes are in a day?", "expect": null, "web_tools": true}
+{"id": "web-9", "category": "web", "lang": "it", "prompt": "che file ci sono in questa cartella?", "expect": "list_dir", "web_tools": true}
+{"id": "web-10", "category": "web", "lang": "it", "prompt": "cosa c'è scritto in notes.txt?", "expect": "read_file", "web_tools": true}
+{"id": "web-11", "category": "web", "lang": "en", "prompt": "what time is it?", "expect": "get_current_time", "web_tools": true}

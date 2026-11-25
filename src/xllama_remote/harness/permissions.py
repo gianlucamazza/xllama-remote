@@ -21,7 +21,16 @@ easily steered by text inside a tool result. Evaluation order:
    sandbox (``sandbox``, see :mod:`xllama_remote.harness.sandbox`);
 7. ``mcp`` tools (named ``server.tool``) ask, unless listed in their
    server's ``allow`` or mode is ``yolo``. Paths mean nothing to them: the
-   server decides what its tools touch.
+   server decides what its tools touch;
+8. ``web`` tools: ``web_search`` asks (the query leaves this machine and
+   could carry what the model read) unless ``allow_search`` or ``yolo``;
+   ``web_fetch`` runs without asking only for a URL that appeared in the
+   conversation (typed by the user or in a tool result, see
+   :mod:`~xllama_remote.harness.web.provenance`) on an ``allow_web`` domain,
+   or in ``yolo``; else it asks, and says when the URL is new. ``deny``
+   matches ``web_fetch:<host>`` and ``web_search:<query>``. What a fetch
+   can reach (public addresses only) is enforced by the fetcher in every
+   mode.
 
 With no interactive approver (``ask=None``: piped stdin, CI) anything that
 would ask is denied, so a non-TTY run can never block or escalate.
@@ -34,13 +43,18 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlsplit
 
 from xllama_remote.harness.sandbox import SandboxMode
 
+if TYPE_CHECKING:
+    from xllama_remote.harness.web.provenance import UrlLedger
+
 Mode = Literal["default", "accept-edits", "yolo"]
 # "mcp": the call runs on an MCP server, outside this process and outside cwd.
-Risk = Literal["read", "write", "exec", "mcp"]
+# "web": the call reaches the internet (a search provider or a page).
+Risk = Literal["read", "write", "exec", "mcp", "web"]
 
 # Matched case-insensitively against each path component, exactly or as a
 # prefix followed by "." (".env" also covers ".envrc", see protected_part).
@@ -93,6 +107,8 @@ class Permissions:
     protected_dirs: list[Path] = field(default_factory=_app_dirs)
     sandbox: SandboxMode = "auto"  # how run_shell is confined, see harness/sandbox.py
     sandbox_read: list[Path] = field(default_factory=list)  # extra read-only paths in it
+    allow_web: tuple[str, ...] = ()  # domain patterns web_fetch reaches without asking
+    allow_search: bool = False  # web_search without asking
 
     def __post_init__(self) -> None:
         self.cwd = self.cwd.resolve()
@@ -141,9 +157,19 @@ class Permissions:
             return False
         return self.check_path(resolved, "read") is None
 
-    def check(self, tool: str, risk: Risk, args: dict[str, Any], summary: str = "") -> Decision:
+    def check(
+        self,
+        tool: str,
+        risk: Risk,
+        args: dict[str, Any],
+        summary: str = "",
+        *,
+        urls: UrlLedger | None = None,
+    ) -> Decision:
         if risk == "mcp":
             return self._check_mcp(tool, summary)
+        if risk == "web":
+            return self._check_web(tool, args, summary, urls)
         raw = str(args.get("command") if risk == "exec" else args.get("path", "."))
         targets = [raw]
         if risk != "exec":
@@ -185,6 +211,35 @@ class Permissions:
         if self.mode == "yolo":
             return Decision(True, "mode yolo")
         return self._ask(summary or tool)
+
+    def _check_web(
+        self, tool: str, args: dict[str, Any], summary: str, urls: UrlLedger | None
+    ) -> Decision:
+        if tool == "web_search":
+            query = str(args.get("query", ""))
+            denied = self._denied_by_pattern(tool, query)
+            if denied:
+                return Decision(False, denied)
+            if self.allow_search:
+                return Decision(True, "allow_search")
+            if self.mode == "yolo":
+                return Decision(True, "mode yolo")
+            return self._ask(summary or f"web_search: {query}")
+        url = str(args.get("url", "")).strip()
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        if parts.scheme not in ("http", "https") or not host:
+            return Decision(False, f"not an http(s) URL: {url!r}")
+        denied = self._denied_by_pattern(tool, host)
+        if denied:
+            return Decision(False, denied)
+        seen = urls is not None and urls.source(url) is not None
+        if seen and any(fnmatch.fnmatchcase(host, p) for p in self.allow_web):
+            return Decision(True, "domain in allow_domains, URL from the conversation")
+        if self.mode == "yolo":
+            return Decision(True, "mode yolo")
+        note = "" if seen else "\n  (new URL: not typed by you nor in a tool result)"
+        return self._ask((summary or f"{tool}: {url}") + note)
 
     def _ask(self, summary: str) -> Decision:
         if self.ask is None:
