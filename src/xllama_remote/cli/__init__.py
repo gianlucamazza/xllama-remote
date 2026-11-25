@@ -1,16 +1,17 @@
 # SPDX-License-Identifier: MIT
-"""Typer CLI for ``xlr``."""
+"""Typer CLI for ``xlr``. With no command, ``xlr`` opens the REPL."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from xllama_remote import __version__
-from xllama_remote.cli import core, harness, media
-from xllama_remote.cli.common import State
-from xllama_remote.cli.core import format_model_line
+from xllama_remote.cli import media, model, run, system
+from xllama_remote.cli.common import CwdOpt, State, ToolsOpt
+from xllama_remote.cli.model import format_model_line
 
 HELP_SECURITY = (
     "The xllama LAN API is plain HTTP with no authentication, "
@@ -22,10 +23,10 @@ app = typer.Typer(
     name="xlr",
     help=(
         "Remote CLI and agent harness for the xllama LAN API on Xbox Series X|S. "
-        + MICROSOFT_DISCLAIMER
+        "Run `xlr` alone for the interactive REPL. " + MICROSOFT_DISCLAIMER
     ),
     epilog=HELP_SECURITY,
-    no_args_is_help=True,
+    invoke_without_command=True,
     add_completion=True,
     pretty_exceptions_enable=False,
 )
@@ -57,6 +58,16 @@ def main(
         ),
     ] = 30.0,
     no_retry: Annotated[bool, typer.Option("--no-retry", help="Same as --wait 0.")] = False,
+    repl_model: Annotated[str | None, typer.Option("--model", "-m", help="REPL: model id.")] = None,
+    repl_tools: ToolsOpt = "read",
+    repl_cwd: CwdOpt = Path("."),
+    accept_edits: Annotated[
+        bool, typer.Option("--accept-edits", help="REPL: allow writes in cwd without asking.")
+    ] = False,
+    cont: Annotated[
+        bool, typer.Option("--continue", "-c", help="REPL: continue the last session.")
+    ] = False,
+    no_save: Annotated[bool, typer.Option("--no-save", help="REPL: do not keep it.")] = False,
     version: Annotated[
         bool,
         typer.Option("--version", callback=_version_callback, is_eager=True, help="Show version."),
@@ -64,10 +75,21 @@ def main(
 ) -> None:
     """Inference stays on the console; tools run here, only with your permission."""
     ctx.obj = State(base_url=base_url, profile=profile, wait_s=0.0 if no_retry else wait)
+    if ctx.invoked_subcommand is None:
+        run.launch_repl(
+            ctx.obj,
+            model=repl_model,
+            tools=repl_tools,
+            cwd=repl_cwd,
+            accept_edits=accept_edits,
+            cont=cont,
+            save=not no_save,
+        )
 
 
-core.register(app)
+run.register(app)
+model.register(app)
 media.register(app)
-harness.register(app)
+system.register(app)
 
 __all__ = ["HELP_SECURITY", "MICROSOFT_DISCLAIMER", "app", "format_model_line"]

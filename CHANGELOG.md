@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (breaking)
+
+- `xlr` alone opens the REPL; `xlr run` replaces `chat` and `agent` (`-t none` is plain chat, `-o text|json|stream-json`).
+- Grouped commands: `model ls|show|pull|eval`, `config show|set|use|profile …`, `train status|prefs`, `sessions … resume`.
+- Code split into `api/`, `harness/`, `ui/`, `cli/`.
+
+### Added
+
+- `xlr model eval`: 11 fixed tool-use cases through the real pipeline. On a Series S: lfm25-350m 11/11, lfm25-1.2b-instruct 9/11, lfm25-8b-a1b 11/11, llama32-3b 11/11.
+- Per-request tool selection, explicit reply language, `<think>` handling for reasoning models, retry when a reply claims an action without a tool call.
+
+### Fixed
+
+- Tool descriptions say paths are relative, with an example (read_file success on lfm25-1.2b: 0/8 → 4/8 alone).
+- Catalogue 404s on `model pull` no longer blame the base URL; ids are matched case-insensitively.
+
+
 ### Security
 
 - `grep` checks every file it visits: no secrets, no symlinks out of cwd.

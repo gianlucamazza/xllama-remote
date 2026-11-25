@@ -1,0 +1,317 @@
+# SPDX-License-Identifier: MIT
+"""``xlr run`` (one-shot, chat or agent), the REPL launcher and ``xlr sessions``."""
+
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+
+from xllama_remote.api import catalog
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.api.errors import StreamTruncatedError, XlrError
+from xllama_remote.cli.common import (
+    CwdOpt,
+    JsonOpt,
+    State,
+    ToolsOpt,
+    fail,
+    make_agent,
+    mode_for,
+    open_session,
+    read_prompt,
+    state,
+)
+from xllama_remote.harness.agent import chat_system
+from xllama_remote.harness.context import fit, plain_messages, reply_reserve
+from xllama_remote.harness.language import detect
+from xllama_remote.harness.sessions import Session, SessionStore
+from xllama_remote.harness.tool_select import select
+from xllama_remote.harness.tools import get_tools
+from xllama_remote.ui import output, render
+from xllama_remote.ui.render import OutputFormat
+from xllama_remote.ui.repl import Repl, ReplState
+
+sessions_app = typer.Typer(help="Saved conversations.", no_args_is_help=True)
+
+FormatOpt = Annotated[
+    str,
+    typer.Option("--output-format", "-o", help="text, json, or stream-json (one event per line)."),
+]
+
+
+def register(app: typer.Typer) -> None:
+    app.command()(run)
+    app.add_typer(sessions_app, name="sessions")
+
+
+def _profile(name: str) -> list[Any]:
+    try:
+        return get_tools("all" if name == "auto" else name)
+    except ValueError as exc:
+        fail(XlrError(str(exc)))
+
+
+def _format(raw: str) -> OutputFormat:
+    if raw not in ("text", "json", "stream-json"):
+        fail(XlrError("--output-format must be text, json or stream-json."))
+    return raw  # type: ignore[return-value]
+
+
+def run(
+    ctx: typer.Context,
+    task: Annotated[list[str] | None, typer.Argument(help="Words; - inserts stdin.")] = None,
+    model: Annotated[str | None, typer.Option("--model", "-m", help="Catalogue id.")] = None,
+    tools: ToolsOpt = "read",
+    cwd: CwdOpt = Path("."),
+    accept_edits: Annotated[
+        bool, typer.Option("--accept-edits", help="Allow file writes inside cwd without asking.")
+    ] = False,
+    yolo: Annotated[
+        bool, typer.Option("--yolo", help="Allow all but deny rules and protected paths.")
+    ] = False,
+    system: Annotated[
+        str | None, typer.Option("--system", help="System message (-t none).")
+    ] = None,
+    stream: Annotated[
+        bool | None,
+        typer.Option("--stream/--no-stream", help="Stream tokens (-t none; default on a TTY)."),
+    ] = None,
+    temperature: Annotated[float | None, typer.Option(help="0–2.")] = None,
+    max_steps: Annotated[int, typer.Option("--max-steps", min=1, max=50)] = 8,
+    max_tokens: Annotated[int, typer.Option("--max-tokens", min=1)] = 512,
+    cont: Annotated[bool, typer.Option("--continue", "-c", help="Continue the last session.")] = (
+        False
+    ),
+    cid: Annotated[str | None, typer.Option("--cid", help="Continue this session id.")] = None,
+    save: Annotated[bool, typer.Option("--save", help="Save as a new session.")] = False,
+    output_format: FormatOpt = "text",
+) -> None:
+    """Do one task. -t none is plain chat; other profiles let the model use tools here."""
+    st = state(ctx)
+    fmt = _format(output_format)
+    text = read_prompt(task)
+    session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
+    language = detect(text)
+    chosen = [] if tools == "none" else select(_profile(tools), text, keep_if_recent=True)
+    if not chosen:
+        model = st.model(model) or (session.model if session else None)
+        auto = chat_system(language, cwd.resolve() if tools != "none" else None)["content"]
+        _chat(st, text, session, fmt, model, system or auto, stream, temperature, max_tokens)
+        return
+    model = st.model(model) or (session.model if session else None) or catalog.DEFAULT_AGENT_MODEL
+    history = list(session.messages) if session else []
+    try:
+        with st.client() as client:
+            agent = make_agent(
+                client,
+                model=model,
+                tools=tools,
+                cwd=cwd,
+                mode=mode_for(accept_edits, yolo),
+                max_steps=max_steps,
+                max_tokens=max_tokens,
+                on_event=render.event_printer(fmt),
+            )
+            agent.tools = chosen
+            result = agent.run(text, history=history, language=language)
+    except XlrError as exc:
+        fail(exc)
+    if session:
+        session.extend(result.new_messages)
+    fields: dict[str, Any] = {
+        "final": result.final,
+        "stopped": result.stopped,
+        "steps": result.steps,
+        "model": model,
+        "usage": result.usage,
+        "session": session.id if session else None,
+        "messages": result.new_messages,
+    }
+    _emit_result(fmt, fields)
+    if result.stopped != "done":
+        raise typer.Exit(1)
+
+
+def _emit_result(fmt: OutputFormat, fields: dict[str, Any], *, printed: bool = False) -> None:
+    if fmt == "json":
+        output.emit_json(render.result_object(**fields))
+    elif fmt == "stream-json":
+        output.emit_jsonl({"type": "result", **render.result_object(**fields)})
+    elif not printed:
+        output.out().print(fields["final"] or "", markup=False)
+
+
+def _chat(
+    st: State,
+    text: str,
+    session: Session | None,
+    fmt: OutputFormat,
+    model: str | None,
+    system: str | None,
+    stream: bool | None,
+    temperature: float | None,
+    max_tokens: int,
+) -> None:
+    # The system message is rebuilt per request (language, cwd), never stored.
+    history = [
+        m for m in plain_messages(session.messages if session else []) if m["role"] != "system"
+    ]
+    user = {"role": "user", "content": text}
+    added: list[dict[str, Any]] = [user]
+    messages = fit(
+        [{"role": "system", "content": system}, *history, user],
+        n_ctx=catalog.n_ctx(model),
+        reserve=reply_reserve(max_tokens),
+    )
+    opts: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "temperature": temperature}
+    use_stream = fmt == "stream-json" or (
+        fmt == "text" and (stream if stream is not None else output.is_tty())
+    )
+    try:
+        with st.client() as client:
+            if use_stream:
+                on_text = (
+                    (lambda t: output.emit_jsonl({"type": "text", "text": t}))
+                    if fmt == "stream-json"
+                    else None
+                )
+                done = render.stream_text(client.stream(messages, **opts), on_text=on_text)
+                content, finish, usage, used_model = (
+                    done.text,
+                    done.finish_reason,
+                    done.usage,
+                    done.model,
+                )
+            else:
+                reply = client.complete(messages, **opts)
+                content, finish, usage, used_model = (
+                    reply.content or "",
+                    reply.finish_reason,
+                    reply.usage,
+                    reply.model,
+                )
+    except StreamTruncatedError as exc:
+        if session:
+            session.extend(added)
+        fail(exc)
+    except XlrError as exc:
+        fail(exc)
+    assistant = {"role": "assistant", "content": content}
+    if session:
+        session.extend([*added, assistant])
+    fields: dict[str, Any] = {
+        "final": content,
+        "stopped": "done",
+        "steps": 1,
+        "model": used_model or model,
+        "finish_reason": finish,
+        "usage": usage,
+        "session": session.id if session else None,
+        "messages": [*added, assistant],
+    }
+    _emit_result(fmt, fields, printed=use_stream)
+    if finish == "length":
+        output.err().print(
+            f"[yellow]note:[/] reply stopped at --max-tokens {max_tokens}; it may be cut off."
+        )
+    elif session and fmt == "text":
+        output.err().print(f"[dim]session {session.id}[/]")
+
+
+def launch_repl(
+    st: State,
+    *,
+    model: str | None = None,
+    tools: str = "read",
+    cwd: Path = Path("."),
+    accept_edits: bool = False,
+    cont: bool = False,
+    cid: str | None = None,
+    save: bool = True,
+) -> None:
+    """Interactive session (``xlr`` with no command, or ``xlr sessions resume``)."""
+    session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
+    rs = ReplState(model=st.model(model) or (session.model if session else None), tools=tools)
+    rs.cwd = cwd.resolve()
+    mode = mode_for(accept_edits, False)
+    with st.client() as client:
+
+        def factory(s: ReplState) -> Any:
+            return make_agent(
+                client,
+                model=s.model or catalog.DEFAULT_AGENT_MODEL,
+                tools=s.tools,
+                cwd=cwd,
+                mode=mode,
+                max_tokens=s.max_tokens,
+                on_event=render.print_event,
+            )
+
+        _repl(client, rs, session, factory).run()
+    if session:
+        output.err().print(
+            f"[dim]session {session.id} (resume: xlr sessions resume {session.id})[/]"
+        )
+
+
+def _repl(client: XllamaClient, rs: ReplState, session: Session | None, factory: Any) -> Repl:
+    return Repl(client, rs, session=session, agent_factory=factory, out=sys.stdout, err=sys.stderr)
+
+
+@sessions_app.command("ls")
+def sessions_ls(as_json: JsonOpt = False) -> None:
+    """List saved sessions, newest first."""
+    items = SessionStore().list()
+    if as_json:
+        output.emit_json([i.__dict__ for i in items])
+        return
+    con = output.out()
+    if not items:
+        con.print("No saved sessions.")
+    for i in items:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(i.updated))
+        con.print(f"{i.id}  {when}  {i.messages:>3} msgs  {i.title}", markup=False)
+
+
+@sessions_app.command("show")
+def sessions_show(session_id: str, as_json: JsonOpt = False) -> None:
+    """Print a session's messages."""
+    try:
+        session = SessionStore().load(session_id)
+    except XlrError as exc:
+        fail(exc)
+    if as_json:
+        output.emit_json({"id": session.id, "model": session.model, "messages": session.messages})
+        return
+    con = output.out()
+    for m in session.messages:
+        body = m.get("content") or ""
+        if m.get("tool_calls"):
+            names = ", ".join(c["function"]["name"] for c in m["tool_calls"])
+            body = f"{body}\n[tool calls: {names}]".strip()
+        con.print(f"[bold]{m.get('role')}[/]: {body}", highlight=False)
+
+
+@sessions_app.command("rm")
+def sessions_rm(session_id: str) -> None:
+    """Delete a saved session."""
+    try:
+        SessionStore().delete(session_id)
+    except XlrError as exc:
+        fail(exc)
+    output.out().print(f"deleted {session_id}")
+
+
+@sessions_app.command("resume")
+def sessions_resume(
+    ctx: typer.Context,
+    session_id: Annotated[str | None, typer.Argument(help="Default: the latest session.")] = None,
+    tools: ToolsOpt = "read",
+    cwd: CwdOpt = Path("."),
+) -> None:
+    """Reopen a saved session in the REPL."""
+    launch_repl(state(ctx), tools=tools, cwd=cwd, cont=session_id is None, cid=session_id)

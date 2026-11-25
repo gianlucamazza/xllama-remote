@@ -75,7 +75,8 @@ def test_builtin_tools_roundtrip(tmp_path: Path) -> None:
     ctx = ToolContext(tmp_path, _perm(tmp_path))
     assert "wrote" in tools["write_file"].run({"path": "d/a.py", "content": "x = 1\ny = 2\n"}, ctx)  # type: ignore[attr-defined]
     assert "    1  x = 1" in tools["read_file"].run({"path": "d/a.py"}, ctx)  # type: ignore[attr-defined]
-    assert tools["list_dir"].run({}, ctx) == "d/"  # type: ignore[attr-defined]
+    listing = tools["list_dir"].run({}, ctx)  # type: ignore[attr-defined]
+    assert listing == f"Directory: {tmp_path.resolve()}\nd/"
     assert tools["grep"].run({"pattern": r"y =", "path": "d"}, ctx) == "d/a.py:2: y = 2"  # type: ignore[attr-defined]
     assert "edited" in tools["edit_file"].run(
         {"path": "d/a.py", "old": "y = 2", "new": "y = 3"}, ctx
@@ -158,3 +159,9 @@ def test_grep_skips_secrets_and_symlinks_out_of_cwd(tmp_path: Path) -> None:
     grep = {t.name: t for t in get_tools("read")}["grep"]
     out = grep.run({"pattern": "="}, ToolContext(tmp_path, _perm(tmp_path)))
     assert out == "ok.py:1: X=1"
+
+
+def test_empty_path_means_cwd(tmp_path: Path) -> None:
+    p = _perm(tmp_path)
+    assert p.resolve_path("") == tmp_path.resolve()
+    assert p.check("list_dir", "read", {"path": ""}).allowed

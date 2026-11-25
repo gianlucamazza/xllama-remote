@@ -48,7 +48,7 @@ def test_format_model_line_marks_only_the_loaded_model() -> None:
 @respx.mock
 def test_models_command_highlights_active_entry(runner: CliRunner, configured_env: str) -> None:
     route = respx.get(f"{BASE_URL}/models").mock(return_value=httpx.Response(200, json=MODELS_BODY))
-    result = runner.invoke(app, ["models"], catch_exceptions=False)
+    result = runner.invoke(app, ["model", "ls"], catch_exceptions=False)
     assert result.exit_code == 0
     assert route.called
     lines = [line.strip() for line in result.output.splitlines() if line.strip()]

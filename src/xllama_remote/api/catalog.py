@@ -24,6 +24,7 @@ class CatalogEntry:
     role: str = ""
     n_ctx: int = DEFAULT_N_CTX
     tools: bool = False  # validated for tool proposals (api-tools-matrix-1231)
+    reasoning: bool = False  # emits <think>…</think> before answering
 
 
 CATALOG: dict[str, CatalogEntry] = {
@@ -42,11 +43,13 @@ CATALOG: dict[str, CatalogEntry] = {
     "qwen25-coder-1.5b": CatalogEntry("Qwen2.5 Coder 1.5B", "gguf", "coding", 4096),
     "phi4-mini": CatalogEntry("Phi-4 mini", "gguf", n_ctx=4096),
     "qwen3-1.7b": CatalogEntry("Qwen3 1.7B", "gguf"),
-    "lfm25-1.2b-thinking": CatalogEntry("LFM2.5 1.2B Thinking", "gguf", tools=True),
+    "lfm25-1.2b-thinking": CatalogEntry("LFM2.5 1.2B Thinking", "gguf", tools=True, reasoning=True),
     "embed-bge-m3": CatalogEntry("BGE-M3", "gguf", "embedding", 8192),
     "embed-nomic-v2-moe": CatalogEntry("Nomic Embed Text v2 MoE", "gguf", "embedding", 512),
     "sd-turbo-fp16": CatalogEntry("SD-Turbo", "diffusion"),
-    "lfm25-8b-a1b": CatalogEntry("LFM2.5 8B-A1B MoE", "gguf"),
+    # Tools measured by xlr on a Series S (2026-11-25): 4/4 correct calls
+    # (list_dir, read_file), ~140 reasoning tokens, 10–15 s per turn.
+    "lfm25-8b-a1b": CatalogEntry("LFM2.5 8B-A1B MoE", "gguf", tools=True, reasoning=True),
 }
 
 # Default agent model: smallest validated tool-capable GGUF that is not the floor.
@@ -67,6 +70,29 @@ def display(model_id: str | None) -> str | None:
     return found.display if found else None
 
 
+def reasoning(model_id: str | None) -> bool:
+    found = entry(model_id)
+    return bool(found and found.reasoning)
+
+
+MIN_REASONING_TOKENS = 512
+
+
 def tools_validated(model_id: str | None) -> bool:
     found = entry(model_id)
     return bool(found and found.tools)
+
+
+def canonical(model_id: str) -> str | None:
+    """The catalogue id matching ``model_id`` ignoring case, or None."""
+    if model_id in CATALOG:
+        return model_id
+    lowered = model_id.lower()
+    return next((k for k in CATALOG if k.lower() == lowered), None)
+
+
+def suggest(model_id: str) -> list[str]:
+    """Close catalogue ids for a mistyped one."""
+    import difflib
+
+    return difflib.get_close_matches(model_id.lower(), list(CATALOG), n=3, cutoff=0.6)

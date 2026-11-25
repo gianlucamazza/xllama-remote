@@ -88,8 +88,10 @@ class Permissions:
         self.cwd = self.cwd.resolve()
 
     def resolve_path(self, raw: object) -> Path:
-        if not isinstance(raw, str) or not raw.strip():
-            raise PathEscape("path must be a non-empty string")
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
+            raw = "."  # models often send "" for "here" (seen with lfm25-8b-a1b)
+        if not isinstance(raw, str):
+            raise PathEscape("path must be a string")
         candidate = (self.cwd / raw.strip()).resolve()
         if candidate != self.cwd and self.cwd not in candidate.parents:
             raise PathEscape(f"{raw!r} is outside the working directory")

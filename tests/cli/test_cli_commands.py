@@ -41,16 +41,18 @@ def test_chat_reads_stdin_and_prints_json(runner: CliRunner, configured_env: str
         return httpx.Response(200, json=_completion("short"))
 
     respx.post(CHAT_URL).mock(side_effect=_check)
-    result = runner.invoke(app, ["chat", "summarize", "-", "--json"], input="file contents")
+    result = runner.invoke(
+        app, ["run", "-t", "none", "summarize", "-", "-o", "json"], input="file contents"
+    )
     assert result.exit_code == 0, cli_output(result)
     data = json.loads(result.stdout)
-    assert data["content"] == "short" and data["usage"]["completion_tokens"] == 2
+    assert data["final"] == "short" and data["usage"]["completion_tokens"] == 2
 
 
 @respx.mock
 def test_chat_warns_on_length(runner: CliRunner, configured_env: str) -> None:
     respx.post(CHAT_URL).mock(return_value=httpx.Response(200, json=_completion("cut", "length")))
-    result = runner.invoke(app, ["chat", "long story", "--max-tokens", "4"])
+    result = runner.invoke(app, ["run", "-t", "none", "long story", "--max-tokens", "4"])
     assert result.exit_code == 0
     assert "max-tokens 4" in cli_output(result)
 
@@ -63,7 +65,7 @@ def test_chat_truncated_stream_exits_5(runner: CliRunner, configured_env: str) -
             200, headers={"content-type": "text/event-stream"}, content=body
         )
     )
-    result = runner.invoke(app, ["chat", "--stream", "hi"])
+    result = runner.invoke(app, ["run", "-t", "none", "--stream", "hi"])
     assert result.exit_code == 5
     assert "Hel" in result.stdout
     assert "[DONE]" in cli_output(result)
@@ -79,18 +81,19 @@ def test_chat_sessions_save_and_continue(runner: CliRunner, configured_env: str)
         return httpx.Response(200, json=next(replies))
 
     respx.post(CHAT_URL).mock(side_effect=handler)
-    first = runner.invoke(app, ["chat", "--save", "who are you?"])
+    first = runner.invoke(app, ["run", "-t", "none", "--save", "who are you?"])
     assert first.exit_code == 0, cli_output(first)
-    second = runner.invoke(app, ["chat", "-c", "what did I ask?"])
+    second = runner.invoke(app, ["run", "-t", "none", "-c", "what did I ask?"])
     assert second.exit_code == 0, cli_output(second)
-    assert [m["content"] for m in sent[1]] == ["who are you?", "I am xlr.", "what did I ask?"]
+    assert [m["content"] for m in sent[1][1:]] == ["who are you?", "I am xlr.", "what did I ask?"]
+    assert sent[1][0]["role"] == "system"
     listed = runner.invoke(app, ["sessions", "ls", "--json"])
     items = json.loads(listed.stdout)
     assert len(items) == 1 and items[0]["messages"] == 4
     shown = runner.invoke(app, ["sessions", "show", items[0]["id"]])
     assert "You asked who I am." in shown.stdout
     assert runner.invoke(app, ["sessions", "rm", items[0]["id"]]).exit_code == 0
-    assert runner.invoke(app, ["chat", "-c", "x"]).exit_code == 1
+    assert runner.invoke(app, ["run", "-t", "none", "-c", "x"]).exit_code == 1
 
 
 @respx.mock
@@ -98,9 +101,17 @@ def test_models_json_adds_catalogue_metadata(runner: CliRunner, configured_env: 
     respx.get(f"{BASE_URL}/models").mock(
         return_value=httpx.Response(200, json={"data": [{"id": "phi4-mini", "active": True}]})
     )
-    data = json.loads(runner.invoke(app, ["models", "--json"]).stdout)
+    data = json.loads(runner.invoke(app, ["model", "ls", "--json"]).stdout)
     assert data == [
-        {"id": "phi4-mini", "active": True, "display": "Phi-4 mini", "n_ctx": 4096, "tools": False}
+        {
+            "id": "phi4-mini",
+            "active": True,
+            "display": "Phi-4 mini",
+            "kind": "gguf",
+            "role": None,
+            "n_ctx": 4096,
+            "tools": False,
+        }
     ]
 
 
@@ -129,11 +140,11 @@ def test_health_pull_train_prefs_image(
         )
     )
     assert "xllama: ok" in runner.invoke(app, ["health"]).stdout
-    assert "success" in runner.invoke(app, ["pull", "lfm25-350m"]).stdout
+    assert "success" in runner.invoke(app, ["model", "pull", "lfm25-350m"]).stdout
     assert "usable samples: 3" in runner.invoke(app, ["train", "status"]).stdout
-    prefs = runner.invoke(app, ["prefs", "like", "--user", "hi", "--assistant", "hello"])
+    prefs = runner.invoke(app, ["train", "prefs", "like", "--user", "hi", "--assistant", "hello"])
     assert "saved like" in prefs.stdout
-    bad = runner.invoke(app, ["prefs", "meh", "--user", "a", "--assistant", "b"])
+    bad = runner.invoke(app, ["train", "prefs", "meh", "--user", "a", "--assistant", "b"])
     assert bad.exit_code == 1
     out = tmp_path / "x.png"
     assert runner.invoke(app, ["image", "a cat", "-o", str(out)]).exit_code == 0
@@ -141,23 +152,46 @@ def test_health_pull_train_prefs_image(
 
 
 def test_config_profiles(runner: CliRunner, isolated_config: Path) -> None:
-    r = runner.invoke(
-        app,
-        [
-            "config",
-            "--set",
-            "http://a.invalid:11434",
-            "--name",
-            "tv",
-            "--model",
-            "lfm25-350m",
-            "--default",
-        ],
-    )
+    add = ["config", "profile", "add", "tv", "http://a.invalid:11434", "-m", "lfm25-350m"]
+    r = runner.invoke(app, [*add, "--default"])
     assert r.exit_code == 0, cli_output(r)
-    data = json.loads(runner.invoke(app, ["config", "--json"]).stdout)
+    data = json.loads(runner.invoke(app, ["config", "show", "--json"]).stdout)
     assert data["profile"] == "tv" and data["source"] == "profile" and data["model"] == "lfm25-350m"
-    assert runner.invoke(app, ["-p", "nope", "config"]).exit_code == 2
+    assert runner.invoke(app, ["-p", "nope", "config", "show"]).exit_code == 2
+    assert (
+        runner.invoke(app, ["config", "profile", "add", "lab", "http://b.invalid"]).exit_code == 0
+    )
+    assert runner.invoke(app, ["config", "use", "lab"]).exit_code == 0
+    assert "lab" in json.loads(runner.invoke(app, ["config", "show", "--json"]).stdout)["profile"]
+    assert runner.invoke(app, ["config", "use", "zzz"]).exit_code == 2
+    assert runner.invoke(app, ["config", "profile", "rm", "lab"]).exit_code == 0
+    listed = json.loads(runner.invoke(app, ["config", "profile", "ls", "--json"]).stdout)
+    assert listed["default"] is None and list(listed["profiles"]) == ["tv"]
+
+
+@respx.mock
+def test_model_show_and_stream_json(runner: CliRunner, configured_env: str) -> None:
+    respx.get(f"{BASE_URL}/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m", "active": True}]})
+    )
+    shown = json.loads(runner.invoke(app, ["model", "show", "lfm25-350m", "--json"]).stdout)
+    assert shown["on_console"] and shown["active"] and shown["tools"] and shown["n_ctx"] == 2048
+    missing = json.loads(runner.invoke(app, ["model", "show", "phi4-mini", "--json"]).stdout)
+    assert missing["on_console"] is False and missing["n_ctx"] == 4096
+    sse = (
+        'data: {"choices":[{"delta":{"content":"he"}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"y"}}]}\n\n'
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}],'
+        '"usage":{"completion_tokens":2}}\n\n'
+        "data: [DONE]\n\n"
+    )
+    respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(200, headers={"content-type": "text/event-stream"}, content=sse)
+    )
+    r = runner.invoke(app, ["run", "-t", "none", "-o", "stream-json", "hi"])
+    lines = [json.loads(line) for line in r.stdout.splitlines()]
+    assert [ln["type"] for ln in lines] == ["text", "text", "result"]
+    assert lines[-1]["final"] == "hey" and lines[-1]["usage"]["completion_tokens"] == 2
 
 
 @respx.mock
@@ -178,7 +212,7 @@ def test_agent_command_json(runner: CliRunner, configured_env: str, tmp_path: Pa
             httpx.Response(200, json=_completion("There is a.txt.")),
         ]
     )
-    r = runner.invoke(app, ["agent", "--cwd", str(tmp_path), "--json", "what files?"])
+    r = runner.invoke(app, ["run", "--cwd", str(tmp_path), "-o", "json", "what files?"])
     assert r.exit_code == 0, cli_output(r)
     data = json.loads(r.stdout)
     assert data["final"] == "There is a.txt." and data["stopped"] == "done"
@@ -225,7 +259,7 @@ def test_repl_chat_and_slash_commands() -> None:
     respx.post(CHAT_URL).mock(side_effect=handler)
     lines = iter(["ping", "again", "/clear", "fresh", "/model phi4-mini", "/bogus", "/exit"])
     out, err = io.StringIO(), io.StringIO()
-    state = ReplState(model="lfm25-350m")
+    state = ReplState(model="lfm25-350m", tools="none")
     with XllamaClient(BASE_URL) as client:
         Repl(
             client,
@@ -237,8 +271,8 @@ def test_repl_chat_and_slash_commands() -> None:
             err=err,
         ).run()
     assert out.getvalue().count("pong") == 3
-    assert [m["content"] for m in sent[1]] == ["ping", "pong", "again"]
-    assert [m["content"] for m in sent[2]] == ["fresh"]
+    assert [m["content"] for m in sent[1][1:]] == ["ping", "pong", "again"]
+    assert [m["content"] for m in sent[2][1:]] == ["fresh"]
     assert state.model == "phi4-mini"
     assert "unknown or incomplete command" in err.getvalue()
 
@@ -271,3 +305,21 @@ def test_plain_messages_strip_tool_turns() -> None:
         {"role": "user", "content": "q"},
         {"role": "assistant", "content": "a"},
     ]
+
+
+@respx.mock
+def test_pull_fixes_case_and_reports_catalogue_404(runner: CliRunner, configured_env: str) -> None:
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)["model"])
+        return httpx.Response(404, json={"error": "model is not in the bundled catalogue"})
+
+    respx.post(f"{ORIGIN}/api/pull").mock(side_effect=handler)
+    r = runner.invoke(app, ["model", "pull", "lfm25-8B-a1b"])
+    text = cli_output(r)
+    assert sent == ["lfm25-8b-a1b"]
+    assert "using catalogue id lfm25-8b-a1b" in text
+    assert "bundled catalogue" in text and "base URL" not in text
+    r = runner.invoke(app, ["model", "pull", "lfm25-35m"])
+    assert "Did you mean: lfm25-350m" in cli_output(r)

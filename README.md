@@ -44,13 +44,13 @@ uv run xlr --help
 On the console: open xllama, keep it in the **foreground**, and enable **Settings → LAN API** (opt-in, default off). The panel shows the base URL `http://<console-ip>:<port>/v1`. The default port is **11434**.
 
 ```bash
-xlr config --set http://<console-ip>:11434/v1
-xlr doctor                                   # config → TCP → /health → models → 1-token chat
-xlr models
-xlr chat "Say hello in one short sentence."  # streams on a terminal
-git diff | xlr chat "Write a commit message for this diff:" - --no-stream
-xlr agent "Which files in this folder mention TODO?"
-xlr repl
+xlr config profile add xbox http://<console-ip>:11434 --default
+xlr doctor                       # config → TCP → /health → models → 1-token chat
+xlr                              # interactive REPL (tools: read)
+xlr run "quali file ci sono qui?"
+git diff | xlr run -t none "Write a commit message for this diff:" -
+xlr model ls
+xlr model eval                   # how well the active model uses tools
 ```
 
 ## Config
@@ -79,27 +79,22 @@ command = "~/bin/xlr-audit" # exit 2 blocks the call
 
 ## Commands
 
-| Command | API | Notes |
-| --- | --- | --- |
-| `config` | (local) | Show, `--set`, profiles (`--name`, `--model`, `--default`) |
-| `health` | `GET /health` | Liveness |
-| `doctor` | several | Stops at the first broken layer, with a hint |
-| `models` | `GET /v1/models` | `[active]` marks the loaded model; `--json` adds `n_ctx` and tool support |
-| `chat` | `POST /v1/chat/completions` | Prompt words (`-` inserts stdin; no words reads stdin); `--stream/--no-stream`; `-c`, `--cid`, `--save`; `--json` |
-| `agent` | chat + tools | `--tools read/edit/shell/all`, `--cwd`, `--accept-edits`, `--yolo`, `--max-steps` |
-| `repl` | chat (+ tools) | `/help`, `/model`, `/tools`, `/agent on`, `/compact`, `/clear`, `/exit` |
-| `sessions ls/show/rm` | (local) | JSONL under the platform data dir |
-| `pull MODEL` | `POST /api/pull` | Catalogue ids only; progress bar or `--json` NDJSON |
-| `embed TEXT…` | `POST /v1/embeddings` | nomic needs a `search_query:`/`search_document:` prefix |
-| `image PROMPT -o F` | `POST /v1/images/generations` | SD-Turbo, `--steps 1-4`, `--seed` |
-| `prefs LABEL` | `POST /v1/preferences` | `like/dislike/correction/implicit` |
-| `train status` | `GET /v1/training/status` | Read-only |
+| Command | What it does |
+| --- | --- |
+| `xlr` | REPL. `/help`, `/model`, `/tools`, `/thinking on`, `/compact`, `/clear`, `/exit` |
+| `xlr run TASK…` | One task. `-t none` plain chat · `read` (default) · `edit` · `shell` · `all` · `auto`; `-o text\|json\|stream-json`; `-c`, `--cid`, `--save`; `-` inserts stdin |
+| `xlr sessions ls\|show\|rm\|resume` | Saved conversations (JSONL in the platform data dir) |
+| `xlr model ls\|show\|pull\|eval` | Console models; `show` = catalogue facts; `eval` = 11-case tool-use check |
+| `xlr embed` · `xlr image` | `/v1/embeddings` · SD-Turbo `/v1/images/generations` |
+| `xlr train status\|prefs` | On-device training snapshot · preference samples |
+| `xlr config show\|set\|use\|profile add\|rm\|ls` | Console address and named profiles |
+| `xlr doctor` · `xlr health` | Step-by-step reachability check · liveness |
 
-Global: `--wait SECONDS` (`XLR_WAIT`, default 30) keeps retrying while the console is busy; `--no-retry` disables it. Exit codes: `2` usage, `3` unreachable, `4` busy, `5` stream cut off.
+Global: `--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) while the console is busy, `--no-retry`. Exit codes: `2` usage, `3` unreachable, `4` busy, `5` stream cut off.
 
 ## Agent harness
 
-The model runs on the console; tools run here. Each request offers a small tool profile (`read` by default: `read_file`, `list_dir`, `grep`). Reads inside `--cwd` run freely. Writes and shell commands ask on a terminal and are **refused** when there is no terminal. Paths outside `--cwd`, `.git`, `.ssh`, `.env` and similar are refused in every mode. The default agent model is `lfm25-1.2b-instruct`; `xlr models --json` shows which models are validated for tool calls. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
+The model runs on the console; tools run here. Each request offers a small tool profile (`read` by default: `read_file`, `list_dir`, `grep`). Reads inside `--cwd` run freely. Each turn offers only the tools the request needs (none for small talk, so the reply streams), and the reply language is stated explicitly to the model. Writes and shell commands ask on a terminal and are **refused** when there is no terminal. Paths outside `--cwd`, `.git`, `.ssh`, `.env` and similar are refused in every mode. The default agent model is `lfm25-1.2b-instruct`; `xlr models --json` shows which models are validated for tool calls. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
 
 ## Security
 
