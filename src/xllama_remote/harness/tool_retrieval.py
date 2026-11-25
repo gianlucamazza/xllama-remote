@@ -16,18 +16,10 @@ measures this as ``retrieval_recall`` (``retrieval`` cases and the
 
 from __future__ import annotations
 
-import math
-import re
-from collections import Counter
-
+from xllama_remote.harness import bm25
 from xllama_remote.harness.tools import Tool
 
-TOKEN = re.compile(r"[a-z0-9]+")
 CORE = ("list_dir", "read_file")
-
-
-def _tokens(text: str) -> list[str]:
-    return TOKEN.findall(text.lower().replace("_", " "))
 
 
 def document(tool: Tool) -> str:
@@ -41,27 +33,10 @@ def document(tool: Tool) -> str:
     return " ".join(parts)
 
 
-def rank(tools: list[Tool], query: str, *, k1: float = 1.5, b: float = 0.75) -> list[Tool]:
+def rank(tools: list[Tool], query: str) -> list[Tool]:
     """Tools ordered by BM25 score of ``query`` against :func:`document`; ties
     keep the given order, so profile tools stay ahead of added ones."""
-    docs = [_tokens(document(t)) for t in tools]
-    avg = sum(map(len, docs)) / max(len(docs), 1)
-    df: Counter[str] = Counter(term for doc in docs for term in set(doc))
-    n = len(docs)
-    q = _tokens(query)
-
-    def score(doc: list[str]) -> float:
-        tf = Counter(doc)
-        total = 0.0
-        for term in q:
-            if term not in tf:
-                continue
-            idf = math.log(1 + (n - df[term] + 0.5) / (df[term] + 0.5))
-            total += idf * tf[term] * (k1 + 1) / (tf[term] + k1 * (1 - b + b * len(doc) / avg))
-        return total
-
-    scored = sorted(zip(tools, map(score, docs), strict=True), key=lambda ts: -ts[1])
-    return [t for t, _ in scored]
+    return [tools[i] for i in bm25.rank([document(t) for t in tools], query)]
 
 
 def select(tools: list[Tool], query: str, limit: int) -> list[Tool]:

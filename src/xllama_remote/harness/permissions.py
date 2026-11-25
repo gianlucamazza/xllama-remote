@@ -21,7 +21,17 @@ easily steered by text inside a tool result. Evaluation order:
    sandbox (``sandbox``, see :mod:`xllama_remote.harness.sandbox`);
 7. ``mcp`` tools (named ``server.tool``) ask, unless listed in their
    server's ``allow`` or mode is ``yolo``. Paths mean nothing to them: the
-   server decides what its tools touch.
+   server decides what its tools touch;
+8. ``web`` tools: ``web_search`` asks (the query leaves this machine and
+   could carry what the model read) unless ``allow_search`` or ``yolo``;
+   ``web_fetch`` runs without asking only for a URL that appeared in the
+   conversation (typed by the user or returned by a web tool, see
+   :mod:`~xllama_remote.harness.web.provenance`) on an ``allow_web`` domain,
+   or in ``yolo``; else it asks, and says when the URL is new. A redirect to
+   another host outside ``allow_web`` asks too (:meth:`check_redirect`). ``deny``
+   matches ``web_fetch:<host>`` and ``web_search:<query>``. What a fetch
+   can reach (public addresses only) is enforced by the fetcher in every
+   mode.
 
 With no interactive approver (``ask=None``: piped stdin, CI) anything that
 would ask is denied, so a non-TTY run can never block or escalate.
@@ -34,13 +44,18 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlsplit
 
 from xllama_remote.harness.sandbox import SandboxMode
 
+if TYPE_CHECKING:
+    from xllama_remote.harness.web.provenance import UrlLedger
+
 Mode = Literal["default", "accept-edits", "yolo"]
 # "mcp": the call runs on an MCP server, outside this process and outside cwd.
-Risk = Literal["read", "write", "exec", "mcp"]
+# "web": the call reaches the internet (a search provider or a page).
+Risk = Literal["read", "write", "exec", "mcp", "web"]
 
 # Matched case-insensitively against each path component, exactly or as a
 # prefix followed by "." (".env" also covers ".envrc", see protected_part).
@@ -48,6 +63,20 @@ NO_WRITE_NAMES = (".git", ".ssh", ".aws", ".gnupg", ".env", ".netrc", ".xlr", ".
 NO_READ_NAMES = (".ssh", ".aws", ".gnupg", ".env", ".netrc")
 SHELL_META = re.compile(r"[;&|`<>]|\$\(|\n")
 PATHLIKE_ARG = re.compile(r"(^|\s)(/|~)|\.\.|\$")
+
+
+def _web_host(url: str) -> str | None:
+    """The host key of an http(s) URL (see provenance.host_key), or None."""
+    from xllama_remote.harness.web.provenance import host_key
+
+    try:
+        parts = urlsplit(url.strip())
+        host = parts.hostname
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not host:
+        return None
+    return host_key(host)
 
 
 def protected_part(parts: tuple[str, ...], names: tuple[str, ...]) -> str | None:
@@ -93,6 +122,8 @@ class Permissions:
     protected_dirs: list[Path] = field(default_factory=_app_dirs)
     sandbox: SandboxMode = "auto"  # how run_shell is confined, see harness/sandbox.py
     sandbox_read: list[Path] = field(default_factory=list)  # extra read-only paths in it
+    allow_web: tuple[str, ...] = ()  # domain patterns web_fetch reaches without asking
+    allow_search: bool = False  # web_search without asking
 
     def __post_init__(self) -> None:
         self.cwd = self.cwd.resolve()
@@ -141,9 +172,19 @@ class Permissions:
             return False
         return self.check_path(resolved, "read") is None
 
-    def check(self, tool: str, risk: Risk, args: dict[str, Any], summary: str = "") -> Decision:
+    def check(
+        self,
+        tool: str,
+        risk: Risk,
+        args: dict[str, Any],
+        summary: str = "",
+        *,
+        urls: UrlLedger | None = None,
+    ) -> Decision:
         if risk == "mcp":
             return self._check_mcp(tool, summary)
+        if risk == "web":
+            return self._check_web(tool, args, summary, urls)
         raw = str(args.get("command") if risk == "exec" else args.get("path", "."))
         targets = [raw]
         if risk != "exec":
@@ -185,6 +226,56 @@ class Permissions:
         if self.mode == "yolo":
             return Decision(True, "mode yolo")
         return self._ask(summary or tool)
+
+    def _check_web(
+        self, tool: str, args: dict[str, Any], summary: str, urls: UrlLedger | None
+    ) -> Decision:
+        if tool == "web_search":
+            query = str(args.get("query", ""))
+            denied = self._denied_by_pattern(tool, query)
+            if denied:
+                return Decision(False, denied)
+            if self.allow_search:
+                return Decision(True, "allow_search")
+            if self.mode == "yolo":
+                return Decision(True, "mode yolo")
+            return self._ask(summary or f"web_search: {query}")
+        url = str(args.get("url", "")).strip()
+        host = _web_host(url)
+        if host is None:
+            return Decision(False, f"not an http(s) URL: {url!r}")
+        denied = self._denied_by_pattern(tool, host)
+        if denied:
+            return Decision(False, denied)
+        seen = urls is not None and urls.source(url) is not None
+        if seen and self._allowed_host(host):
+            return Decision(True, "domain in allow_domains, URL from the conversation")
+        if self.mode == "yolo":
+            return Decision(True, "mode yolo")
+        note = "" if seen else "\n  (new URL: not typed by you nor returned by a web tool)"
+        return self._ask((summary or f"{tool}: {url}") + note)
+
+    def _allowed_host(self, host: str) -> bool:
+        from xllama_remote.harness.web.provenance import host_key
+
+        return any(fnmatch.fnmatchcase(host, host_key(p)) for p in self.allow_web)
+
+    def check_redirect(self, tool: str, from_url: str, to_url: str) -> Decision:
+        """A redirect inside one web_fetch: same host, or a host the user allowed.
+
+        Otherwise it asks, because an open redirect on an allowed site would
+        carry the URL (and anything the model put in it) to any host."""
+        host, before = _web_host(to_url), _web_host(from_url)
+        if host is None:
+            return Decision(False, f"redirect to a non-http(s) URL: {to_url!r}")
+        denied = self._denied_by_pattern(tool, host)
+        if denied:
+            return Decision(False, denied)
+        if host == before or self._allowed_host(host):
+            return Decision(True, "same host or in allow_domains")
+        if self.mode == "yolo":
+            return Decision(True, "mode yolo")
+        return self._ask(f"{tool}: {before} redirects to {to_url}")
 
     def _ask(self, summary: str) -> Decision:
         if self.ask is None:

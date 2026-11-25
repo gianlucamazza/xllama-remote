@@ -6,7 +6,9 @@ right call), ``irrelevance`` (no call should be made), ``multiturn``
 (after chat or after a tool exchange) and ``missing_param`` (must not
 invent arguments), plus ``environment`` (date, time, folder) and
 ``retrieval`` (the right tool is one of the MCP-style ``extra_tools``, so
-BM25 retrieval must keep it among ``max_tools``). Every case goes through
+BM25 retrieval must keep it among ``max_tools``) and ``web`` (read tools
+plus ``web_search``/``web_fetch``: a fresh fact needs a search, a given URL
+a fetch, a local question or small talk neither). Every case goes through
 the same pipeline users run (:func:`xllama_remote.harness.turn.offered_tools`
 + :class:`Agent`), for one step, in a temporary directory with known files.
 
@@ -39,6 +41,7 @@ from xllama_remote.harness.evals.extra_tools import EXTRA
 from xllama_remote.harness.models import reply_budget
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.tools import get_tools
+from xllama_remote.harness.tools.registry import WEB_TOOLS
 from xllama_remote.harness.turn import chat_messages, offered_tools
 
 SUITE = "v1"
@@ -53,6 +56,7 @@ VARIANTS: dict[str, dict[str, Any]] = {
     "mirror": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "mirror": True},
     # Every agent case gets the extra tools too: do they distract the model?
     "extra-tools": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "extra": True},
+    "web": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "web": True},
 }
 LANG_NAMES = {"it": "ITALIAN", "en": "ENGLISH", "es": "SPANISH", "fr": "FRENCH", "de": "GERMAN"}
 
@@ -69,6 +73,7 @@ class Case:
     contains: tuple[str, ...] = ()  # "{hour}", "{day}", "{cwd}" checked in the reply text
     mode: str = "agent"  # "agent" = tools offered (REPL default); "chat" = -t none
     extra_tools: bool = False  # offer read + extra_tools.EXTRA (retrieval cases)
+    web_tools: bool = False  # offer read + web_search/web_fetch (web cases)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Case:
@@ -85,6 +90,7 @@ class Case:
             contains=tuple(raw.get("contains") or ()),
             mode=raw.get("mode", "agent"),
             extra_tools=bool(raw.get("extra_tools", False)),
+            web_tools=bool(raw.get("web_tools", False)),
         )
 
 
@@ -268,6 +274,10 @@ def _one(
     pool = get_tools("read")
     if case.extra_tools or variant.get("extra"):
         pool += EXTRA
+    if case.web_tools or variant.get("web"):
+        # The real definitions; they never reach the network here: the eval stops
+        # after the first call, and without a terminal every web call is denied.
+        pool += [t for t in get_tools("web") if t.name in WEB_TOOLS]
     tools = (
         []
         if case.mode == "chat"

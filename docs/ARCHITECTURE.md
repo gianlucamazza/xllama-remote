@@ -35,6 +35,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `harness/tools/` | `read_file`, `list_dir`, `grep`, `write_file`, `edit_file`, `run_shell`; profiles |
 | `harness/sandbox` | bubblewrap confinement for `run_shell` (Linux): system dirs read-only, no sockets, no network, writes only in cwd |
 | `harness/hooks` | User shell commands around tool calls; exit 2 blocks |
+| `harness/web/` | `web_search` (SearXNG / Brave providers) and `web_fetch`: pinned public-only GET, trafilatura extraction, BM25 passages, URL provenance |
 | `harness/mcp` | MCP client (official SDK, optional extra): servers from `[mcp.servers.*]`, tools in the same registry |
 | `harness/agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |
 | `ui/repl` | Multi-turn chat with slash commands and an agent mode |
@@ -91,6 +92,8 @@ The ladder loses whatever it drops. `/compact` in the REPL (`harness/compaction.
 ## Permission model
 
 MCP tools (risk `mcp`) skip the path rules, because their server decides what they touch. `deny` patterns match `server.tool`; a call runs without asking only when its server lists it in `allow` (or with `--yolo`), otherwise it asks, and without a terminal it is denied.
+
+Web tools (risk `web`) skip the path rules too. `web_search` asks unless `allow_search` (or `--yolo`). `web_fetch` runs without asking when the URL is in the session's `UrlLedger` (URLs from user messages and from `web_search`/`web_fetch` results; the model's own text, `/compact` summaries and other tool results, which echo the model's arguments, never count) and its host matches `allow_domains`; otherwise it asks, noting a URL the conversation never showed. `deny` matches `web_fetch:<host>` and `web_search:<query>`. What a fetch can reach is enforced in `harness/web/fetch.py` in every mode: public addresses only, the connection pinned to the checked address (name in `Host` and SNI), redirects re-checked (address, `deny`, and `Permissions.check_redirect`: a hop to another host outside `allow_domains` asks), a 45 s total deadline, no brotli/zstd, text types, `max_bytes`, robots.txt for URLs the model found. The page becomes markdown (trafilatura), is split into ~400-character passages and ranked with the BM25 scorer shared with tool retrieval (`harness/bm25.py`), and the best ones go back in page order within `TOOL_OUTPUT_LIMIT`. There is deliberately no summarising model call: on LFM2.5-1.2B summaries invented details, and the console has one inference slot.
 
 Order for built-in tools: `deny` patterns (any mode) → path must resolve inside `--cwd` (symlinks resolved) → protected paths (`.git`, `.ssh`, `.aws`, `.gnupg`, `.env`, `.netrc`) never written; secret stores never read → reads allowed → writes ask (or `--accept-edits`) → shell asks unless it matches `allow_shell` without shell metacharacters (or `--yolo`). Without an interactive terminal, anything that would ask is denied.
 

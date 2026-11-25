@@ -11,9 +11,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from xllama_remote.harness.permissions import Permissions, Risk
+
+if TYPE_CHECKING:
+    from xllama_remote.harness.web import Web
 
 
 class ToolError(Exception):
@@ -24,6 +27,7 @@ class ToolError(Exception):
 class ToolContext:
     cwd: Path
     permissions: Permissions
+    web: Web | None = None  # what web_search/web_fetch share for the session
 
 
 @dataclass(frozen=True)
@@ -79,8 +83,9 @@ class Tool:
 
 def _builtin() -> dict[str, Tool]:
     from xllama_remote.harness.tools import builtin
+    from xllama_remote.harness.web import tools as web_tools
 
-    return {tool.name: tool for tool in builtin.ALL}
+    return {tool.name: tool for tool in [*builtin.ALL, *web_tools.ALL]}
 
 
 PROFILES: dict[str, tuple[str, ...]] = {
@@ -90,6 +95,8 @@ PROFILES: dict[str, tuple[str, ...]] = {
     "read": ("list_dir", "read_file", "grep", "get_current_time"),
     "edit": ("list_dir", "read_file", "grep", "write_file", "edit_file", "get_current_time"),
     "shell": ("list_dir", "read_file", "run_shell", "get_current_time"),
+    # Network on request only: "read" stays the default.
+    "web": ("list_dir", "read_file", "web_search", "web_fetch", "get_current_time"),
     "all": (
         "list_dir",
         "read_file",
@@ -97,9 +104,12 @@ PROFILES: dict[str, tuple[str, ...]] = {
         "write_file",
         "edit_file",
         "run_shell",
+        "web_search",
+        "web_fetch",
         "get_current_time",
     ),
 }
+WEB_TOOLS = ("web_search", "web_fetch")  # their results may vouch for a URL (provenance)
 
 
 def get_tools(profile: str) -> list[Tool]:

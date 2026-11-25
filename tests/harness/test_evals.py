@@ -24,6 +24,7 @@ def test_suite_loads_with_all_categories() -> None:
         "missing_param",
         "environment",
         "retrieval",
+        "web",
     }
     assert {c.lang for c in cases} >= {"it", "en", "es", "fr", "de"}
     assert len({c.id for c in cases}) == len(cases)
@@ -155,3 +156,17 @@ def test_extra_tools_variant_offers_them_on_every_agent_case() -> None:
     assert len(base.results[0].offered) == 4 and len(extra.results[0].offered) == 6
     sent = json.loads(route.calls[-1].request.content)
     assert len(sent["tools"]) == 6
+
+
+@respx.mock
+def test_web_cases_and_variant_offer_the_web_tools() -> None:
+    cases = [c for c in evals.load_cases() if c.category == "web"]
+    assert len(cases) >= 10 and all(c.web_tools for c in cases)
+    assert {"web_search", "web_fetch", None} <= {e for c in cases for e in c.expect}
+    route = respx.post(f"{BASE_URL}/chat/completions").mock(return_value=_text("hi"))
+    case = evals.Case("i0", "irrelevance", "en", "hello", (None,))
+    with XllamaClient(BASE_URL) as client:
+        web = evals.run(client, "m", cases=[case], variant="web")
+    assert {"web_search", "web_fetch"} <= set(web.results[0].offered)
+    sent = json.loads(route.calls[-1].request.content)
+    assert len(sent["tools"]) == 6  # read (4) + web (2): exactly max_tools

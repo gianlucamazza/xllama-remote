@@ -30,7 +30,7 @@ Message = dict[str, Any]
 HELP = """\
 /help              this list
 /model ID          switch model
-/tools PROFILE     none (plain chat), read, edit, shell, all
+/tools PROFILE     none (plain chat), read, edit, shell, web, all
 /compact           summarize older turns into one message (the model writes it)
 /compact trim      drop old tool results and turns instead (no request)
 /lang CODE|auto    reply language (it, en, es…); auto = the model mirrors you

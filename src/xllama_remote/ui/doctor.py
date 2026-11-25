@@ -15,6 +15,10 @@ from xllama_remote.api.config import ResolvedConfig
 from xllama_remote.api.errors import ApiBusyError, EndpointNotFoundError, XlrError
 from xllama_remote.harness import sandbox
 from xllama_remote.harness.sandbox import SandboxMode
+from xllama_remote.harness.tools import ToolError
+from xllama_remote.harness.web import extract
+from xllama_remote.harness.web.search import Brave, Searxng
+from xllama_remote.harness.web.settings import WebSettings
 
 
 @dataclass(frozen=True)
@@ -57,6 +61,32 @@ def sandbox_check(mode: SandboxMode, status: sandbox.Status | None = None) -> Ch
     return Check("sandbox", True, f"unavailable, commands run unconfined: {status.reason}", hint)
 
 
+def web_check(settings: WebSettings, *, extractor: bool | None = None) -> Check:
+    """Whether web_fetch can read pages and web_search has a working provider.
+
+    SearXNG gets one real query (it is yours); Brave is only checked for its
+    key, so doctor never spends API quota."""
+    readable = extract.available() if extractor is None else extractor
+    fetch = "web_fetch ready" if readable else "web_fetch needs the [web] extra"
+    hint = "" if readable else extract.INSTALL_HINT
+    provider = settings.provider
+    if provider is None:
+        # Web tools are optional: not set up is not a failure.
+        return Check("web", True, f"{fetch}; no search provider ([web] search)", hint)
+    if isinstance(provider, Brave):
+        import os
+
+        if not os.environ.get(provider.api_key_env):
+            return Check("web", False, f"{fetch}; {provider.api_key_env} is not set", hint)
+        return Check("web", readable, f"{fetch}; Brave Search key in {provider.api_key_env}", hint)
+    try:
+        found = provider.search("xllama", 1)
+    except ToolError as exc:
+        where = provider.url if isinstance(provider, Searxng) else provider.name
+        return Check("web", False, f"{fetch}; {where}: {exc}", hint)
+    return Check("web", readable, f"{fetch}; {provider.name} answered ({len(found)} result)", hint)
+
+
 def run(
     cfg: ResolvedConfig,
     client_factory: Callable[[], XllamaClient],
@@ -64,11 +94,14 @@ def run(
     tcp_timeout: float = 3.0,
     probe: Callable[[str, int, float], Check] = _tcp,
     sandbox_mode: SandboxMode = "auto",
+    web: WebSettings | None = None,
 ) -> list[Check]:
     checks = [
         Check("config", True, f"{cfg.base_url} (from {cfg.source})"),
         sandbox_check(sandbox_mode),
     ]
+    if web is not None:
+        checks.append(web_check(web))
     parts = urlsplit(cfg.base_url)
     host = parts.hostname or ""
     port = parts.port or (443 if parts.scheme == "https" else 80)

@@ -26,6 +26,8 @@ With [uv](https://docs.astral.sh/uv/):
 uv tool install git+https://github.com/gianlucamazza/xllama-remote.git
 # with the MCP client (official SDK):
 uv tool install 'xllama-remote[mcp] @ git+https://github.com/gianlucamazza/xllama-remote.git'
+# with web_fetch's HTML extractor (trafilatura); extras combine: [mcp,web]
+uv tool install 'xllama-remote[web] @ git+https://github.com/gianlucamazza/xllama-remote.git'
 ```
 
 With [pipx](https://pipx.pypa.io/):
@@ -119,6 +121,24 @@ enabled = true
 
 `xlr mcp ls` connects and lists what each server offers, and names any entry in `tools` or `allow` the server does not have (also a warning at start). MCP tools are added to any profile except `none`, and per-turn retrieval keeps the request within the model's `max_tools`. Permission rules name them `server.tool`, so `deny = ["github.create_*"]` works. A tool whose name clashes with another one is exposed as `server_tool`. Server stderr goes to `<cache>/xlr/mcp/<name>.log`.
 
+### Web tools
+
+`-t web` (or `/tools web`) offers `web_search` and `web_fetch` next to the read tools; `all` has them too, `read` (the default) does not. They run on this machine:
+
+```toml
+[web]
+search = "searxng"                         # or "brave"; omit it for web_fetch only
+searxng_url = "http://192.168.1.10:8888"   # your instance, with json in search.formats
+# brave_api_key_env = "BRAVE_API_KEY"      # Brave Search API; the key stays in the environment
+allow_search = false                       # true: searches run without asking
+allow_domains = ["docs.python.org", "*.wikipedia.org"]  # fetched without asking
+```
+
+- `web_search` asks before each query (it leaves your machine) unless `allow_search`.
+- `web_fetch` runs without asking only for a URL that is in the conversation (you typed it, or `web_search`/`web_fetch` returned it) on an `allow_domains` host; anything else asks and says when the URL is new. It reaches public internet addresses only (never this machine, the console or your LAN), follows redirects itself (a redirect to another host outside `allow_domains` asks), reads text and HTML up to `max_bytes` (2 MB), and honours robots.txt for URLs the model found.
+- A page comes back as the passages that best match the call's `query` (BM25), within the 1500-character tool result, not as a model summary.
+- Pages that need JavaScript or a login: use an MCP browser server (for example Playwright's) through `[mcp.servers]`.
+
 ## Commands
 
 | Command | What it does |
@@ -126,7 +146,7 @@ enabled = true
 | `xlr` | REPL. `/help`, `/model`, `/tools`, `/thinking on`, `/compact` (the model summarizes older turns; `/compact trim` just drops them), `/clear`, `/exit` |
 | `xlr run TASK…` | One task. `-t none` plain chat · `read` (default) · `edit` · `shell` · `all` · `auto`; `-o text\|json\|stream-json`; `-c`, `--cid`, `--save`; `-` inserts stdin |
 | `xlr sessions ls\|show\|rm\|resume` | Saved conversations (JSONL in the platform data dir) |
-| `xlr model ls\|show\|pull\|eval` | Console models; `show` = catalogue facts; `eval` = tool-use suite (102 cases) |
+| `xlr model ls\|show\|pull\|eval` | Console models; `show` = catalogue facts; `eval` = tool-use suite (114 cases, `--variant web` adds the web tools) |
 | `xlr embed` · `xlr image` | `/v1/embeddings` · SD-Turbo `/v1/images/generations` |
 | `xlr train status\|prefs` | On-device training snapshot · preference samples |
 | `xlr config show\|set\|use\|profile add\|rm\|ls` | Console address and named profiles |

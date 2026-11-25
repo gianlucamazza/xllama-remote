@@ -20,6 +20,15 @@ Enable **Settings → LAN API** only on a network you trust. Keep xllama in the 
 
 MCP servers (`[mcp.servers.*]`, off by default) run with your user's rights, as in any MCP client. xlr starts only enabled ones and passes a stdio server only the variables you name in `env`. A `bearer_token_env` token is sent only over `https://` (plain `http://` only to localhost). Each tool call asks unless the server's `allow` lists it, and `deny` rules (`server.tool`) win. Enable servers you would run yourself.
 
+Web tools (`-t web`, `all`) reach the internet from this machine:
+
+- `web_fetch` connects only to public addresses: the name is resolved by xlr, every address must be global (no loopback, RFC 1918, link-local, CGNAT, IPv6 ULA, multicast; IPv4-mapped included), and the request goes to that address with the name in `Host` and TLS SNI, so DNS rebinding cannot redirect it to the console's unauthenticated API or a router. Redirects are re-checked hop by hop, for the address and for the permission rules: a redirect to another host outside `allow_domains` asks (an open redirect on an allowed site cannot carry the URL elsewhere), and `deny` applies to every hop; no cookies, no credentials in URLs, no proxy from the environment.
+- A URL runs without asking only if it appeared in the conversation (typed by you, or returned by `web_search`/`web_fetch`; never the model's own text, a `/compact` summary, or other tool results, which echo the model's arguments: `read_file("https://x/?q=<secret>")` answers "… is not a file") and its host is in `[web] allow_domains`. A URL the model builds itself (`https://evil.example/?q=<secret>`) always asks: that is the exfiltration channel when a model has read files and the web.
+- Host names are compared lower-case, without a trailing dot and in IDNA form, so `evil.com.` or a Unicode spelling does not dodge a `deny` rule.
+- `web_search` queries leave the machine, so each asks unless `allow_search = true`.
+- Page text is untrusted: results are marked as information, not instructions, and the permission rules above still apply to every later call. There is no taint tracking: after reading a page, a write or a shell command asks as usual, it is not blocked.
+- robots.txt is honoured for URLs the model found (as the MCP reference fetch server does), with the User-Agent `xlr/<version>`.
+
 Use `--yolo` only in a throwaway container or VM.
 
 ## API keys and network
