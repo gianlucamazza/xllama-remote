@@ -1,6 +1,6 @@
 # xllama-remote (`xlr`)
 
-Remote command-line client and agent harness for [xllama](https://github.com/gianlucamazza/xllama): local LLM inference on Xbox Series X|S. `xlr` talks to the console's OpenAI-compatible LAN API from a laptop, phone, or script. It does not run models itself. When the model proposes tool calls, `xlr` can run them on your PC, only with your permission. Independent project, not affiliated with or endorsed by Microsoft.
+Model-agnostic command-line client and agent harness for [xllama](https://github.com/gianlucamazza/xllama): local LLM inference on Xbox Series X|S. `xlr` talks to the console's OpenAI-compatible LAN API from a laptop, phone, or script. It does not run models itself. When the model proposes tool calls, `xlr` can run them on your PC, only with your permission. Independent project, not affiliated with or endorsed by Microsoft.
 
 This repository is **private** and **early**. The CLI is named `xlr` on purpose. Do not confuse it with `xllama-cli`, which is the host-inference binary in the xllama repo.
 
@@ -55,27 +55,43 @@ xlr model eval                   # how well the active model uses tools
 
 ## Config
 
-Resolution order: `--base-url` → `XLR_BASE_URL` → profile (`--profile`/`-p` → `XLR_PROFILE` → `default_profile`) → top-level `base_url` in `config.toml` (platformdirs; on Linux `~/.config/xlr/config.toml`). There is **no** default console address.
-
-```bash
-xlr config                                   # resolved URL, source, profiles
-xlr config --set http://<console-ip>:11434   # /v1 is appended
-xlr config --set http://<console-ip>:11434 --name tv --model lfm25-1.2b-instruct --default
-xlr -p tv models
-```
-
-Optional harness settings in the same file:
+Resolution order: `--base-url` → `XLR_BASE_URL` → profile (`--profile`/`-p` → `XLR_PROFILE` → `default_profile`) → top-level `base_url` in `config.toml` (platformdirs; on Linux `~/.config/xlr/config.toml`). There is **no** default console address and **no** default model in the code.
 
 ```toml
+default_profile = "xbox"
+language = "it"                      # reply language; unset = the model mirrors you (XLR_LANG, --lang, /lang)
+
+[profiles.xbox]                      # xllama on the console (backend auto-detected via /health)
+base_url = "http://<console-ip>:11434/v1"
+model = "lfm25-8b-a1b"
+
+[profiles.local]                     # any OpenAI-compatible server: Ollama, llama.cpp, LM Studio, vLLM…
+base_url = "http://localhost:11434/v1"
+backend = "openai"
+
+[profiles.cloud]
+base_url = "https://openrouter.ai/api/v1"
+backend = "openai"
+api_key_env = "OPENROUTER_API_KEY"   # the key itself never goes in this file (or XLR_API_KEY)
+model = "meta-llama/llama-3.1-8b-instruct"
+
+[models."meta-llama/llama-3.1-8b-instruct"]   # optional per-model overrides
+n_ctx = 16384
+max_tools = 6
+
 [agent]
 allow_shell = ["git status", "git diff*", "git log*"]  # no ; | & > $ .. ~ or /abs args
-deny = ["*rm -rf*", "write_file:*.lock"]            # always refused
+deny = ["*rm -rf*", "write_file:*.lock"]
 
 [[hooks]]
-event = "pre_tool"          # or "post_tool"; JSON payload on stdin
-matcher = "run_shell"       # tool-name glob, default "*"
-command = "~/bin/xlr-audit" # exit 2 blocks the call
+event = "pre_tool"                   # or "post_tool"; JSON payload on stdin; exit 2 blocks
+matcher = "run_shell"
+command = "~/bin/xlr-audit"
 ```
+
+What xlr knows about a model (context size, tool support, reasoning, languages, temperature) is resolved per field: your `[models."<id>"]` override → what the backend reports (llama.cpp `/props`, vLLM, Ollama `/api/show`, LM Studio, OpenRouter) → [models.dev](https://models.dev) (cached 24 h; `XLR_OFFLINE=1` or `[models] database = false` to skip) → the xllama catalogue (xllama only) → defaults. `xlr model show ID` prints each value with its source.
+
+xllama-only commands (`model pull`, `image`, `train`) say so on other backends.
 
 ## Commands
 
@@ -94,7 +110,9 @@ Global: `--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) 
 
 ## Agent harness
 
-The model runs on the console; tools run here. Each request offers a small tool profile (`read` by default: `read_file`, `list_dir`, `grep`). Reads inside `--cwd` run freely. Each turn offers only the tools the request needs (none for small talk, so the reply streams), and the reply language is stated explicitly to the model. Writes and shell commands ask on a terminal and are **refused** when there is no terminal. Paths outside `--cwd`, `.git`, `.ssh`, `.env` and similar are refused in every mode. The default agent model is `lfm25-1.2b-instruct`; `xlr models --json` shows which models are validated for tool calls. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
+The model runs on the backend; tools run here. Each request offers the chosen tool profile (`read` by default: `list_dir`, `read_file`, `grep`) with `tool_choice: auto`; larger sets (e.g. MCP) are trimmed per request with BM25 retrieval to the model's `max_tools`. Every request carries a fresh `<environment_context>` (cwd, git, ISO date with timezone, OS), never stored in the session. Reasoning comes from the API's `reasoning_content` when the server provides it. Reads inside `--cwd` run freely; writes and shell commands ask on a terminal and are **refused** without one; `.git`, `.ssh`, `.env*` and xlr's own config are refused in every mode.
+
+Measure a model before relying on it: `xlr model eval [ID] --save`, then `--compare <report>` after a change. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
 
 ## Security
 

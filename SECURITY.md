@@ -18,6 +18,11 @@ Enable **Settings → LAN API** only on a network you trust. Keep xllama in the 
 
 Use `--yolo` only in a throwaway container or VM.
 
+## API keys and network
+
+- API keys are read from the environment variable named by `api_key_env` (or `XLR_API_KEY`), never from `config.toml`, and are sent only as `Authorization: Bearer` to the configured base URL. Redirects are refused.
+- Model metadata may be fetched from `https://models.dev/api.json` (public, no data sent, cached 24 h). Disable with `XLR_OFFLINE=1` or `[models] database = false`.
+
 ## Off-LAN
 
 If you need a laptop that is not on the same LAN, use a **private tunnel**:

@@ -52,12 +52,15 @@ Tests mirror the layers: `tests/api`, `tests/harness`, `tests/cli`, plus `tests/
 
 ## Agent loop
 
-1. Fit history to the model context (`catalog.n_ctx`, default 2048) minus the server's reply reserve `max(max_tokens, 250) + 1`.
-2. `POST /v1/chat/completions` with the profile's tool schemas, `tool_choice: auto`, temperature 0.1.
-3. No tool calls → final answer. Otherwise, for each call: parse JSON args, validate against the schema, check permissions (with a preview of writes), run `pre_tool` hooks, run the tool, truncate the output (1500 chars, head + tail), run `post_tool` hooks, append a `tool` message with the matching `tool_call_id`.
-4. Guards: `--max-steps` (8); the same call 3× → `doom_loop`; more than 2 rounds of malformed calls → `error`; `context_length_exceeded` with `param=tools` drops a tool, otherwise the history budget shrinks by 30%.
+`harness/turn.py` builds every turn the same way for the REPL, `xlr run` and `xlr model eval`:
 
-Small-model choices behind this: at most six short, conventionally named tools per request; whole-file writes or exact unique replacements instead of diffs; one step at a time with state held by the harness, not the model.
+1. Resolve the `ModelProfile` (`harness/models.py`): per field, override → backend probe → models.dev → xllama catalogue → default.
+2. Offer the chosen tool profile with `tool_choice: auto`; BM25 retrieval (`harness/tool_retrieval.py`) trims only sets larger than `max_tools`.
+3. System prompt = one base prompt (or a `[models."<id>"] system_prompt` override that won an eval) + the configured reply language; a fresh `<environment_context>` goes in at request time and is never stored.
+4. For each proposed call: validate → permissions → `pre_tool` hooks → run → truncate → `post_tool` hooks → `tool` message.
+5. Guards: `--max-steps`, identical consecutive calls (doom loop), malformed-call budget, `context_length_exceeded` recovery.
+
+What the harness does **not** do: guess the user's language, route tools by keywords, or retry replies that claim an action. Those are measured by the eval (`text_instead_of_call`, `language_match`) and, where they are server defects, filed upstream (xllama #563–#566).
 
 ## Context ladder
 
