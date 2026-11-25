@@ -11,13 +11,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, TextIO
 
-from xllama_remote import catalog
-from xllama_remote.agent import Agent
-from xllama_remote.client import XllamaClient
-from xllama_remote.context import fit, plain_messages, reply_reserve
-from xllama_remote.errors import XlrError
-from xllama_remote.sessions import Session
-from xllama_remote.tools import PROFILES
+from xllama_remote.api import catalog
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.api.errors import XlrError
+from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.context import fit, plain_messages, reply_reserve
+from xllama_remote.harness.sessions import Session
+from xllama_remote.harness.tools import PROFILES
 
 Message = dict[str, Any]
 

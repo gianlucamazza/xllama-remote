@@ -8,15 +8,15 @@ import pytest
 from typer.testing import CliRunner
 
 from tests.conftest import cli_output
-from xllama_remote.cli import app
-from xllama_remote.config import (
+from xllama_remote.api.config import (
     ENV_BASE_URL,
     MISSING_BASE_URL,
     normalize_base_url,
     resolve_base_url,
     write_base_url,
 )
-from xllama_remote.errors import ConfigError
+from xllama_remote.api.errors import ConfigError
+from xllama_remote.cli import app
 
 FILE_URL = "http://from-file.invalid:11434/v1"
 ENV_URL = "http://from-env.invalid:11434/v1"
@@ -104,7 +104,7 @@ def test_write_base_url_roundtrip(isolated_config: Path) -> None:
 
 
 def test_profile_from_env_and_default(isolated_config: Path) -> None:
-    from xllama_remote.config import resolve, save_profile
+    from xllama_remote.api.config import resolve, save_profile
 
     save_profile("a", "http://a.invalid:11434", model="lfm25-350m", config_path=isolated_config)
     save_profile("b", "http://b.invalid:11434", make_default=True, config_path=isolated_config)
@@ -122,7 +122,7 @@ def test_profile_from_env_and_default(isolated_config: Path) -> None:
 
 
 def test_write_base_url_keeps_profiles(isolated_config: Path) -> None:
-    from xllama_remote.config import load_file, save_profile
+    from xllama_remote.api.config import load_file, save_profile
 
     save_profile("a", "http://a.invalid:11434", config_path=isolated_config)
     write_base_url("http://c.invalid:11434", config_path=isolated_config)
@@ -132,7 +132,7 @@ def test_write_base_url_keeps_profiles(isolated_config: Path) -> None:
 
 
 def test_catalog_context_sizes() -> None:
-    from xllama_remote import catalog
+    from xllama_remote.api import catalog
 
     assert catalog.n_ctx("phi4-mini") == 4096
     assert catalog.n_ctx("embed-nomic-v2-moe") == 512

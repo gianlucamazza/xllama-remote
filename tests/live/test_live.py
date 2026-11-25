@@ -17,11 +17,11 @@ from pathlib import Path
 
 import pytest
 
-from xllama_remote.agent import Agent
-from xllama_remote.client import RetryPolicy, XllamaClient
-from xllama_remote.errors import ApiBusyError
-from xllama_remote.permissions import Permissions
-from xllama_remote.tools import get_tools
+from xllama_remote.api.client import RetryPolicy, XllamaClient
+from xllama_remote.api.errors import ApiBusyError
+from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.permissions import Permissions
+from xllama_remote.harness.tools import get_tools
 
 BASE = os.environ.get("XLR_LIVE_BASE_URL", "")
 MODEL = os.environ.get("XLR_LIVE_MODEL", "lfm25-350m")

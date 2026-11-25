@@ -10,10 +10,10 @@ import respx
 from typer.testing import CliRunner
 
 from tests.conftest import BASE_URL, cli_output
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.api.errors import STREAM_CLOSED_WITHOUT_DONE, StreamTruncatedError
+from xllama_remote.api.sse import delta_content, iter_sse_data, message_content
 from xllama_remote.cli import app
-from xllama_remote.client import XllamaClient
-from xllama_remote.errors import STREAM_CLOSED_WITHOUT_DONE, StreamTruncatedError
-from xllama_remote.sse import delta_content, iter_sse_data, message_content
 
 CHAT_URL = f"{BASE_URL}/chat/completions"
 

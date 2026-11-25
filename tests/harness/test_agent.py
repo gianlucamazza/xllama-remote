@@ -11,10 +11,10 @@ import httpx
 import respx
 
 from tests.conftest import BASE_URL
-from xllama_remote.agent import Agent, AgentEvent
-from xllama_remote.client import XllamaClient
-from xllama_remote.permissions import Permissions
-from xllama_remote.tools import get_tools
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.harness.agent import Agent, AgentEvent
+from xllama_remote.harness.permissions import Permissions
+from xllama_remote.harness.tools import get_tools
 
 CHAT_URL = f"{BASE_URL}/chat/completions"
 
@@ -166,7 +166,7 @@ def test_context_errors_shrink_tools_then_history(tmp_path: Path) -> None:
 def test_unshrinkable_overflow_raises_instead_of_resending(tmp_path: Path) -> None:
     import pytest
 
-    from xllama_remote.errors import ContextLengthError
+    from xllama_remote.api.errors import ContextLengthError
 
     err = {"message": "prompt too long", "code": "context_length_exceeded", "param": "messages"}
     route = respx.post(CHAT_URL).mock(return_value=httpx.Response(400, json={"error": err}))

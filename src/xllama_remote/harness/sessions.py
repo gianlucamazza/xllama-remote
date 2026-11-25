@@ -17,7 +17,7 @@ from typing import Any
 
 from platformdirs import user_data_dir
 
-from xllama_remote.errors import XlrError
+from xllama_remote.api.errors import XlrError
 
 Message = dict[str, Any]
 

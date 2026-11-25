@@ -8,9 +8,8 @@ import respx
 from typer.testing import CliRunner
 
 from tests.conftest import BASE_URL, cli_output
-from xllama_remote.cli import app
-from xllama_remote.client import XllamaClient
-from xllama_remote.errors import (
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.api.errors import (
     BUSY_HINT,
     MODEL_MISSING_HINT,
     REDIRECT_REFUSED,
@@ -22,6 +21,7 @@ from xllama_remote.errors import (
     map_error_payload,
     map_httpx_error,
 )
+from xllama_remote.cli import app
 
 MODELS_URL = f"{BASE_URL}/models"
 CHAT_URL = f"{BASE_URL}/chat/completions"

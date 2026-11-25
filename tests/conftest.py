@@ -29,11 +29,13 @@ def runner() -> CliRunner:
 def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """Keep tests off the real user config directory and require an explicit URL."""
     path = tmp_path / "config.toml"
-    monkeypatch.setattr("xllama_remote.config.config_file_path", lambda: path)
+    monkeypatch.setattr("xllama_remote.api.config.config_file_path", lambda: path)
     monkeypatch.delenv("XLR_BASE_URL", raising=False)
     monkeypatch.delenv("XLR_PROFILE", raising=False)
     monkeypatch.setenv("XLR_WAIT", "0")  # no real backoff sleeps in tests
-    monkeypatch.setattr("xllama_remote.sessions.default_root", lambda: tmp_path / "sessions")
+    monkeypatch.setattr(
+        "xllama_remote.harness.sessions.default_root", lambda: tmp_path / "sessions"
+    )
     yield path
 
 

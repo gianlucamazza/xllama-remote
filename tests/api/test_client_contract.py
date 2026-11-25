@@ -10,8 +10,8 @@ import pytest
 import respx
 
 from tests.conftest import BASE_URL
-from xllama_remote.client import RetryPolicy, XllamaClient
-from xllama_remote.errors import (
+from xllama_remote.api.client import RetryPolicy, XllamaClient
+from xllama_remote.api.errors import (
     ApiBusyError,
     ApiError,
     ContextLengthError,
@@ -265,7 +265,7 @@ def test_pull_without_success_is_an_error() -> None:
 
 
 def test_missing_ids_count_only_empty_calls() -> None:
-    from xllama_remote.client import parse_tool_calls
+    from xllama_remote.api.client import parse_tool_calls
 
     calls = parse_tool_calls(
         [

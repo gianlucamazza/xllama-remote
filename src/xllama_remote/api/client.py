@@ -24,7 +24,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from xllama_remote import __version__
-from xllama_remote.errors import (
+from xllama_remote.api.errors import (
     REDIRECT_REFUSED,
     ApiBusyError,
     ApiError,
@@ -34,7 +34,7 @@ from xllama_remote.errors import (
     map_httpx_error,
     map_response_error,
 )
-from xllama_remote.sse import (
+from xllama_remote.api.sse import (
     SseReader,
     iter_ndjson,
     parse_json_object,

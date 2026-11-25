@@ -10,9 +10,9 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from urllib.parse import urlsplit
 
-from xllama_remote.client import XllamaClient
-from xllama_remote.config import ResolvedConfig
-from xllama_remote.errors import ApiBusyError, XlrError
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.api.config import ResolvedConfig
+from xllama_remote.api.errors import ApiBusyError, XlrError
 
 
 @dataclass(frozen=True)

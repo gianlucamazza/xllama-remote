@@ -9,9 +9,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from xllama_remote.context import truncate_text
-from xllama_remote.permissions import PathEscape
-from xllama_remote.tools.registry import Tool, ToolContext, ToolError
+from xllama_remote.harness.context import truncate_text
+from xllama_remote.harness.permissions import PathEscape
+from xllama_remote.harness.tools.registry import Tool, ToolContext, ToolError
 
 MAX_READ_LINES = 200
 MAX_ENTRIES = 200

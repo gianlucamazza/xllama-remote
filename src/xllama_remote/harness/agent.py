@@ -20,14 +20,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from xllama_remote import catalog
-from xllama_remote.client import Completion, ToolCall, XllamaClient
-from xllama_remote.context import fit, reply_reserve, truncate_text
-from xllama_remote.errors import ContextLengthError
-from xllama_remote.hooks import HookSpec
-from xllama_remote.hooks import run as run_hooks
-from xllama_remote.permissions import Permissions
-from xllama_remote.tools import Tool, ToolContext, ToolError
+from xllama_remote.api import catalog
+from xllama_remote.api.client import Completion, ToolCall, XllamaClient
+from xllama_remote.api.errors import ContextLengthError
+from xllama_remote.harness.context import fit, reply_reserve, truncate_text
+from xllama_remote.harness.hooks import HookSpec
+from xllama_remote.harness.hooks import run as run_hooks
+from xllama_remote.harness.permissions import Permissions
+from xllama_remote.harness.tools import Tool, ToolContext, ToolError
 
 Message = dict[str, Any]
 Stopped = Literal["done", "max_steps", "doom_loop", "error"]
