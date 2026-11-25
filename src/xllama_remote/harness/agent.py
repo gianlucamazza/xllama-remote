@@ -27,8 +27,8 @@ from xllama_remote.harness.context import fit, plain_messages, reply_reserve, tr
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT, Placement
 from xllama_remote.harness.hooks import HookSpec
 from xllama_remote.harness.hooks import run as run_hooks
-from xllama_remote.harness.language import instruction
-from xllama_remote.harness.models import ModelProfile
+from xllama_remote.harness.language import Style, instruction
+from xllama_remote.harness.models import ModelProfile, reply_budget
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.reasoning import strip as strip_reasoning
 from xllama_remote.harness.tools import Tool, ToolContext, ToolError
@@ -50,17 +50,21 @@ CHAT_PROMPT = "You are xlr, a helpful assistant."
 
 
 def chat_system(
-    language: str | None, cwd: Path | None = None, placement: Placement = "user"
+    language: str | None,
+    cwd: Path | None = None,
+    placement: Placement = "user",
+    *,
+    style: Style | None = None,
+    mirror: bool | None = None,
 ) -> Message:
     """System message for the plain chat path (no tools offered)."""
     text = CHAT_PROMPT
     if placement == "system":
         text += "\n\n" + environment.block(cwd)
-    return {"role": "system", "content": text + instruction(language)}
+    return {"role": "system", "content": text + instruction(language, style, mirror=mirror)}
 
 
 DEFAULT_N_CTX = 2048
-MIN_REASONING_TOKENS = 512
 DOOM_REPEATS = 3  # identical consecutive calls
 MAX_REPAIRS = 2
 
@@ -99,7 +103,11 @@ class Agent:
         system_prompt: str | None = None,
         profile: ModelProfile | None = None,
         environment: Placement | None = None,
+        language_style: Style | None = None,
+        language_mirror: bool | None = None,
     ) -> None:
+        self.language_style = language_style
+        self.language_mirror = language_mirror
         self.profile = profile
         self.environment = environment or DEFAULT_PLACEMENT
         self.system_prompt = (
@@ -115,9 +123,7 @@ class Agent:
         self.temperature = (
             temperature if temperature is not None else (profile.temperature if profile else None)
         )
-        # Reasoning models spend tokens thinking before the call or answer.
-        reasoning = bool(profile and profile.reasoning)
-        self.max_tokens = max(max_tokens, MIN_REASONING_TOKENS) if reasoning else max_tokens
+        self.max_tokens = reply_budget(max_tokens, profile)
         self.n_ctx = n_ctx or (profile.n_ctx if profile else DEFAULT_N_CTX)
         self.on_event = on_event or (lambda _e: None)
 
@@ -125,7 +131,8 @@ class Agent:
         text = self.system_prompt
         if self.environment == "system":
             text += "\n\n" + environment.block(self.permissions.cwd)
-        return {"role": "system", "content": text + instruction(language)}
+        line = instruction(language, self.language_style, mirror=self.language_mirror)
+        return {"role": "system", "content": text + line}
 
     def _with_environment(self, messages: list[Message]) -> list[Message]:
         """Add the environment block before the latest user turn (request only)."""

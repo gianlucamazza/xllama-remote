@@ -37,6 +37,7 @@ class State:
     verbose: bool = False
     _cfg: ResolvedConfig | None = field(default=None, repr=False)
     _backend: str | None = field(default=None, repr=False)
+    _health_body: dict[str, Any] | None = field(default=None, repr=False)
     _models: list[ModelInfo] | None = field(default=None, repr=False)
     _profiles: dict[str | None, ModelProfile] = field(default_factory=dict, repr=False)
 
@@ -59,6 +60,14 @@ class State:
     def model(self, explicit: str | None) -> str | None:
         return explicit or self.cfg().model
 
+    def _health(self, client: XllamaClient) -> dict[str, Any]:
+        if self._health_body is None:
+            try:
+                self._health_body = client.health()
+            except Exception:  # best effort, like all metadata: fall back to the table
+                self._health_body = {}
+        return self._health_body
+
     def backend(self, client: XllamaClient) -> str:
         """``xllama`` or ``openai``; ``auto`` asks ``/health`` once."""
         if self._backend is None:
@@ -66,16 +75,23 @@ class State:
             if configured != "auto":
                 self._backend = configured
             else:
-                try:
-                    service = client.health().get("service")
-                except XlrError:
-                    service = None
+                service = self._health(client).get("service")
                 self._backend = "xllama" if service == "xllama" else "openai"
         return self._backend
 
+    def capabilities(self, client: XllamaClient) -> frozenset[str]:
+        """What the server reports in /health, else the per-kind table (older servers)."""
+        kind = self.backend(client)
+        reported = backend_mod.from_health(self._health(client)) if kind == "xllama" else None
+        if reported is not None:
+            return reported
+        return backend_mod.CAPABILITIES.get(kind, frozenset())
+
     def require(self, client: XllamaClient, capability: Capability, command: str) -> None:
         try:
-            backend_mod.require(self.backend(client), capability, command)
+            backend_mod.require_in(
+                self.capabilities(client), self.backend(client), capability, command
+            )
         except XlrError as exc:
             fail(exc)
 
@@ -272,15 +288,22 @@ def ensure_trust(cwd: Path, tools: str, *, assume: bool = False) -> str:
     if home:
         con.print(
             "[yellow]This is your home directory:[/] tools here can see every project and "
-            "dotfile. Prefer starting xlr inside a project folder."
+            "dotfile, so it is never trusted permanently. Run `xlr trust` inside a project."
         )
     con.print(f"Let xlr use tools ([bold]{tools}[/]) in {here}?")
-    answer = typer.prompt("[a]lways / [o]nce / [N]o", default="n", err=True).strip().lower()
-    if answer.startswith("a") and not home:
+    choices = {"o": "once", "n": "no"} if home else {"a": "always", "o": "once", "n": "no"}
+    label = " / ".join(f"[{k}]{v[1:]}" if k != "n" else "[N]o" for k, v in choices.items())
+    while True:
+        answer = typer.prompt(label, default="n", err=True).strip().lower()[:1]
+        if answer in choices:
+            break
+        con.print(f"please answer {', '.join(choices)}")
+    if answer == "a":
         cfgmod.trust_dir(here)
-        con.print(f"trusted: {here}")
+        con.print(f"trusted (saved): {here}")
         return tools
-    if answer.startswith(("a", "o")):
+    if answer == "o":
+        con.print("tools on for this session only")
         return tools
-    con.print("tools off for this session (plain chat). `xlr trust` to change it.")
+    con.print("tools off for this session (plain chat); `xlr trust` to change it")
     return "none"

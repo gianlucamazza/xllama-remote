@@ -59,7 +59,8 @@ Resolution order: `--base-url` → `XLR_BASE_URL` → profile (`--profile`/`-p` 
 
 ```toml
 default_profile = "xbox"
-language = "it"                      # reply language; unset = the model mirrors you (XLR_LANG, --lang, /lang)
+language = "it"                      # always reply in Italian; unset = the model mirrors you;
+                                     # "system" = OS locale (LC_ALL > LC_MESSAGES > LANG). XLR_LANG, --lang, /lang
 
 [profiles.xbox]                      # xllama on the console (backend auto-detected via /health)
 base_url = "http://<console-ip>:11434/v1"

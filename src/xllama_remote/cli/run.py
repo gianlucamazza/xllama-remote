@@ -29,7 +29,7 @@ from xllama_remote.cli.common import (
 from xllama_remote.harness import environment
 from xllama_remote.harness.context import fit, reply_reserve
 from xllama_remote.harness.language import normalize
-from xllama_remote.harness.models import ModelProfile
+from xllama_remote.harness.models import ModelProfile, reply_budget
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.tools import get_tools
 from xllama_remote.harness.turn import chat_messages, offered_tools
@@ -115,6 +115,7 @@ def run(
     warn_language(model, prof, language)
     if tools == "none":
         temp = temperature if temperature is not None else prof.temperature
+        max_tokens = reply_budget(max_tokens, prof)
         _chat(
             st,
             text,
@@ -203,6 +204,7 @@ def _chat(
     added: list[dict[str, Any]] = [user]
     messages = fit(built, n_ctx=n_ctx, reserve=reply_reserve(max_tokens))
     opts: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "temperature": temperature}
+    # max_tokens already went through reply_budget() in run().
     use_stream = fmt == "stream-json" or (
         fmt == "text" and (stream if stream is not None else output.is_tty())
     )
@@ -285,6 +287,7 @@ def launch_repl(
         rs.cwd = cwd.resolve()
         prof = profile_for(chosen)
         rs.n_ctx, rs.max_tools = prof.n_ctx, prof.max_tools
+        rs.max_tokens = reply_budget(rs.max_tokens, prof)
         rs.language = st.cfg().language
         warn_language(chosen, prof, rs.language)
 

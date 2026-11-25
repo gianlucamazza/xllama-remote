@@ -53,6 +53,8 @@ DEFAULTS: dict[str, Any] = {
     "keep_reasoning": False,
 }
 XLLAMA_DEFAULT_N_CTX = catalog.DEFAULT_N_CTX
+# Reasoning models spend tokens thinking before the call or the answer.
+MIN_REASONING_TOKENS = 512
 
 
 @dataclass(frozen=True)
@@ -105,18 +107,23 @@ def from_models_entry(entry: dict[str, Any]) -> dict[str, Any]:
         found["n_ctx"] = n_ctx
     caps = entry.get("capabilities")
     params = entry.get("supported_parameters")
+    tool_keys = {"tools", "tool_use", "trained_for_tool_use", "function_calling"}
+    reasoning_keys = {"reasoning", "thinking", "include_reasoning"}
+    if isinstance(caps, dict):
+        # Explicit booleans (xllama #572, LM Studio): False means "not supported".
+        for target, keys in (("tools", tool_keys), ("reasoning", reasoning_keys)):
+            flags = [v for k, v in caps.items() if k in keys and isinstance(v, bool)]
+            if flags:
+                found[target] = any(flags)
+        return found
     names: set[str] = set()
     if isinstance(caps, list):
         names |= {str(c) for c in caps}
-    elif isinstance(caps, dict):
-        names |= {str(k) for k, v in caps.items() if v}
     if isinstance(params, list):
         names |= {str(p) for p in params}
     if names:
-        found["tools"] = bool(
-            names & {"tools", "tool_use", "trained_for_tool_use", "function_calling"}
-        )
-        found["reasoning"] = bool(names & {"reasoning", "thinking", "include_reasoning"})
+        found["tools"] = bool(names & tool_keys)
+        found["reasoning"] = bool(names & reasoning_keys)
     return found
 
 
@@ -286,3 +293,10 @@ def resolve(
         keep_reasoning=bool(values["keep_reasoning"]),
         sources=sources,
     )
+
+
+def reply_budget(requested: int, profile: ModelProfile | None) -> int:
+    """max_tokens for a request: the same rule on every path (agent, chat, evals)."""
+    if profile is not None and profile.reasoning:
+        return max(requested, MIN_REASONING_TOKENS)
+    return requested
