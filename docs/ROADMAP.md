@@ -11,14 +11,18 @@
 - `xlr repl` with slash commands and agent mode
 - Live contract suite (`tests/live`, gated by `XLR_LIVE_BASE_URL`)
 
+## Done since v0.2
+
+- **Tool use measured per model**: `xlr model eval` (102 cases, BFCL-style categories, `--save`/`--compare`/`--variant`). The system prompt, tool descriptions, environment placement and reply language were tuned from it. lfm25-8b-a1b on the console (1.8.1.1819) passed all 79 cases the suite had then.
+- **Tool selection per turn**: instead of a keyword router (removed), BM25 retrieval (`harness/tool_retrieval.py`) keeps `list_dir`/`read_file` and picks the rest of `max_tools` from name, description and parameters. It only runs when a profile is larger than `max_tools`. On the local LFM2.5-1.2B (llama.cpp, 2026-11-25), retrieval recall is 62/68 on the suite and 17/23 on the `retrieval` cases (12 MCP-style tools). The misses are wording or language mismatches ("meetings" for `list_events`, "scarica" for `fetch`). With `--variant extra-tools`, every case carries those 12 tools; the score was 71/102 without them and 76/102 with them, inside run-to-run noise, so no measurable distraction.
+
 ## Next
 
-1. **Measure tool-calling success per model** on the console with the live suite, and tune the system prompt and tool descriptions from the results.
-2. **Summarising compaction**: `/compact` that asks the model for a "state so far" message, for long REPL sessions.
-3. **Keyword tool selection**: pick ≤3 tools per turn from the task text instead of a fixed profile.
-4. **OS sandbox for `run_shell`** on Linux (bubblewrap, network off).
-5. **MCP client**: MCP tools registered in the same registry, off by default, enabled per server. Their schemas are verbose, so this needs keyword tool selection first to fit in 2048 tokens.
-6. **LAN discovery**: opt-in `xlr discover` probing `/health` on the local /24.
+- **Summarising compaction**: `/compact` that asks the model for a "state so far" message, for long REPL sessions.
+- **OS sandbox for `run_shell`** on Linux (bubblewrap, network off).
+- **MCP client**: MCP tools registered in the same registry, off by default, enabled per server, trimmed per turn by tool retrieval.
+- **LAN discovery**: opt-in `xlr discover` probing `/health` on the local /24.
+- **Semantic tool retrieval**, only if MCP use shows BM25 misses that matter: embeddings from a backend with a separate embedding endpoint. Not on xllama, where embeddings share the single resident session with chat.
 
 ## Asks for the xllama server
 

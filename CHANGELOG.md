@@ -9,12 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Tool retrieval eval: 23 `retrieval` cases (it/en/es/fr/de) whose tool is one of 12 MCP-style `extra_tools`, a `retrieval_recall` metric (expected tool among those offered, apart from the model's call) and `--variant extra-tools` (the 12 tools on every case).
+
 - `language = "system"` (OS locale, opt-in); `config show` prints backend and reply language.
 - xllama `/health` capabilities and `/v1/models` metadata (xllama #572) are used when the server reports them.
 - 12 short-turn irrelevance cases ("ciao", "ok", "grazie"…). On lfm25-8b-a1b (console): 77/79 → 79/79 with the fix below.
 
+### Changed
+
+- BM25 tool retrieval indexes parameter names and descriptions too (as Anthropic's tool search does); ties keep profile order.
+
 ### Fixed
 
+- `xlr model eval --variant` help described it as a label; it selects a harness variant.
 - Trust prompt in the home directory offers only once/no (it used to accept "always" and silently not save it).
 - Reasoning models got too few tokens on the plain chat path (empty replies); one `reply_budget` rule now covers agent, chat and evals.
 - `xlr model eval --compare` counted content-check failures as passes.
