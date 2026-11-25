@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `grep` checks every file it visits: no secrets, no symlinks out of cwd.
+- Protected names match case-insensitively and by prefix (`.env.local`, `.envrc`, `.GIT`).
+- xlr's own config and data directories are never written by tools (no self-granted `allow_shell` or hooks).
+- `deny` rules also match the resolved cwd-relative path (`./x`, absolute paths).
+- `allow_shell` never auto-allows arguments with `/`, `~`, `..` or `$`.
+
+### Fixed
+
+- Resumed agent sessions no longer duplicate a message or lose the system prompt.
+- A doom-loop stop answers every pending tool call; the loop counts consecutive repeats only.
+- The agent never runs a tool it stopped offering; an overflow that cannot shrink is raised at once.
+- REPL/`chat -c` after agent turns send plain history (no tool messages) on the plain path.
+- Stdin is read only for `-` or an empty prompt, so idle stdin never hangs.
+- `pull` fails if the stream ends before `success`; missing tool-call ids are numbered like the server.
+
+
 ### Added
 
 - Commands for every LAN API endpoint: `health`, `pull`, `embed`, `image`, `prefs`, `train status`.

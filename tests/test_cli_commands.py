@@ -41,7 +41,7 @@ def test_chat_reads_stdin_and_prints_json(runner: CliRunner, configured_env: str
         return httpx.Response(200, json=_completion("short"))
 
     respx.post(CHAT_URL).mock(side_effect=_check)
-    result = runner.invoke(app, ["chat", "summarize", "--json"], input="file contents")
+    result = runner.invoke(app, ["chat", "summarize", "-", "--json"], input="file contents")
     assert result.exit_code == 0, cli_output(result)
     data = json.loads(result.stdout)
     assert data["content"] == "short" and data["usage"]["completion_tokens"] == 2
@@ -241,3 +241,33 @@ def test_repl_chat_and_slash_commands() -> None:
     assert [m["content"] for m in sent[2]] == ["fresh"]
     assert state.model == "phi4-mini"
     assert "unknown or incomplete command" in err.getvalue()
+
+
+def test_read_prompt_does_not_touch_stdin_when_words_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    from xllama_remote.cli.common import read_prompt
+
+    class Exploding(io.StringIO):
+        def read(self, *a: object) -> str:  # type: ignore[override]
+            raise AssertionError("stdin must not be read")
+
+    monkeypatch.setattr("sys.stdin", Exploding())
+    assert read_prompt(["hello", "world"]) == "hello\n\nworld"
+    monkeypatch.setattr("sys.stdin", io.StringIO("piped"))
+    assert read_prompt(["ctx:", "-"]) == "ctx:\n\npiped"
+    monkeypatch.setattr("sys.stdin", io.StringIO("only"))
+    assert read_prompt(None) == "only"
+
+
+def test_plain_messages_strip_tool_turns() -> None:
+    from xllama_remote.context import plain_messages
+
+    hist = [
+        {"role": "user", "content": "q"},
+        {"role": "assistant", "content": None, "tool_calls": [{"id": "1"}]},
+        {"role": "tool", "tool_call_id": "1", "content": "r"},
+        {"role": "assistant", "content": "a"},
+    ]
+    assert plain_messages(hist) == [
+        {"role": "user", "content": "q"},
+        {"role": "assistant", "content": "a"},
+    ]

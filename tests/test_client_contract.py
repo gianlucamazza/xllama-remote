@@ -253,3 +253,24 @@ def test_other_endpoints_hit_their_paths() -> None:
         assert client.training_status()["state"] == "idle"
         with pytest.raises(Exception, match="steps"):
             client.image("cat", steps=9)
+
+
+@respx.mock
+def test_pull_without_success_is_an_error() -> None:
+    respx.post(f"{ORIGIN}/api/pull").mock(
+        return_value=httpx.Response(200, content='{"status":"downloading"}\n')
+    )
+    with XllamaClient(BASE_URL) as client, pytest.raises(ApiError, match="before the console"):
+        list(client.pull("lfm25-350m"))
+
+
+def test_missing_ids_count_only_empty_calls() -> None:
+    from xllama_remote.client import parse_tool_calls
+
+    calls = parse_tool_calls(
+        [
+            {"id": "x", "function": {"name": "a", "arguments": "{}"}},
+            {"function": {"name": "b", "arguments": "{}"}},
+        ]
+    )
+    assert [c.id for c in calls] == ["x", "call_1"]

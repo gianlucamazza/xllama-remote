@@ -73,6 +73,10 @@ def grep(args: dict[str, Any], ctx: ToolContext) -> str:
             files.extend(Path(dirpath) / f for f in filenames)
     hits: list[str] = []
     for file in sorted(files):
+        # Each file is checked on its own: the walk must not reach secrets or
+        # follow a symlink out of cwd that the root-path check never saw.
+        if not ctx.permissions.readable(file):
+            continue
         try:
             text = file.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):

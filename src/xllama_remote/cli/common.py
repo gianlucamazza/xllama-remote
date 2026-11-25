@@ -61,15 +61,25 @@ def fail(exc: BaseException) -> NoReturn:
     raise typer.Exit(code=code) from exc
 
 
-def read_prompt(prompt: str | None) -> str:
-    """``-`` or a missing prompt with piped stdin reads stdin; both may combine."""
-    piped = "" if sys.stdin is None or output.is_tty(sys.stdin) else sys.stdin.read()
-    if prompt in (None, "-"):
-        text = piped
-    else:
-        text = f"{prompt}\n\n{piped}" if piped.strip() else prompt
+def read_prompt(parts: list[str] | str | None) -> str:
+    """Join prompt words; a ``-`` word is replaced by stdin.
+
+    With no words, stdin is the prompt (unless it is a terminal). Stdin is
+    never read otherwise, so a script with an open but idle stdin never hangs
+    and a ``while read`` loop keeps its remaining lines.
+    """
+    words = [parts] if isinstance(parts, str) else list(parts or [])
+    wants_stdin = not words or "-" in words
+    piped = ""
+    if wants_stdin:
+        if sys.stdin is None or output.is_tty(sys.stdin):
+            if not words:
+                fail(XlrError("Empty prompt. Pass text, or pipe input and use `-`."))
+        else:
+            piped = sys.stdin.read()
+    text = "\n\n".join(piped if w == "-" else w for w in words) if words else piped
     if not text.strip():
-        fail(XlrError("Empty prompt. Pass text, or pipe input with `-`."))
+        fail(XlrError("Empty prompt. Pass text, or pipe input and use `-`."))
     return text
 
 

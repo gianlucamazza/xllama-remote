@@ -48,7 +48,7 @@ xlr config --set http://<console-ip>:11434/v1
 xlr doctor                                   # config → TCP → /health → models → 1-token chat
 xlr models
 xlr chat "Say hello in one short sentence."  # streams on a terminal
-git diff | xlr chat "Write a commit message for this diff" --no-stream
+git diff | xlr chat "Write a commit message for this diff:" - --no-stream
 xlr agent "Which files in this folder mention TODO?"
 xlr repl
 ```
@@ -68,7 +68,7 @@ Optional harness settings in the same file:
 
 ```toml
 [agent]
-allow_shell = ["git status*", "git diff*", "ls*"]   # run without asking (no ; | & > allowed)
+allow_shell = ["git status", "git diff*", "git log*"]  # no ; | & > $ .. ~ or /abs args
 deny = ["*rm -rf*", "write_file:*.lock"]            # always refused
 
 [[hooks]]
@@ -85,7 +85,7 @@ command = "~/bin/xlr-audit" # exit 2 blocks the call
 | `health` | `GET /health` | Liveness |
 | `doctor` | several | Stops at the first broken layer, with a hint |
 | `models` | `GET /v1/models` | `[active]` marks the loaded model; `--json` adds `n_ctx` and tool support |
-| `chat` | `POST /v1/chat/completions` | Prompt or `-`/stdin; `--stream/--no-stream`; `-c`, `--cid`, `--save`; `--json` |
+| `chat` | `POST /v1/chat/completions` | Prompt words (`-` inserts stdin; no words reads stdin); `--stream/--no-stream`; `-c`, `--cid`, `--save`; `--json` |
 | `agent` | chat + tools | `--tools read/edit/shell/all`, `--cwd`, `--accept-edits`, `--yolo`, `--max-steps` |
 | `repl` | chat (+ tools) | `/help`, `/model`, `/tools`, `/agent on`, `/compact`, `/clear`, `/exit` |
 | `sessions ls/show/rm` | (local) | JSONL under the platform data dir |

@@ -59,7 +59,7 @@ def pull(
                     last = status
     except XlrError as exc:
         fail(exc)
-    output.out().print(f"{model}: {last or 'success'}", markup=False)
+    output.out().print(f"{model}: {last}", markup=False)
 
 
 def embed(
