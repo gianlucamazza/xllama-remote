@@ -1,5 +1,10 @@
 # SPDX-License-Identifier: MIT
-"""Model metadata the LAN API does not expose.
+"""xllama catalogue adapter: model facts the xllama LAN API does not expose yet.
+
+Used by ``harness/models.py`` only when ``backend = xllama``, as one layer
+below user overrides and backend reports. Retire it when xllama's
+``/v1/models`` carries the metadata (gianlucamazza/xllama#566).
+
 
 ``GET /v1/models`` returns only ids. Context sizes and display names come
 from xllama's ``uwp/models/manifest.json``; entries without ``n_ctx`` use
@@ -9,7 +14,7 @@ table in sync when the catalogue changes.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 DEFAULT_N_CTX = 2048
@@ -25,6 +30,8 @@ class CatalogEntry:
     n_ctx: int = DEFAULT_N_CTX
     tools: bool = False  # validated for tool proposals (api-tools-matrix-1231)
     reasoning: bool = False  # emits <think>…</think> before answering
+    languages: tuple[str, ...] | None = None  # from the model card
+    temperature: float | None = None  # model card recommendation
 
 
 CATALOG: dict[str, CatalogEntry] = {
@@ -52,8 +59,15 @@ CATALOG: dict[str, CatalogEntry] = {
     "lfm25-8b-a1b": CatalogEntry("LFM2.5 8B-A1B MoE", "gguf", tools=True, reasoning=True),
 }
 
-# Default agent model: smallest validated tool-capable GGUF that is not the floor.
-DEFAULT_AGENT_MODEL = "lfm25-1.2b-instruct"
+# Model-card facts. LFM2.5: "English, Arabic, Chinese, French, German, Japanese,
+# Korean, Spanish", temperature 0.1 (huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct).
+# Llama 3.2: English, German, French, Italian, Portuguese, Hindi, Spanish, Thai.
+LFM_LANGS = ("en", "ar", "zh", "fr", "de", "ja", "ko", "es")
+LLAMA32_LANGS = ("en", "de", "fr", "it", "pt", "hi", "es", "th")
+for _id, _entry in list(CATALOG.items()):
+    if _id.startswith(("lfm25-", "lfm2-")):
+        CATALOG[_id] = replace(_entry, languages=LFM_LANGS, temperature=0.1)
+CATALOG["llama32-3b"] = replace(CATALOG["llama32-3b"], languages=LLAMA32_LANGS)
 
 
 def entry(model_id: str | None) -> CatalogEntry | None:

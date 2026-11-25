@@ -131,6 +131,8 @@ def map_error_payload(payload: object, *, status_code: int | None = None) -> Xlr
     lowered = message.strip().lower()
     if lowered == "busy" or (status_code == 503 and lowered != "server stopped"):
         return ApiBusyError(BUSY_HINT)
+    if status_code == 429:
+        return ApiBusyError(f"Rate limited by the backend (HTTP 429): {message}")
     if "is not on this console" in lowered:
         detail = message if "xlr models" in message else f"{message}\n{MODEL_MISSING_HINT}"
         return ModelNotFoundError(detail)

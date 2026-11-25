@@ -69,6 +69,7 @@ def image(
     st = state(ctx)
     try:
         with st.client() as client:
+            st.require(client, "image", "xlr image")
             body = client.image(prompt, steps=steps, seed=seed)
     except XlrError as exc:
         fail(exc)
@@ -100,6 +101,7 @@ def prefs(
     ]
     try:
         with st.client() as client:
+            st.require(client, "prefs", "xlr train prefs")
             body = client.preference(label, msgs, preferred_assistant=preferred)
     except XlrError as exc:
         fail(exc)
@@ -115,6 +117,7 @@ def train_status(ctx: typer.Context, as_json: JsonOpt = False) -> None:
     st = state(ctx)
     try:
         with st.client() as client:
+            st.require(client, "train", "xlr train status")
             body = client.training_status()
     except XlrError as exc:
         fail(exc)

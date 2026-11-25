@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.config import ResolvedConfig
-from xllama_remote.api.errors import ApiBusyError, XlrError
+from xllama_remote.api.errors import ApiBusyError, EndpointNotFoundError, XlrError
 
 
 @dataclass(frozen=True)
@@ -60,7 +60,10 @@ def run(
     with client_factory() as client:
         try:
             health = client.health()
-            checks.append(Check("health", health.get("status") == "ok", f"{health}"))
+            service = health.get("service", "?")
+            checks.append(Check("health", health.get("status") == "ok", f"{service}: {health}"))
+        except EndpointNotFoundError:
+            checks.append(Check("health", True, "no /health (not an xllama backend); skipped"))
         except XlrError as exc:
             checks.append(Check("health", False, str(exc), "Base URL host/port may be wrong."))
             return checks
@@ -76,7 +79,7 @@ def run(
                 Check("models", False, "no servable models", "Download one: xlr pull lfm25-350m")
             )
             return checks
-        checks.append(Check("models", True, f"{len(models)} servable, active: {active or 'none'}"))
+        checks.append(Check("models", True, f"{len(models)} listed, active: {active or 'none'}"))
 
         model = cfg.model or active or models[0].id
         start = time.monotonic()

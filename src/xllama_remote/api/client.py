@@ -52,6 +52,7 @@ class ModelInfo:
     owned_by: str | None = None
     created: int | None = None
     active: bool = False
+    raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
 
 @dataclass(frozen=True)
@@ -167,6 +168,7 @@ def parse_model(entry: dict[str, Any]) -> ModelInfo:
         owned_by=_str_or_none(entry.get("owned_by")),
         created=_as_int(entry.get("created")),
         active=entry.get("active") is True,
+        raw=dict(entry),
     )
 
 
@@ -248,6 +250,15 @@ class _ToolCallAssembler:
         return out
 
 
+def _retry_after(response: httpx.Response) -> float:
+    """Seconds from a ``Retry-After`` header (delta-seconds form), else 0."""
+    raw = response.headers.get("retry-after", "")
+    try:
+        return min(float(raw), 60.0)
+    except ValueError:
+        return 0.0
+
+
 def origin_of(base_url: str) -> str:
     """``http://host:port/v1`` → ``http://host:port`` (for ``/health`` and ``/api/*``)."""
     parts = urlsplit(base_url)
@@ -272,14 +283,18 @@ class XllamaClient:
         timeout: httpx.Timeout | None = None,
         transport: httpx.BaseTransport | None = None,
         retry: RetryPolicy | None = None,
+        api_key: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        headers = {"user-agent": f"xlr/{__version__}"}
+        if api_key:
+            headers["authorization"] = f"Bearer {api_key}"
         self.origin = origin_of(self.base_url)
         self.retry = retry or RetryPolicy()
         # read= is the idle gap between chunks, which is what a slow console needs.
         self._client = httpx.Client(
             timeout=timeout or httpx.Timeout(300.0, connect=5.0, write=30.0, pool=5.0),
-            headers={"user-agent": f"xlr/{__version__}"},
+            headers=headers,
             # Never follow redirects: a prompt must not be re-sent to another host.
             follow_redirects=False,
             transport=transport,
@@ -325,10 +340,10 @@ class XllamaClient:
             response.read()
             response.close()
             error = map_response_error(response)
-            if isinstance(error, ApiBusyError):
+            if isinstance(error, ApiBusyError) or response.status_code == 429:
                 delay = next(delays, None)
                 if delay is not None:
-                    self.retry.sleep(delay)
+                    self.retry.sleep(max(delay, _retry_after(response)))
                     continue
             raise error
 
@@ -341,6 +356,13 @@ class XllamaClient:
         finally:
             response.close()
         return parse_json_object(response.text)
+
+    def get_json(self, path: str, *, api: bool = True) -> dict[str, Any]:
+        """GET a JSON object (``api=False`` = relative to the origin, not /v1)."""
+        return self._json("GET", self._url(path, api=api))
+
+    def post_json(self, path: str, body: object, *, api: bool = True) -> dict[str, Any]:
+        return self._json("POST", self._url(path, api=api), body)
 
     # -- discovery -----------------------------------------------------------------
 

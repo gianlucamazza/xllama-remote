@@ -13,6 +13,16 @@ File format (``config.toml`` in the platform config dir)::
     base_url = "http://<console-ip>:11434/v1"
     model = "lfm25-1.2b-instruct"               # optional default model
 
+    [profiles.cloud]                            # any OpenAI-compatible endpoint
+    base_url = "https://openrouter.ai/api/v1"
+    backend = "openai"
+    api_key_env = "OPENROUTER_API_KEY"          # the key itself never goes in this file
+    model = "meta-llama/llama-3.1-8b-instruct"
+
+    [models."meta-llama/llama-3.1-8b-instruct"] # optional per-model overrides
+    n_ctx = 16384
+    max_tools = 6
+
     [agent]                                     # optional harness settings
     allow_shell = ["git status*", "ls*"]
     deny = ["rm -rf*"]
@@ -27,7 +37,7 @@ from __future__ import annotations
 import os
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -41,6 +51,10 @@ APP_NAME = "xlr"
 APP_AUTHOR = "gianlucamazza"
 ENV_BASE_URL = "XLR_BASE_URL"
 ENV_PROFILE = "XLR_PROFILE"
+ENV_BACKEND = "XLR_BACKEND"
+ENV_MODEL = "XLR_MODEL"
+ENV_API_KEY = "XLR_API_KEY"
+BACKENDS = ("auto", "xllama", "openai")
 Source = Literal["flag", "env", "profile", "file"]
 
 MISSING_BASE_URL = (
@@ -59,6 +73,8 @@ class ResolvedConfig:
     config_path: Path
     profile: str | None = None
     model: str | None = None
+    backend: str = "auto"  # "auto" | "xllama" | "openai"
+    api_key: str | None = field(default=None, repr=False)
 
 
 def config_file_path() -> Path:
@@ -131,19 +147,31 @@ def resolve(
             known = ", ".join(sorted(profiles)) or "none"
             raise ConfigError(f"Unknown profile {profile_name!r} (known: {known}).")
         profile = profiles[profile_name]
-    model = profile.get("model") if isinstance(profile.get("model"), str) else None
+    model = env.get(ENV_MODEL) or (
+        profile.get("model") if isinstance(profile.get("model"), str) else None
+    )
+    backend = str(env.get(ENV_BACKEND) or profile.get("backend") or data.get("backend") or "auto")
+    if backend not in BACKENDS:
+        raise ConfigError(f"backend must be one of {', '.join(BACKENDS)} (got {backend!r}).")
+    key_env = profile.get("api_key_env") or data.get("api_key_env")
+    api_key = env.get(ENV_API_KEY) or (env.get(str(key_env)) if key_env else None) or None
+
+    def done(url: str, source: Source) -> ResolvedConfig:
+        return ResolvedConfig(
+            normalize_base_url(url), source, path, profile_name, model, backend, api_key
+        )
 
     if cli_base_url and cli_base_url.strip():
-        return ResolvedConfig(normalize_base_url(cli_base_url), "flag", path, profile_name, model)
+        return done(cli_base_url, "flag")
     env_value = env.get(ENV_BASE_URL, "")
     if env_value.strip():
-        return ResolvedConfig(normalize_base_url(env_value), "env", path, profile_name, model)
+        return done(env_value, "env")
     prof_url = profile.get("base_url")
     if isinstance(prof_url, str) and prof_url.strip():
-        return ResolvedConfig(normalize_base_url(prof_url), "profile", path, profile_name, model)
+        return done(prof_url, "profile")
     file_url = data.get("base_url")
     if isinstance(file_url, str) and file_url.strip():
-        return ResolvedConfig(normalize_base_url(file_url), "file", path, profile_name, model)
+        return done(file_url, "file")
     raise ConfigError(MISSING_BASE_URL)
 
 
@@ -170,6 +198,8 @@ def save_profile(
     *,
     model: str | None = None,
     make_default: bool = False,
+    backend: str | None = None,
+    api_key_env: str | None = None,
     config_path: Path | None = None,
 ) -> Path:
     """Create or replace ``[profiles.<name>]``."""
@@ -180,6 +210,12 @@ def save_profile(
     entry: dict[str, Any] = {"base_url": normalize_base_url(base_url)}
     if model:
         entry["model"] = model
+    if backend:
+        if backend not in BACKENDS:
+            raise ConfigError(f"backend must be one of {', '.join(BACKENDS)}.")
+        entry["backend"] = backend
+    if api_key_env:
+        entry["api_key_env"] = api_key_env
     profiles[name] = entry
     data["profiles"] = profiles
     if make_default:
@@ -222,3 +258,12 @@ def remove_profile(name: str, *, config_path: Path | None = None) -> Path:
     if data.get("default_profile") == name:
         data.pop("default_profile")
     return save_file(data, config_path)
+
+
+def model_overrides(model_id: str | None, *, config_path: Path | None = None) -> dict[str, Any]:
+    """``[models."<id>"]`` table for one model (empty when absent)."""
+    raw = load_file(config_path).get("models")
+    if not isinstance(raw, dict) or not model_id:
+        return {}
+    entry = raw.get(model_id)
+    return entry if isinstance(entry, dict) else {}

@@ -93,7 +93,7 @@ def test_chat_non_stream(runner: CliRunner, configured_env: str) -> None:
         assert body["messages"][1:] == [{"role": "user", "content": "Say hi"}]
         assert body["max_tokens"] == 512
         assert body["stream"] is False
-        assert "model" not in body
+        assert body["model"] == "lfm25-350m"  # always explicit: model-agnostic
         return httpx.Response(200, json=COMPLETION)
 
     respx.post(CHAT_URL).mock(side_effect=_check)

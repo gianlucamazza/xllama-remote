@@ -1,0 +1,288 @@
+# SPDX-License-Identifier: MIT
+"""What the harness knows about a model, from where, for any backend.
+
+Each field of :class:`ModelProfile` is resolved independently, first match
+wins, and its source is recorded:
+
+1. ``override`` — ``[models."<id>"]`` in config.toml;
+2. ``backend`` — what the server reports, preferring the context actually
+   loaded over the trained one: llama.cpp ``/props``, vLLM ``max_model_len``,
+   Ollama ``/api/show``, LM Studio / OpenRouter fields in ``/v1/models``;
+3. ``models.dev`` — the shared open database (cached 24 h; opt out with
+   ``[models] database = false`` or ``XLR_OFFLINE=1``);
+4. ``xllama`` — the xllama catalogue adapter (``api/catalog.py``), only for
+   ``backend = xllama`` until its ``/v1/models`` carries the metadata;
+5. ``default`` — conservative values.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from xllama_remote.api import catalog
+from xllama_remote.api import config as cfgmod
+from xllama_remote.api.client import XllamaClient
+
+MODELS_DEV_URL = "https://models.dev/api.json"
+CACHE_TTL_S = 24 * 3600
+FIELDS = (
+    "n_ctx",
+    "tools",
+    "reasoning",
+    "languages",
+    "max_tools",
+    "temperature",
+    "system_prompt",
+    "keep_reasoning",
+)
+DEFAULTS: dict[str, Any] = {
+    "n_ctx": 4096,
+    "tools": True,
+    "reasoning": False,
+    "languages": None,
+    "max_tools": 6,
+    "temperature": None,
+    "system_prompt": None,
+    "keep_reasoning": False,
+}
+XLLAMA_DEFAULT_N_CTX = catalog.DEFAULT_N_CTX
+
+
+@dataclass(frozen=True)
+class ModelProfile:
+    id: str | None
+    n_ctx: int
+    tools: bool
+    reasoning: bool
+    languages: tuple[str, ...] | None
+    max_tools: int
+    temperature: float | None
+    system_prompt: str | None
+    keep_reasoning: bool
+    sources: dict[str, str] = field(default_factory=dict)
+
+    def covers(self, language: str | None) -> bool | None:
+        """Whether the model lists ``language`` (ISO 639-1); None if unknown."""
+        if not language or self.languages is None:
+            return None
+        return language.lower() in self.languages
+
+    def as_dict(self) -> dict[str, Any]:
+        data = {name: getattr(self, name) for name in ("id", *FIELDS)}
+        data["languages"] = list(self.languages) if self.languages else None
+        data["sources"] = dict(self.sources)
+        return data
+
+
+# -- layer 2: backend probes ---------------------------------------------------
+
+
+def _int(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def from_models_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    """Fields some servers put in their ``/v1/models`` entries."""
+    found: dict[str, Any] = {}
+    raw_meta = entry.get("meta")
+    meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
+    n_ctx = (
+        _int(entry.get("n_ctx"))  # xllama (once exposed)
+        or _int(entry.get("max_model_len"))  # vLLM
+        or _int(entry.get("loaded_context_length"))  # LM Studio
+        or _int(entry.get("context_length"))  # OpenRouter, LM Studio
+        or _int(entry.get("max_context_length"))  # LM Studio v0
+        or _int(meta.get("n_ctx"))
+    )
+    if n_ctx:
+        found["n_ctx"] = n_ctx
+    caps = entry.get("capabilities")
+    params = entry.get("supported_parameters")
+    names: set[str] = set()
+    if isinstance(caps, list):
+        names |= {str(c) for c in caps}
+    elif isinstance(caps, dict):
+        names |= {str(k) for k, v in caps.items() if v}
+    if isinstance(params, list):
+        names |= {str(p) for p in params}
+    if names:
+        found["tools"] = bool(
+            names & {"tools", "tool_use", "trained_for_tool_use", "function_calling"}
+        )
+        found["reasoning"] = bool(names & {"reasoning", "thinking", "include_reasoning"})
+    return found
+
+
+def probe_llamacpp(client: XllamaClient) -> dict[str, Any]:
+    """llama.cpp server: the context actually loaded, from ``/props``."""
+    try:
+        body = client.get_json("props", api=False)
+    except Exception:
+        return {}
+    settings = body.get("default_generation_settings")
+    n_ctx = _int(settings.get("n_ctx")) if isinstance(settings, dict) else None
+    return {"n_ctx": n_ctx} if n_ctx else {}
+
+
+def probe_ollama(client: XllamaClient, model_id: str) -> dict[str, Any]:
+    """Ollama: capabilities from ``/api/show``; context = ``num_ctx`` if set."""
+    try:
+        body = client.post_json("api/show", {"model": model_id}, api=False)
+    except Exception:
+        return {}
+    found: dict[str, Any] = {}
+    caps = body.get("capabilities")
+    if isinstance(caps, list):
+        found["tools"] = "tools" in caps
+        found["reasoning"] = "thinking" in caps
+    params = body.get("parameters")
+    if isinstance(params, str):
+        for line in params.splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] == "num_ctx" and parts[1].isdigit():
+                found["n_ctx"] = int(parts[1])
+    return found
+
+
+# -- layer 3: models.dev -------------------------------------------------------
+
+
+def _cache_path() -> Path:
+    from platformdirs import user_cache_dir
+
+    return Path(user_cache_dir("xlr", "gianlucamazza")) / "models.dev.json"
+
+
+def _offline() -> bool:
+    if os.environ.get("XLR_OFFLINE"):
+        return True
+    section = cfgmod.section("models")
+    return section.get("database") is False
+
+
+def load_models_dev(*, fetch: bool = True) -> dict[str, Any]:
+    """The models.dev database, from the 24 h cache or the network."""
+    path = _cache_path()
+    if path.is_file() and time.time() - path.stat().st_mtime < CACHE_TTL_S:
+        try:
+            data: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+            return data
+        except (OSError, ValueError):
+            pass
+    if not fetch or _offline():
+        return {}
+    try:
+        response = httpx.get(MODELS_DEV_URL, timeout=10.0, follow_redirects=False)
+        response.raise_for_status()
+        data = response.json()
+    except (httpx.HTTPError, ValueError):
+        return {}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return data
+
+
+def from_models_dev(model_id: str, database: dict[str, Any]) -> dict[str, Any]:
+    """Look ``model_id`` up across providers (``org/model`` or bare id)."""
+    wanted = {model_id.lower(), model_id.lower().split("/")[-1]}
+    for provider in database.values():
+        models = provider.get("models") if isinstance(provider, dict) else None
+        if not isinstance(models, dict):
+            continue
+        for key, entry in models.items():
+            if not isinstance(entry, dict) or key.lower() not in wanted:
+                continue
+            found: dict[str, Any] = {}
+            limit = entry.get("limit")
+            if isinstance(limit, dict) and _int(limit.get("context")):
+                found["n_ctx"] = limit["context"]
+            if isinstance(entry.get("tool_call"), bool):
+                found["tools"] = entry["tool_call"]
+            if isinstance(entry.get("reasoning"), bool):
+                found["reasoning"] = entry["reasoning"]
+            return found
+    return {}
+
+
+# -- layer 4: xllama catalogue adapter -----------------------------------------
+
+
+def from_xllama_catalogue(model_id: str) -> dict[str, Any]:
+    entry = catalog.entry(model_id)
+    found: dict[str, Any] = {"n_ctx": catalog.n_ctx(model_id)}
+    if entry is None:
+        return found
+    found.update(tools=entry.tools, reasoning=entry.reasoning)
+    if entry.languages:
+        found["languages"] = entry.languages
+    if entry.temperature is not None:
+        found["temperature"] = entry.temperature
+    return found
+
+
+# -- resolution ----------------------------------------------------------------
+
+
+def resolve(
+    model_id: str | None,
+    *,
+    backend: str,
+    client: XllamaClient | None = None,
+    entry: dict[str, Any] | None = None,
+    overrides: dict[str, Any] | None = None,
+    database: dict[str, Any] | None = None,
+) -> ModelProfile:
+    """Build the profile for ``model_id`` from all layers (see module doc)."""
+    layers: list[tuple[str, dict[str, Any]]] = []
+    layers.append(
+        ("override", dict(overrides if overrides is not None else cfgmod.model_overrides(model_id)))
+    )
+    probed: dict[str, Any] = {}
+    if entry:
+        probed.update(from_models_entry(entry))
+        if client is not None and "meta" in entry:  # llama.cpp server signature
+            probed.update(probe_llamacpp(client))
+        if client is not None and model_id and entry.get("owned_by") in ("library", "ollama"):
+            probed.update(probe_ollama(client, model_id))
+    layers.append(("backend", probed))
+    if model_id and backend != "xllama":
+        db = database if database is not None else load_models_dev()
+        layers.append(("models.dev", from_models_dev(model_id, db)))
+    if model_id and backend == "xllama":
+        layers.append(("xllama", from_xllama_catalogue(model_id)))
+    defaults = dict(DEFAULTS)
+    if backend == "xllama":
+        defaults["n_ctx"] = XLLAMA_DEFAULT_N_CTX
+    layers.append(("default", defaults))
+
+    values: dict[str, Any] = {}
+    sources: dict[str, str] = {}
+    for name in FIELDS:
+        for source, layer in layers:
+            if name in layer and layer[name] is not None:
+                values[name] = layer[name]
+                sources[name] = source
+                break
+        else:
+            values[name] = DEFAULTS[name]
+            sources[name] = "default"
+    languages = values["languages"]
+    return ModelProfile(
+        id=model_id,
+        n_ctx=int(values["n_ctx"]),
+        tools=bool(values["tools"]),
+        reasoning=bool(values["reasoning"]),
+        languages=tuple(str(x).lower() for x in languages) if languages else None,
+        max_tools=int(values["max_tools"]),
+        temperature=float(values["temperature"]) if values["temperature"] is not None else None,
+        system_prompt=values["system_prompt"],
+        keep_reasoning=bool(values["keep_reasoning"]),
+        sources=sources,
+    )
