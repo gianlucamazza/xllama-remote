@@ -26,6 +26,7 @@ File format (``config.toml`` in the platform config dir)::
     [agent]                                     # optional harness settings
     allow_shell = ["git status*", "ls*"]
     sandbox = "auto"                            # run_shell in bubblewrap: auto | bwrap | off
+    sandbox_read = ["~/.local/share/uv"]        # extra read-only paths inside it
     deny = ["rm -rf*"]
 
     [mcp.servers.time]                          # MCP tools (pip extra [mcp]), off by default

@@ -92,6 +92,7 @@ class Permissions:
     ask: Callable[[str], bool] | None = None
     protected_dirs: list[Path] = field(default_factory=_app_dirs)
     sandbox: SandboxMode = "auto"  # how run_shell is confined, see harness/sandbox.py
+    sandbox_read: list[Path] = field(default_factory=list)  # extra read-only paths in it
 
     def __post_init__(self) -> None:
         self.cwd = self.cwd.resolve()

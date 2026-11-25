@@ -135,14 +135,18 @@ def run_shell(args: dict[str, Any], ctx: ToolContext) -> str:
         raise ToolError(str(exc)) from exc
     cmd: str | list[str] = args["command"]
     if confined:
-        cmd = sandbox.command(
-            args["command"],
-            perms.cwd,
-            protected_dirs=perms.protected_dirs,
-            no_write=NO_WRITE_NAMES,
-            no_read=NO_READ_NAMES,
-            exe=sandbox.probe().reason,
-        )
+        try:
+            cmd = sandbox.command(
+                args["command"],
+                perms.cwd,
+                protected_dirs=perms.protected_dirs,
+                no_write=NO_WRITE_NAMES,
+                no_read=NO_READ_NAMES,
+                read_paths=perms.sandbox_read,
+                exe=sandbox.probe().reason,
+            )
+        except sandbox.SandboxRefused as exc:
+            raise ToolError(str(exc)) from exc
     try:
         proc = subprocess.run(
             cmd,

@@ -229,6 +229,7 @@ def permissions(cwd: Path, mode: Mode) -> Permissions:
         deny=deny,
         ask=tty_approver(),
         sandbox=sandbox_mode(),
+        sandbox_read=[Path(p) for p in agent_cfg.get("sandbox_read", []) if isinstance(p, str)],
     )
 
 
