@@ -45,6 +45,7 @@ On the console: open xllama, keep it in the **foreground**, and enable **Setting
 
 ```bash
 xlr config profile add xbox http://<console-ip>:11434 --default
+# or let xlr find it on this network: xlr discover --save
 xlr doctor                       # config → TCP → /health → models → 1-token chat
 xlr                              # interactive REPL (tools: read)
 xlr run "quali file ci sono qui?"
@@ -106,6 +107,7 @@ xllama-only commands (`model pull`, `image`, `train`) say so on other backends.
 | `xlr train status\|prefs` | On-device training snapshot · preference samples |
 | `xlr config show\|set\|use\|profile add\|rm\|ls` | Console address and named profiles |
 | `xlr doctor` · `xlr health` | Step-by-step reachability check · liveness |
+| `xlr discover [--subnet CIDR] [--save]` | Find consoles on this network (`/health` on port 11434; private ranges ≤1024 addresses; opt-in) |
 | `xlr trust [PATH]` | Allow tools in a folder (and its subfolders) without asking |
 
 Global: `--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) while the console is busy, `--no-retry`. Exit codes: `2` usage, `3` unreachable, `4` busy, `5` stream cut off.

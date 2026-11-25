@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Setup and diagnostics: ``config …``, ``doctor``, ``health``."""
+"""Setup and diagnostics: ``config …``, ``doctor``, ``health``, ``discover``."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import Annotated
 import typer
 
 from xllama_remote.api import config as cfgmod
+from xllama_remote.api import discovery
 from xllama_remote.api.errors import EXIT_ERROR, XlrError
 from xllama_remote.cli.common import JsonOpt, fail, state
 from xllama_remote.ui import doctor, output
@@ -27,6 +28,7 @@ SOURCE_LABEL = {
 def register(app: typer.Typer) -> None:
     app.add_typer(config_app, name="config")
     app.command(name="doctor")(doctor_cmd)
+    app.command(name="discover")(discover_cmd)
     app.command()(health)
 
 
@@ -161,3 +163,46 @@ def health(ctx: typer.Context, as_json: JsonOpt = False) -> None:
         output.emit_json(body)
     else:
         output.out().print(f"{body.get('service', '?')}: {body.get('status', '?')}", markup=False)
+
+
+def discover_cmd(
+    subnet: Annotated[
+        str | None, typer.Option("--subnet", help="Private IPv4 range, default: this /24.")
+    ] = None,
+    port: Annotated[int, typer.Option("--port", min=1, max=65535)] = discovery.DEFAULT_PORT,
+    timeout: Annotated[float, typer.Option("--timeout", help="TCP connect timeout (s).")] = 0.5,
+    save: Annotated[
+        bool, typer.Option("--save", help="Save the console as base_url if exactly one is found.")
+    ] = False,
+    as_json: JsonOpt = False,
+) -> None:
+    """Find xllama consoles on the local network (probes /health; private ranges only)."""
+    try:
+        net = discovery.parse_subnet(subnet) if subnet else discovery.local_subnet()
+    except XlrError as exc:
+        fail(exc)
+    con = output.err()
+    con.print(f"scanning {net} port {port}…", markup=False)
+    found = discovery.scan(net, port=port, timeout=timeout)
+    if as_json:
+        output.emit_json([{**c.__dict__, "base_url": c.base_url} for c in found])
+    else:
+        for c in found:
+            version = f" {c.version}" if c.version else ""
+            output.out().print(f"{c.base_url}  {c.service}{version}", markup=False)
+        if not found:
+            con.print(
+                "No console found. Is xllama in the foreground with Settings → LAN API on?",
+                markup=False,
+            )
+    if save:
+        if len(found) != 1:
+            fail(
+                XlrError(
+                    f"--save needs exactly one console, found {len(found)}; use xlr config set URL."
+                )
+            )
+        path = cfgmod.write_base_url(found[0].base_url)
+        con.print(f"saved base_url {found[0].base_url} to {path}", markup=False)
+    if not found:
+        raise typer.Exit(1)
