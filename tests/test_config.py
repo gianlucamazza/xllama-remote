@@ -101,3 +101,42 @@ def test_write_base_url_roundtrip(isolated_config: Path) -> None:
     resolved = resolve_base_url(config_path=path)
     assert resolved.base_url == "http://xbox.invalid:11434/v1"
     assert resolved.source == "file"
+
+
+def test_profile_from_env_and_default(isolated_config: Path) -> None:
+    from xllama_remote.config import resolve, save_profile
+
+    save_profile("a", "http://a.invalid:11434", model="lfm25-350m", config_path=isolated_config)
+    save_profile("b", "http://b.invalid:11434", make_default=True, config_path=isolated_config)
+    assert resolve(config_path=isolated_config, environ={}).base_url.startswith("http://b.")
+    got = resolve(config_path=isolated_config, environ={"XLR_PROFILE": "a"})
+    assert (got.base_url, got.source, got.model) == (
+        "http://a.invalid:11434/v1",
+        "profile",
+        "lfm25-350m",
+    )
+    flag = resolve(FLAG_URL, "a", config_path=isolated_config, environ={})
+    assert flag.source == "flag" and flag.model == "lfm25-350m"
+    with pytest.raises(ConfigError, match="Unknown profile"):
+        resolve(None, "zzz", config_path=isolated_config, environ={})
+
+
+def test_write_base_url_keeps_profiles(isolated_config: Path) -> None:
+    from xllama_remote.config import load_file, save_profile
+
+    save_profile("a", "http://a.invalid:11434", config_path=isolated_config)
+    write_base_url("http://c.invalid:11434", config_path=isolated_config)
+    data = load_file(isolated_config)
+    assert "a" in data["profiles"]
+    assert data["base_url"] == "http://c.invalid:11434/v1"
+
+
+def test_catalog_context_sizes() -> None:
+    from xllama_remote import catalog
+
+    assert catalog.n_ctx("phi4-mini") == 4096
+    assert catalog.n_ctx("embed-nomic-v2-moe") == 512
+    assert catalog.n_ctx("unknown") == 2048
+    assert catalog.n_ctx(None) == 2048
+    assert catalog.tools_validated("lfm25-350m")
+    assert not catalog.tools_validated("phi4-mini")
