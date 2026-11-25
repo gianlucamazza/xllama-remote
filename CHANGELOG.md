@@ -9,9 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- OS sandbox for `run_shell` on Linux (`[agent] sandbox = "auto"|"bwrap"|"off"`, `sandbox_read = [...]`): bubblewrap. Only system directories are visible (read-only). `/tmp`, `/var/tmp`, `/run` and home are empty, so no host sockets are reachable. Writes go only to `--cwd`, where `.git` is read-only and secret stores are masked (symlink targets included). No network, cleared environment. A cwd containing home is refused. `xlr doctor` reports the sandbox.
+- OS sandbox for `run_shell` on Linux (`[agent] sandbox = "auto"|"bwrap"|"off"`, `sandbox_read = [...]`): bubblewrap. Only system directories are visible (read-only). `/tmp`, `/var/tmp`, `/run` and home are empty, so no host sockets are reachable. Writes go only to `--cwd`, where `.git` is read-only and secret stores are masked (symlink targets included). No network, cleared environment. A cwd containing home, or with more than 50 000 entries to check, is refused; so is a `sandbox_read` path that is home, contains it or is a secret store, and secret stores inside read paths are masked. `xlr doctor` reports the sandbox.
 - MCP client (`[mcp]` extra, official SDK): `[mcp.servers.<name>]` with `command` (stdio) or `url` (Streamable HTTP, `bearer_token_env` over https only), `enabled`, `allow`, `tools`, `env`, `timeout_s`. Tools join every profile but `none` and are trimmed per turn by retrieval. New risk `mcp` asks unless allowed, `deny` matches `server.tool`. `xlr mcp ls` (also names `tools`/`allow` entries the server lacks).
-
 - Tool retrieval eval: 23 `retrieval` cases (it/en/es/fr/de) whose tool is one of 12 MCP-style `extra_tools`, a `retrieval_recall` metric (expected tool among those offered, apart from the model's call) and `--variant extra-tools` (the 12 tools on every case).
 
 - `language = "system"` (OS locale, opt-in); `config show` prints backend and reply language.

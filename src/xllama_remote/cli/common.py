@@ -26,7 +26,7 @@ from xllama_remote.harness.agent import Agent, AgentEvent
 from xllama_remote.harness.hooks import HookSpec
 from xllama_remote.harness.language import NAMES
 from xllama_remote.harness.models import ModelProfile
-from xllama_remote.harness.permissions import Mode, Permissions
+from xllama_remote.harness.permissions import NO_READ_NAMES, Mode, Permissions
 from xllama_remote.harness.sandbox import SandboxMode
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.tools import Tool, get_tools
@@ -229,8 +229,18 @@ def permissions(cwd: Path, mode: Mode) -> Permissions:
         deny=deny,
         ask=tty_approver(),
         sandbox=sandbox_mode(),
-        sandbox_read=[Path(p) for p in agent_cfg.get("sandbox_read", []) if isinstance(p, str)],
+        sandbox_read=sandbox_read(agent_cfg.get("sandbox_read", [])),
     )
+
+
+def sandbox_read(raw: object) -> list[Path]:
+    """``[agent] sandbox_read``, checked now so a bad path fails before any command."""
+    if not isinstance(raw, list) or not all(isinstance(p, str) for p in raw):
+        fail(XlrError("[agent] sandbox_read must be a list of paths (strings)."))
+    try:
+        return sandbox.check_read_paths([Path(p) for p in raw], no_read=NO_READ_NAMES)
+    except sandbox.SandboxRefused as exc:
+        fail(XlrError(f"[agent] {exc}"))
 
 
 def note_sandbox(perms: Permissions, tool_list: list[Tool]) -> None:
