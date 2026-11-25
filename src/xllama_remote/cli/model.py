@@ -98,21 +98,21 @@ def pull(
     as_json: Annotated[bool, typer.Option("--json", help="Print NDJSON progress.")] = False,
 ) -> None:
     """Download a catalogue model onto the console, then load it (xllama only)."""
-    fixed = catalog.canonical(model_id)
-    if fixed and fixed != model_id:
-        output.err().print(f"using catalogue id {fixed} (ids are lowercase)", markup=False)
-        model_id = fixed
-    elif fixed is None:
-        close = catalog.suggest(model_id)
-        hint = f" Did you mean: {', '.join(close)}?" if close else ""
-        output.err().print(
-            f"note: {model_id} is not in xlr's copy of the catalogue.{hint}", markup=False
-        )
     last = ""
     st = state(ctx)
     try:
         with st.client() as client:
             st.require(client, "pull", "xlr model pull")
+            fixed = catalog.canonical(model_id)
+            if fixed and fixed != model_id:
+                output.err().print(f"using catalogue id {fixed} (ids are lowercase)", markup=False)
+                model_id = fixed
+            elif fixed is None:
+                close = catalog.suggest(model_id)
+                hint = f" Did you mean: {', '.join(close)}?" if close else ""
+                output.err().print(
+                    f"note: {model_id} is not in xlr's copy of the catalogue.{hint}", markup=False
+                )
             if as_json:
                 for record in client.pull(model_id):
                     output.emit_jsonl(record)

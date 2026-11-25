@@ -161,12 +161,15 @@ def resolve(
     language = env.get(ENV_LANG) or profile.get("language") or data.get("language") or None
 
     def done(url: str, source: Source) -> ResolvedConfig:
+        # A profile's default model belongs to that profile's server: when the
+        # URL comes from --base-url or XLR_BASE_URL, only XLR_MODEL applies.
+        chosen = model if source in ("profile", "file") else env.get(ENV_MODEL)
         return ResolvedConfig(
             normalize_base_url(url),
             source,
             path,
             profile_name,
-            model,
+            chosen,
             backend,
             str(language) if language else None,
             api_key,
