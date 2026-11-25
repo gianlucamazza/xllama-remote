@@ -145,43 +145,55 @@ def _preview(args: dict[str, Any], key: str, limit: int = 400) -> str:
 ALL: list[Tool] = [
     Tool(
         "read_file",
-        "Read a text file. Returns numbered lines.",
+        "Read a text file in the current directory. Pass just the file name or a relative path, "
+        "e.g. notes.txt. Returns numbered lines.",
         _obj(
             ["path"],
-            path=_s("file path"),
-            offset={"type": "integer", "description": "first line"},
+            path=_s("file name or relative path, e.g. notes.txt"),
+            offset={"type": "integer", "description": "first line to read, default 1"},
         ),
         "read",
         read_file,
     ),
     Tool(
         "list_dir",
-        "List a directory.",
-        _obj([], path=_s("directory path, default .")),
+        "List the files in a directory (default: the current directory).",
+        _obj([], path=_s("relative directory, default .")),
         "read",
         list_dir,
     ),
     Tool(
         "grep",
-        "Search files for a regex. Returns path:line: text.",
-        _obj(["pattern"], pattern=_s("regex"), path=_s("file or directory, default .")),
+        "Find which files contain a word or regex, in the current directory. "
+        "Returns path:line: text.",
+        _obj(
+            ["pattern"],
+            pattern=_s("word or regex, e.g. banana"),
+            path=_s("relative file or directory, default ."),
+        ),
         "read",
         grep,
     ),
     Tool(
         "write_file",
-        "Create or overwrite a file with the full content.",
-        _obj(["path", "content"], path=_s("file path"), content=_s("full file content")),
+        "Create a file, or replace a whole file, with the given content. "
+        "Use a relative path, e.g. notes.txt.",
+        _obj(
+            ["path", "content"],
+            path=_s("relative path, e.g. notes.txt"),
+            content=_s("the complete file content"),
+        ),
         "write",
         write_file,
         lambda a: f"write_file {a.get('path')}\n---\n{_preview(a, 'content')}",
     ),
     Tool(
         "edit_file",
-        "Replace one exact, unique text in a file.",
+        "Change a file by replacing one exact piece of its text. Read the file first and "
+        "copy the text exactly.",
         _obj(
             ["path", "old", "new"],
-            path=_s("file path"),
+            path=_s("relative path, e.g. notes.txt"),
             old=_s("exact text to replace"),
             new=_s("replacement"),
         ),
@@ -194,8 +206,8 @@ ALL: list[Tool] = [
     ),
     Tool(
         "run_shell",
-        "Run a shell command in the working directory.",
-        _obj(["command"], command=_s("command line")),
+        "Run a shell command in the current directory and return its output and exit code.",
+        _obj(["command"], command=_s("the command, e.g. git status")),
         "exec",
         run_shell,
         lambda a: f"run_shell: {a.get('command')}",

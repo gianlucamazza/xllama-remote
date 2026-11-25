@@ -128,3 +128,44 @@ def pull(
     except XlrError as exc:
         fail(exc)
     output.out().print(f"{model_id}: {last}", markup=False)
+
+
+@model_app.command("eval")
+def eval_cmd(
+    ctx: typer.Context,
+    model_id: Annotated[str | None, typer.Argument(metavar="[ID]", help="Default: active.")] = None,
+    prompt: Annotated[str, typer.Option("--prompt", help="default or strict.")] = "default",
+    as_json: JsonOpt = False,
+) -> None:
+    """Measure tool-use on this model: 11 fixed cases (IT/EN, with and without history)."""
+    from xllama_remote.harness import evals
+
+    if prompt not in evals.PROMPTS:
+        fail(XlrError(f"--prompt must be one of {', '.join(evals.PROMPTS)}."))
+    st = state(ctx)
+    con = output.err()
+
+    def show(r: evals.CaseResult) -> None:
+        if not as_json:
+            mark = "ok  " if r.ok else "FAIL"
+            got = r.got or "-"
+            con.print(
+                f"{mark} {r.case[:44]:44} expect={r.expect or '-':9} got={got:9} "
+                f"{r.seconds:5.1f}s {r.note}",
+                markup=False,
+            )
+
+    try:
+        with st.client() as client:
+            model = st.model(model_id) or next(
+                (m.id for m in client.list_models() if m.active), None
+            )
+            report = evals.run(client, model, prompt=prompt, on_result=show)
+    except XlrError as exc:
+        fail(exc)
+    if as_json:
+        output.emit_json(report.as_dict())
+    else:
+        output.out().print(
+            f"{model} [{prompt}]: {report.passed}/{len(report.results)} passed", markup=False
+        )

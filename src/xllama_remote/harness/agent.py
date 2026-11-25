@@ -96,7 +96,9 @@ class Agent:
         max_tokens: int = 512,
         n_ctx: int | None = None,
         on_event: Callable[[AgentEvent], None] | None = None,
+        system_prompt: str | None = None,
     ) -> None:
+        self.system_prompt = system_prompt or SYSTEM_PROMPT
         self.client = client
         self.tools = list(tools)
         self.permissions = permissions
@@ -114,7 +116,7 @@ class Agent:
         self.on_event = on_event or (lambda _e: None)
 
     def system_message(self, language: str | None = None) -> Message:
-        text = SYSTEM_PROMPT + instruction(language)
+        text = self.system_prompt + instruction(language)
         return {"role": "system", "content": text}
 
     def _emit(self, kind: EventKind, message: str, **data: Any) -> None:
