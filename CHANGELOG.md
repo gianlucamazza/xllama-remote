@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - OS sandbox for `run_shell` on Linux (`[agent] sandbox = "auto"|"bwrap"|"off"`, `sandbox_read = [...]`): bubblewrap. Only system directories are visible (read-only). `/tmp`, `/var/tmp`, `/run` and home are empty, so no host sockets are reachable. Writes go only to `--cwd`, where `.git` is read-only and secret stores are masked (symlink targets included). No network, cleared environment. A cwd containing home, or with more than 50 000 entries to check, is refused; so is a `sandbox_read` path that is home, contains it or is a secret store, and secret stores inside read paths are masked. `xlr doctor` reports the sandbox.
+- `/compact` asks the model for a summary of older turns (tool results included) and puts it at the start of the latest user message (roles keep alternating; a transcript too long for `n_ctx` is cut from the oldest side, inside a long line if needed; refuses only when nothing fits); `/compact trim` keeps the old mechanical trim. The REPL notes once when the history stops fitting `n_ctx`.
 - Tool retrieval eval: 23 `retrieval` cases (it/en/es/fr/de) whose tool is one of 12 MCP-style `extra_tools`, a `retrieval_recall` metric (expected tool among those offered, apart from the model's call) and `--variant extra-tools` (the 12 tools on every case).
 
 - `language = "system"` (OS locale, opt-in); `config show` prints backend and reply language.
