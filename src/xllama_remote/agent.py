@@ -15,7 +15,6 @@ budget for ``param=messages``).
 from __future__ import annotations
 
 import json
-from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -40,7 +39,7 @@ SYSTEM_PROMPT = (
     "time, with paths relative to the working directory. When you have the "
     "answer, reply in plain text without calling a tool."
 )
-DOOM_REPEATS = 3
+DOOM_REPEATS = 3  # identical consecutive calls
 MAX_REPAIRS = 2
 
 
@@ -57,6 +56,7 @@ class AgentResult:
     steps: int
     stopped: Stopped
     messages: list[Message]
+    new_messages: list[Message] = field(default_factory=list)
 
 
 class Agent:
@@ -93,12 +93,7 @@ class Agent:
 
     def _turn(self, messages: list[Message], tools: list[Tool], n_ctx: int) -> Completion:
         schemas = [t.schema() for t in tools]
-        fitted = fit(
-            messages,
-            n_ctx=n_ctx,
-            reserve=reply_reserve(self.max_tokens),
-            tools=schemas or None,
-        )
+        fitted = self._fitted(messages, tools, n_ctx)
         return self.client.complete(
             fitted,
             model=self.model,
@@ -109,14 +104,28 @@ class Agent:
         )
 
     def run(self, task: str, history: list[Message] | None = None) -> AgentResult:
-        messages = history if history is not None else []
-        if not messages or messages[0].get("role") != "system":
-            messages.insert(0, self.system_message())
-        messages.append({"role": "user", "content": task})
+        """Run one task. ``history`` is not modified; ``result.messages`` is the
+        full transcript and ``result.new_messages`` what this run added (to
+        persist), so a failure mid-run leaves the caller's history intact."""
+        base = list(history or [])
+        added: list[Message] = []
+        if not base or base[0].get("role") != "system":
+            added.append(self.system_message())
+            base.insert(0, added[0])
+        messages = base
 
+        def push(message: Message) -> None:
+            messages.append(message)
+            added.append(message)
+
+        def result(final: str, step: int, stopped: Stopped) -> AgentResult:
+            return AgentResult(final, step, stopped, messages, added)
+
+        push({"role": "user", "content": task})
         tools = list(self.tools)
         n_ctx = self.n_ctx
-        seen: Counter[tuple[str, str]] = Counter()
+        last_key: tuple[str, str] | None = None
+        repeats = 0
         repairs = 0
         ctx_retries = 0
         step = 0
@@ -126,52 +135,75 @@ class Agent:
                 done = self._turn(messages, tools, n_ctx)
             except ContextLengthError as exc:
                 ctx_retries += 1
-                if ctx_retries > 3:
-                    raise
-                if exc.param == "tools" and len(tools) > 1:
+                if exc.param == "tools" and len(tools) > 1 and ctx_retries <= 3:
                     dropped = tools.pop()
                     self._emit(
                         "retry", f"context full: offering fewer tools (dropped {dropped.name})"
                     )
                 else:
-                    n_ctx = int(n_ctx * 0.7)
+                    smaller = int(n_ctx * 0.7)
+                    now = self._fitted(messages, tools, n_ctx)
+                    # Retry only if a tighter budget actually drops something;
+                    # the current exchange is protected and cannot shrink.
+                    if ctx_retries > 3 or self._fitted(messages, tools, smaller) == now:
+                        raise
+                    n_ctx = smaller
                     self._emit("retry", f"context full: compacting history to ~{n_ctx} tokens")
                 step -= 1
                 continue
 
-            messages.append(done.as_message())
+            push(done.as_message())
             if not done.tool_calls:
                 if done.finish_reason == "length":
                     self._emit("warning", "reply hit max_tokens and may be cut off")
                 final = done.content or ""
                 self._emit("final", final)
-                return AgentResult(final, step, "done", messages)
+                return result(final, step, "done")
 
             malformed = False
-            for call in done.tool_calls:
+            for i, call in enumerate(done.tool_calls):
                 key = (call.name, call.arguments)
-                seen[key] += 1
-                if seen[key] >= DOOM_REPEATS:
+                repeats = repeats + 1 if key == last_key else 1
+                last_key = key
+                if repeats >= DOOM_REPEATS:
+                    # Answer every pending call so the transcript stays valid.
+                    for pending in done.tool_calls[i:]:
+                        push(
+                            {
+                                "role": "tool",
+                                "tool_call_id": pending.id,
+                                "content": "skipped: repeated identical call",
+                            }
+                        )
                     msg = f"stopped: the model repeated {call.name} with the same arguments"
                     self._emit("warning", msg)
-                    return AgentResult(msg, step, "doom_loop", messages)
-                content, ok = self._execute(call)
+                    return result(msg, step, "doom_loop")
+                content, ok = self._execute(call, tools)
                 malformed = malformed or not ok
-                messages.append({"role": "tool", "tool_call_id": call.id, "content": content})
+                push({"role": "tool", "tool_call_id": call.id, "content": content})
             if malformed:
                 repairs += 1
                 if repairs > MAX_REPAIRS:
                     msg = "stopped: the model kept producing invalid tool calls"
                     self._emit("warning", msg)
-                    return AgentResult(msg, step, "error", messages)
+                    return result(msg, step, "error")
 
         msg = f"stopped after {self.max_steps} steps without a final answer"
         self._emit("warning", msg)
-        return AgentResult(msg, step, "max_steps", messages)
+        return result(msg, step, "max_steps")
 
-    def _execute(self, call: ToolCall) -> tuple[str, bool]:
-        """Run one call; returns (tool message content, call was well-formed)."""
-        table = {t.name: t for t in self.tools}
+    def _fitted(self, messages: list[Message], tools: list[Tool], n_ctx: int) -> list[Message]:
+        schemas = [t.schema() for t in tools]
+        return fit(
+            messages, n_ctx=n_ctx, reserve=reply_reserve(self.max_tokens), tools=schemas or None
+        )
+
+    def _execute(self, call: ToolCall, offered: list[Tool]) -> tuple[str, bool]:
+        """Run one call; returns (tool message content, call was well-formed).
+
+        Only tools offered in this request may run, even if the model names
+        one that was dropped to save context."""
+        table = {t.name: t for t in offered}
         tool = table.get(call.name)
         if tool is None:
             names = ", ".join(table) or "none"

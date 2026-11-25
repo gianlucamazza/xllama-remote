@@ -12,7 +12,7 @@ from xllama_remote import catalog, doctor, output
 from xllama_remote import config as cfgmod
 from xllama_remote.cli.common import fail, open_session, read_prompt, state
 from xllama_remote.client import Completion, ModelInfo, StreamEvent
-from xllama_remote.context import fit, reply_reserve
+from xllama_remote.context import fit, plain_messages, reply_reserve
 from xllama_remote.errors import EXIT_ERROR, StreamTruncatedError, XlrError
 from xllama_remote.sessions import SessionStore
 
@@ -181,7 +181,9 @@ def _print_stream(events: Any) -> StreamEvent:
 
 def chat(
     ctx: typer.Context,
-    prompt: Annotated[str | None, typer.Argument(help="Prompt text, or - for stdin.")] = None,
+    prompt: Annotated[
+        list[str] | None, typer.Argument(help="Prompt words; - inserts stdin.")
+    ] = None,
     model: Annotated[
         str | None, typer.Option("--model", "-m", help="Catalogue id. Default: profile/console.")
     ] = None,
@@ -205,7 +207,7 @@ def chat(
     session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
     model = st.model(model) or (session.model if session else None)
 
-    history: list[dict[str, Any]] = list(session.messages) if session else []
+    history: list[dict[str, Any]] = plain_messages(session.messages) if session else []
     if system and not (history and history[0].get("role") == "system"):
         history.insert(0, {"role": "system", "content": system})
     user = {"role": "user", "content": text}

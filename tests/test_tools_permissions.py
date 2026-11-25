@@ -114,3 +114,47 @@ def test_pre_tool_hook_exit_2_blocks() -> None:
     assert res.warnings
     assert not run_hooks("pre_tool", {"tool": "read_file"}, [block]).block
     assert HookSpec.parse({"event": "bad", "command": "x"}) is None
+
+
+@pytest.mark.parametrize("name", [".env.local", ".env.production", ".envrc", ".ENV", ".SSH/id_rsa"])
+def test_protected_name_variants(tmp_path: Path, name: str) -> None:
+    p = _perm(tmp_path, mode="yolo")
+    assert not p.check("read_file", "read", {"path": name}).allowed
+    assert not p.check("write_file", "write", {"path": name}).allowed
+    assert not p.check("write_file", "write", {"path": ".Git/hooks/pre-commit"}).allowed
+
+
+def test_xlr_config_dir_is_protected(tmp_path: Path) -> None:
+    conf = tmp_path / "home" / ".config" / "xlr"
+    p = Permissions(cwd=tmp_path, mode="yolo", protected_dirs=[conf.resolve()])
+    decision = p.check("write_file", "write", {"path": "home/.config/xlr/config.toml"})
+    assert not decision.allowed and "xlr's own" in decision.reason
+
+
+def test_deny_matches_resolved_path(tmp_path: Path) -> None:
+    p = _perm(tmp_path, mode="yolo", deny=["secrets/*"])
+    for raw in ["secrets/a", "./secrets/a", str(tmp_path / "secrets" / "a"), "x/../secrets/a"]:
+        assert not p.check("read_file", "read", {"path": raw}).allowed, raw
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    ["ls -la ~/.ssh", "ls $HOME", "ls /etc", "git status ../.."],
+)
+def test_allowlist_rejects_pathlike_args(tmp_path: Path, cmd: str) -> None:
+    p = _perm(tmp_path, allow_shell=["ls*", "git status*"])
+    assert not p.check("run_shell", "exec", {"command": cmd}).allowed
+    assert p.check("run_shell", "exec", {"command": "git status -s"}).allowed
+
+
+def test_grep_skips_secrets_and_symlinks_out_of_cwd(tmp_path: Path) -> None:
+    outside = tmp_path.parent / f"{tmp_path.name}-out"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("TOPSECRET=1\n")
+    (tmp_path / ".env").write_text("API_KEY=hunter2\n")
+    (tmp_path / ".env.local").write_text("DB_PASS=xyz\n")
+    (tmp_path / "link.txt").symlink_to(outside / "secret.txt")
+    (tmp_path / "ok.py").write_text("X=1\n")
+    grep = {t.name: t for t in get_tools("read")}["grep"]
+    out = grep.run({"pattern": "="}, ToolContext(tmp_path, _perm(tmp_path)))
+    assert out == "ok.py:1: X=1"

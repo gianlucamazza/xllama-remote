@@ -150,9 +150,68 @@ def test_context_errors_shrink_tools_then_history(tmp_path: Path) -> None:
 
     respx.post(CHAT_URL).mock(side_effect=handler)
     agent = _agent(tmp_path)
-    result = agent.run("hi")
+    old = [
+        {"role": "user" if i % 2 == 0 else "assistant", "content": f"old {i} " + "w" * 900}
+        for i in range(6)
+    ]
+    result = agent.run("hi", history=old)
     assert result.stopped == "done" and result.steps == 1
     assert len(sent[0]["tools"]) == 3 and len(sent[1]["tools"]) == 2
+    assert len(sent[2]["messages"]) < len(sent[1]["messages"])  # history really shrank
+    assert len(old) == 6  # caller's history untouched
+    assert [m["role"] for m in result.new_messages] == ["system", "user", "assistant"]
+
+
+@respx.mock
+def test_unshrinkable_overflow_raises_instead_of_resending(tmp_path: Path) -> None:
+    import pytest
+
+    from xllama_remote.errors import ContextLengthError
+
+    err = {"message": "prompt too long", "code": "context_length_exceeded", "param": "messages"}
+    route = respx.post(CHAT_URL).mock(return_value=httpx.Response(400, json={"error": err}))
+    with pytest.raises(ContextLengthError):
+        _agent(tmp_path).run("hi")
+    assert route.call_count == 1
+
+
+@respx.mock
+def test_resumed_history_is_not_duplicated(tmp_path: Path) -> None:
+    respx.post(CHAT_URL).mock(return_value=_text("answer"))
+    history = [{"role": "user", "content": "old q"}, {"role": "assistant", "content": "old a"}]
+    result = _agent(tmp_path).run("new q", history=history)
+    assert [m.get("content") for m in result.new_messages][1:] == ["new q", "answer"]
+    assert result.new_messages[0]["role"] == "system"
+
+
+@respx.mock
+def test_doom_loop_is_consecutive_and_answers_pending_calls(tmp_path: Path) -> None:
+    (tmp_path / "f.txt").write_text("x")
+    read = ("read_file", {"path": "f.txt"})
+    ls = ("list_dir", {})
+    seq = [read, ls, read, ls, read]
+    respx.post(CHAT_URL).mock(
+        side_effect=[_call(n, a, f"c{i}") for i, (n, a) in enumerate(seq)] + [_text("done")]
+    )
+    assert _agent(tmp_path).run("alternate").stopped == "done"
+
+    two_calls = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {"id": f"d{i}", "type": "function", "function": {"name": "list_dir", "arguments": "{}"}}
+            for i in range(3)
+        ],
+    }
+    respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(
+            200, json={"choices": [{"message": two_calls, "finish_reason": "tool_calls"}]}
+        )
+    )
+    result = _agent(tmp_path).run("loop")
+    assert result.stopped == "doom_loop"
+    answered = {m["tool_call_id"] for m in result.messages if m["role"] == "tool"}
+    assert answered == {"d0", "d1", "d2"}
 
 
 @respx.mock

@@ -14,7 +14,7 @@ from typing import Any, TextIO
 from xllama_remote import catalog
 from xllama_remote.agent import Agent
 from xllama_remote.client import XllamaClient
-from xllama_remote.context import fit, reply_reserve
+from xllama_remote.context import fit, plain_messages, reply_reserve
 from xllama_remote.errors import XlrError
 from xllama_remote.sessions import Session
 from xllama_remote.tools import PROFILES
@@ -135,14 +135,14 @@ class Repl:
     def _turn(self, line: str) -> None:
         st = self.state
         if st.agent:
-            before = len(st.history)
             result = self.agent_factory(st).run(line, history=st.history)
+            st.history = result.messages
+            self._persist(result.new_messages)
             self._say(result.final)
-            self._persist(st.history[before:])
             return
         user = {"role": "user", "content": line}
         messages = fit(
-            st.history + [user],
+            plain_messages(st.history) + [user],
             n_ctx=catalog.n_ctx(st.model),
             reserve=reply_reserve(st.max_tokens),
         )

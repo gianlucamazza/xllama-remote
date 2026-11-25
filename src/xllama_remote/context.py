@@ -102,6 +102,23 @@ def fit(
     return system + [m for g in protected for m in g]
 
 
+def plain_messages(messages: list[Message]) -> list[Message]:
+    """History for the plain chat path (no ``tools`` in the request).
+
+    The server accepts only system/user/assistant with string content there,
+    so tool results and tool-call-only assistant turns are dropped; an
+    assistant turn that also had text keeps the text.
+    """
+    out: list[Message] = []
+    for m in messages:
+        role = m.get("role")
+        content = m.get("content")
+        if role not in ("system", "user", "assistant") or not isinstance(content, str):
+            continue
+        out.append({"role": role, "content": content})
+    return out
+
+
 def reply_reserve(max_tokens: int) -> int:
     """Mirror the server's reserve: ``max(n_predict, 250) + 1``."""
     return max(max_tokens, 250) + 1

@@ -103,7 +103,7 @@ def _make_agent(
 
 def agent(
     ctx: typer.Context,
-    task: Annotated[str | None, typer.Argument(help="What to do, or - for stdin.")] = None,
+    task: Annotated[list[str] | None, typer.Argument(help="Task words; - inserts stdin.")] = None,
     model: Annotated[str | None, typer.Option("--model", "-m", help="Tool-capable GGUF id.")] = (
         None
     ),
@@ -131,7 +131,6 @@ def agent(
     session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
     model = st.model(model) or (session.model if session else None) or catalog.DEFAULT_AGENT_MODEL
     history = list(session.messages) if session else []
-    before = len(history)
     try:
         with st.client() as client:
             runner = _make_agent(
@@ -149,7 +148,7 @@ def agent(
     except XlrError as exc:
         fail(exc)
     if session:
-        session.extend(result.messages[before:])
+        session.extend(result.new_messages)
     if as_json:
         output.emit_json(
             {

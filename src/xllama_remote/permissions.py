@@ -4,14 +4,20 @@
 Rules are enforced here, in code, never in the prompt: a 350M–3B model is
 easily steered by text inside a tool result. Evaluation order:
 
-1. ``deny`` patterns always win, in every mode;
+1. ``deny`` patterns always win, in every mode. They match the raw argument
+   and, for paths, the resolved cwd-relative path (so ``./x`` and ``/abs/x``
+   cannot dodge a rule written as ``x``);
 2. paths must resolve inside the working directory (symlinks included);
-3. protected paths (``.git``, ``.ssh``, ``.aws``, ``.gnupg``, ``.env``…) are
-   never written, and secret stores are never read, in every mode;
+3. protected paths are never written, and secret stores never read, in every
+   mode. Names match case-insensitively and by prefix (``.env.local``,
+   ``.envrc``, ``.GIT``), and xlr's own config and data directories are
+   protected so the model cannot grant itself shell access through
+   ``allow_shell`` or ``[[hooks]]``;
 4. ``read`` tools are allowed;
 5. ``write`` tools ask, unless mode is ``accept-edits`` or ``yolo``;
-6. ``exec`` tools ask, unless the command matches ``allow_shell`` (and has no
-   shell metacharacters) or mode is ``yolo``.
+6. ``exec`` tools ask, unless the command matches ``allow_shell`` with no
+   shell metacharacters and no path-like argument (``/``, ``~``, ``..``,
+   ``$``), or mode is ``yolo``.
 
 With no interactive approver (``ask=None``: piped stdin, CI) anything that
 would ask is denied, so a non-TTY run can never block or escalate.
@@ -29,9 +35,34 @@ from typing import Any, Literal
 Mode = Literal["default", "accept-edits", "yolo"]
 Risk = Literal["read", "write", "exec"]
 
-NO_WRITE_PARTS = frozenset({".git", ".ssh", ".aws", ".gnupg", ".xlr", ".env", ".netrc"})
-NO_READ_PARTS = frozenset({".ssh", ".aws", ".gnupg", ".env", ".netrc"})
+# Matched case-insensitively against each path component, exactly or as a
+# prefix followed by "." (".env" also covers ".envrc", see _protected).
+NO_WRITE_NAMES = (".git", ".ssh", ".aws", ".gnupg", ".env", ".netrc", ".xlr", ".direnv")
+NO_READ_NAMES = (".ssh", ".aws", ".gnupg", ".env", ".netrc")
 SHELL_META = re.compile(r"[;&|`<>]|\$\(|\n")
+PATHLIKE_ARG = re.compile(r"(^|\s)(/|~)|\.\.|\$")
+
+
+def _protected(parts: tuple[str, ...], names: tuple[str, ...]) -> str | None:
+    for part in parts:
+        low = part.lower()
+        for name in names:
+            if (
+                low == name
+                or low.startswith(name + ".")
+                or (name == ".env" and low.startswith(name))
+            ):
+                return part
+    return None
+
+
+def _app_dirs() -> list[Path]:
+    from platformdirs import user_config_dir, user_data_dir
+
+    return [
+        Path(user_config_dir("xlr", "gianlucamazza")).resolve(),
+        Path(user_data_dir("xlr", "gianlucamazza")).resolve(),
+    ]
 
 
 @dataclass(frozen=True)
@@ -51,6 +82,7 @@ class Permissions:
     allow_shell: list[str] = field(default_factory=list)
     deny: list[str] = field(default_factory=list)
     ask: Callable[[str], bool] | None = None
+    protected_dirs: list[Path] = field(default_factory=_app_dirs)
 
     def __post_init__(self) -> None:
         self.cwd = self.cwd.resolve()
@@ -63,33 +95,56 @@ class Permissions:
             raise PathEscape(f"{raw!r} is outside the working directory")
         return candidate
 
-    def _relative_parts(self, path: Path) -> set[str]:
-        return set(path.relative_to(self.cwd).parts)
+    def relative(self, path: Path) -> str:
+        return path.relative_to(self.cwd).as_posix() or "."
 
-    def _denied_by_pattern(self, tool: str, target: str) -> str | None:
+    def _denied_by_pattern(self, tool: str, *targets: str) -> str | None:
         for pattern in self.deny:
-            if fnmatch.fnmatchcase(target, pattern) or fnmatch.fnmatchcase(
-                f"{tool}:{target}", pattern
-            ):
-                return f"matches deny rule {pattern!r}"
+            for target in targets:
+                if fnmatch.fnmatchcase(target, pattern) or fnmatch.fnmatchcase(
+                    f"{tool}:{target}", pattern
+                ):
+                    return f"matches deny rule {pattern!r}"
         return None
 
-    def check(self, tool: str, risk: Risk, args: dict[str, Any], summary: str = "") -> Decision:
-        target = str(args.get("command") if risk == "exec" else args.get("path", "."))
-        denied = self._denied_by_pattern(tool, target)
-        if denied:
-            return Decision(False, denied)
+    def check_path(self, path: Path, risk: Risk) -> str | None:
+        """Reason a resolved path inside cwd is off-limits, or None."""
+        for root in self.protected_dirs:
+            if path == root or root in path.parents:
+                return "is xlr's own config or data"
+        parts = path.relative_to(self.cwd).parts
+        if risk == "write" and (hit := _protected(parts, NO_WRITE_NAMES)):
+            return f"is a protected path ({hit})"
+        if hit := _protected(parts, NO_READ_NAMES):
+            return f"may hold secrets ({hit})"
+        return None
 
+    def readable(self, path: Path) -> bool:
+        """For tools that walk directories: may this file be read?"""
+        try:
+            resolved = path.resolve()
+            if resolved != self.cwd and self.cwd not in resolved.parents:
+                return False
+        except OSError:
+            return False
+        return self.check_path(resolved, "read") is None
+
+    def check(self, tool: str, risk: Risk, args: dict[str, Any], summary: str = "") -> Decision:
+        raw = str(args.get("command") if risk == "exec" else args.get("path", "."))
+        targets = [raw]
         if risk != "exec":
             try:
                 path = self.resolve_path(args.get("path", "."))
             except PathEscape as exc:
                 return Decision(False, str(exc))
-            parts = self._relative_parts(path)
-            if risk == "write" and parts & NO_WRITE_PARTS:
-                return Decision(False, f"{target!r} is a protected path")
-            if parts & NO_READ_PARTS:
-                return Decision(False, f"{target!r} may hold secrets")
+            targets.append(self.relative(path))
+        denied = self._denied_by_pattern(tool, *targets)
+        if denied:
+            return Decision(False, denied)
+        if risk != "exec":
+            reason = self.check_path(path, risk)
+            if reason:
+                return Decision(False, f"{raw!r} {reason}")
 
         if risk == "read":
             return Decision(True, "read inside the working directory")
@@ -98,14 +153,15 @@ class Permissions:
         if risk == "exec":
             if self.mode == "yolo":
                 return Decision(True, "mode yolo")
-            if not SHELL_META.search(target) and any(
-                fnmatch.fnmatchcase(target, p) for p in self.allow_shell
+            if (
+                not SHELL_META.search(raw)
+                and not PATHLIKE_ARG.search(raw)
+                and any(fnmatch.fnmatchcase(raw, p) for p in self.allow_shell)
             ):
                 return Decision(True, "matches allow_shell")
 
         if self.ask is None:
             return Decision(False, "needs approval, but there is no interactive terminal")
-        prompt = summary or f"{tool} {target}"
-        if self.ask(prompt):
+        if self.ask(summary or f"{tool} {raw}"):
             return Decision(True, "approved by user")
         return Decision(False, "declined by user")

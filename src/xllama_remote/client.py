@@ -174,7 +174,8 @@ def parse_tool_calls(raw: object) -> list[ToolCall]:
     calls: list[ToolCall] = []
     if not isinstance(raw, list):
         return calls
-    for index, item in enumerate(raw, start=1):
+    empty = 0  # the server numbers only calls that lack an id: call_1, call_2, …
+    for item in raw:
         if not isinstance(item, dict):
             continue
         fn = item.get("function") or {}
@@ -184,7 +185,10 @@ def parse_tool_calls(raw: object) -> list[ToolCall]:
         if not isinstance(args, str):
             args = json.dumps(args if args is not None else {})
         call_id = item.get("id") if isinstance(item.get("id"), str) and item.get("id") else None
-        calls.append(ToolCall(id=call_id or f"call_{index}", name=fn["name"], arguments=args))
+        if call_id is None:
+            empty += 1
+            call_id = f"call_{empty}"
+        calls.append(ToolCall(id=call_id, name=fn["name"], arguments=args))
     return calls
 
 
@@ -505,7 +509,12 @@ class XllamaClient:
         """``POST /api/pull``: NDJSON progress records, ending in ``status: success``."""
         response = self._send("POST", self._url("api/pull", api=False), {"model": model})
         try:
-            yield from iter_ndjson(response.iter_lines())
+            finished = False
+            for record in iter_ndjson(response.iter_lines()):
+                finished = finished or record.get("status") == "success"
+                yield record
+            if not finished:
+                raise ApiError("The model download ended before the console reported success.")
         except httpx.HTTPError as exc:
             raise map_httpx_error(exc) from exc
         finally:
