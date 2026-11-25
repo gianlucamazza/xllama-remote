@@ -1,4 +1,9 @@
-"""User-facing errors for the xllama LAN API."""
+# SPDX-License-Identifier: MIT
+"""User-facing errors for the xllama LAN API.
+
+Every error carries an ``exit_code`` so the CLI maps failures to stable,
+scriptable process exit statuses (see ``docs/ARCHITECTURE.md``).
+"""
 
 from __future__ import annotations
 
@@ -9,7 +14,7 @@ import httpx
 UNREACHABLE_HINT = (
     "Cannot reach the xllama LAN API. Keep xllama in the foreground on the "
     "console and enable Settings → LAN API. The listener is opt-in, default "
-    "off, and not a background service."
+    "off, and not a background service. Run `xlr doctor` for a step-by-step check."
 )
 
 BUSY_HINT = (
@@ -20,25 +25,49 @@ BUSY_HINT = (
 
 MODEL_MISSING_HINT = "That model is not on this console. Run `xlr models` to list servable ids."
 
+ENDPOINT_MISSING_HINT = (
+    "The console does not serve this endpoint (HTTP 404). Check that the base URL "
+    "ends in /v1 (e.g. http://<console-ip>:11434/v1) and that xllama is recent enough."
+)
+
+EXIT_OK = 0
+EXIT_ERROR = 1
+EXIT_USAGE = 2
+EXIT_UNREACHABLE = 3
+EXIT_BUSY = 4
+EXIT_TRUNCATED = 5
+
 
 class XlrError(Exception):
     """Base error raised by the xlr client and CLI."""
 
+    exit_code: int = EXIT_ERROR
+
 
 class ConfigError(XlrError):
-    """Base URL is missing or invalid."""
+    """Base URL or profile is missing or invalid."""
+
+    exit_code = EXIT_USAGE
 
 
 class ApiUnreachableError(XlrError):
     """Connection failed: the app is not in the foreground, or the API is off."""
 
+    exit_code = EXIT_UNREACHABLE
+
 
 class ApiBusyError(XlrError):
-    """HTTP 503: the process-wide inference slot is occupied."""
+    """HTTP 503 ``busy``: the process-wide inference slot is occupied."""
+
+    exit_code = EXIT_BUSY
 
 
 class ModelNotFoundError(XlrError):
     """HTTP 404: the requested model is not servable on the console."""
+
+
+class EndpointNotFoundError(XlrError):
+    """HTTP 404 on the route itself: wrong base URL or an older server."""
 
 
 class ApiError(XlrError):
@@ -58,14 +87,31 @@ class ApiError(XlrError):
         self.param = param
 
 
+class ContextLengthError(ApiError):
+    """HTTP 400 ``context_length_exceeded``; ``param`` is ``tools``, ``messages`` or None."""
+
+
+class StreamTruncatedError(XlrError):
+    """The SSE stream ended without ``data: [DONE]``; ``partial`` holds what arrived."""
+
+    exit_code = EXIT_TRUNCATED
+
+    def __init__(self, partial: str = "") -> None:
+        super().__init__(
+            "The console closed the stream before it finished (no [DONE]). "
+            "The reply is incomplete; the app may have left the foreground."
+        )
+        self.partial = partial
+
+
 def _error_fields(payload: object) -> tuple[str, str | None, str | None]:
     if isinstance(payload, dict):
         message = payload.get("message")
         code = payload.get("code")
         param = payload.get("param")
         text = str(message) if message else "request failed"
-        code_s = str(code) if isinstance(code, str) and code else None
-        param_s = str(param) if isinstance(param, str) and param else None
+        code_s = code if isinstance(code, str) and code else None
+        param_s = param if isinstance(param, str) and param else None
         return text, code_s, param_s
     if isinstance(payload, str) and payload:
         return payload, None, None
@@ -73,16 +119,18 @@ def _error_fields(payload: object) -> tuple[str, str | None, str | None]:
 
 
 def map_error_payload(payload: object, *, status_code: int | None = None) -> XlrError:
-    """Map an OpenAI-style `error` object (and optional HTTP status) to an XlrError."""
+    """Map an OpenAI- or Ollama-style ``error`` value (and HTTP status) to an XlrError."""
     message, code, param = _error_fields(payload)
     lowered = message.strip().lower()
-    if status_code == 503 or lowered == "busy":
+    if lowered == "busy" or (status_code == 503 and lowered != "server stopped"):
         return ApiBusyError(BUSY_HINT)
-    if status_code == 404 or "is not on this console" in lowered:
-        detail = message if message != "request failed" else MODEL_MISSING_HINT
-        if "xlr models" not in detail:
-            detail = f"{detail}\n{MODEL_MISSING_HINT}"
+    if "is not on this console" in lowered:
+        detail = message if "xlr models" in message else f"{message}\n{MODEL_MISSING_HINT}"
         return ModelNotFoundError(detail)
+    if status_code == 404:
+        return EndpointNotFoundError(f"{message}\n{ENDPOINT_MISSING_HINT}")
+    if code == "context_length_exceeded" or lowered.startswith("prompt too long"):
+        return ContextLengthError(message, status_code=status_code, code=code, param=param)
     return ApiError(message, status_code=status_code, code=code, param=param)
 
 
@@ -94,19 +142,16 @@ def map_response_error(response: httpx.Response) -> XlrError:
     except ValueError:
         text = response.text.strip() or f"HTTP {response.status_code}"
         return map_error_payload(text, status_code=response.status_code)
-    if isinstance(body, dict) and "error" in body:
-        payload = body["error"]
-    else:
-        payload = body
+    payload = body["error"] if isinstance(body, dict) and "error" in body else body
     return map_error_payload(payload, status_code=response.status_code)
 
 
 def map_httpx_error(exc: BaseException) -> XlrError:
-    """Map transport failures to ApiUnreachableError when the console cannot be reached."""
-    if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
-        return ApiUnreachableError(UNREACHABLE_HINT)
+    """Map transport failures; connect failures become ApiUnreachableError."""
     if isinstance(exc, XlrError):
         return exc
+    if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
+        return ApiUnreachableError(UNREACHABLE_HINT)
     if isinstance(exc, httpx.TimeoutException):
         return ApiError("The request timed out waiting for the console.")
     return ApiError(str(exc) or exc.__class__.__name__)

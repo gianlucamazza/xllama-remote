@@ -1,25 +1,50 @@
-"""Typed HTTP client for the xllama OpenAI-compatible LAN API (`/v1`)."""
+# SPDX-License-Identifier: MIT
+"""Typed HTTP client for the xllama LAN API.
+
+Contract notes (xllama ``docs/api-endpoint.md``):
+
+* Bodies are always sent as bytes with ``Content-Length``; the server answers
+  ``411`` to any ``Transfer-Encoding``.
+* The server is single-slot. ``503 busy`` is retried here with backoff, but
+  only before a reply starts: a started stream is never replayed.
+* A streamed reply must end with ``data: [DONE]``; otherwise
+  :class:`StreamTruncatedError` is raised with the partial text.
+"""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass
+import json
+import random
+import time
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Self
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
 from xllama_remote import __version__
-from xllama_remote.errors import ApiError, XlrError, map_httpx_error, map_response_error
-from xllama_remote.sse import delta_content, iter_sse_data, message_content, parse_json_object
+from xllama_remote.errors import (
+    ApiBusyError,
+    ApiError,
+    StreamTruncatedError,
+    XlrError,
+    map_error_payload,
+    map_httpx_error,
+    map_response_error,
+)
+from xllama_remote.sse import (
+    SseReader,
+    iter_ndjson,
+    parse_json_object,
+)
+
+Message = dict[str, Any]
 
 
 @dataclass(frozen=True)
 class ModelInfo:
-    """One entry from `GET /v1/models`.
-
-    xllama adds a non-standard `active` field only on the currently loaded
-    model. Absent `active` means the model is servable but not resident.
-    """
+    """One entry from ``GET /v1/models``; ``active`` marks the resident model."""
 
     id: str
     object: str = "model"
@@ -29,12 +54,83 @@ class ModelInfo:
 
 
 @dataclass(frozen=True)
+class ToolCall:
+    """One proposed call from ``choices[0].message.tool_calls``."""
+
+    id: str
+    name: str
+    arguments: str
+
+    def as_message_part(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "type": "function",
+            "function": {"name": self.name, "arguments": self.arguments},
+        }
+
+
+@dataclass(frozen=True)
+class Completion:
+    """A whole assistant turn (non-stream, or a finished stream)."""
+
+    content: str | None
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    finish_reason: str | None = None
+    model: str | None = None
+    usage: dict[str, int] = field(default_factory=dict)
+
+    def as_message(self) -> Message:
+        msg: Message = {"role": "assistant", "content": self.content}
+        if self.tool_calls:
+            msg["tool_calls"] = [call.as_message_part() for call in self.tool_calls]
+        return msg
+
+
+@dataclass(frozen=True)
+class StreamEvent:
+    """One piece of a streamed reply. The last event carries finish/usage/tool calls."""
+
+    text: str = ""
+    finish_reason: str | None = None
+    model: str | None = None
+    usage: dict[str, int] = field(default_factory=dict)
+    tool_calls: list[ToolCall] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
 class ChatResult:
-    """Assistant text from a chat completion (streamed or not)."""
+    """Assistant text from a single-prompt chat (kept for the simple API)."""
 
     content: str
     model: str | None = None
     finish_reason: str | None = None
+
+
+@dataclass
+class RetryPolicy:
+    """Backoff for ``503 busy``: 0.25 s doubling to 4 s, with jitter, within ``budget_s``."""
+
+    enabled: bool = True
+    budget_s: float = 30.0
+    initial_s: float = 0.25
+    max_delay_s: float = 4.0
+    sleep: Callable[[float], None] = time.sleep
+    clock: Callable[[], float] = time.monotonic
+    on_retry: Callable[[int, float], None] | None = None
+
+    def delays(self) -> Iterator[float]:
+        if not self.enabled:
+            return
+        start = self.clock()
+        delay = self.initial_s
+        attempt = 0
+        while self.clock() - start + delay <= self.budget_s:
+            attempt += 1
+            jittered = delay * (0.5 + random.random() / 2)
+            if self.on_retry:
+                self.on_retry(attempt, jittered)
+            yield jittered
+            delay = min(delay * 2, self.max_delay_s)
 
 
 def _as_int(value: object) -> int | None:
@@ -47,28 +143,121 @@ def _as_int(value: object) -> int | None:
     return None
 
 
+def _str_or_none(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _usage(payload: dict[str, Any]) -> dict[str, int]:
+    raw = payload.get("usage")
+    if not isinstance(raw, dict):
+        return {}
+    return {k: v for k, v in raw.items() if isinstance(v, int) and not isinstance(v, bool)}
+
+
 def parse_model(entry: dict[str, Any]) -> ModelInfo:
     model_id = entry.get("id")
     if not isinstance(model_id, str) or not model_id:
         msg = "model entry is missing an id"
         raise ValueError(msg)
-    owned_by = entry.get("owned_by")
     obj = entry.get("object")
     return ModelInfo(
         id=model_id,
         object=obj if isinstance(obj, str) else "model",
-        owned_by=owned_by if isinstance(owned_by, str) else None,
+        owned_by=_str_or_none(entry.get("owned_by")),
         created=_as_int(entry.get("created")),
         active=entry.get("active") is True,
     )
 
 
-class XllamaClient:
-    """Synchronous httpx client for xllama's LAN API.
+def parse_tool_calls(raw: object) -> list[ToolCall]:
+    calls: list[ToolCall] = []
+    if not isinstance(raw, list):
+        return calls
+    for index, item in enumerate(raw, start=1):
+        if not isinstance(item, dict):
+            continue
+        fn = item.get("function") or {}
+        if not isinstance(fn, dict) or not isinstance(fn.get("name"), str):
+            continue
+        args = fn.get("arguments")
+        if not isinstance(args, str):
+            args = json.dumps(args if args is not None else {})
+        call_id = item.get("id") if isinstance(item.get("id"), str) and item.get("id") else None
+        calls.append(ToolCall(id=call_id or f"call_{index}", name=fn["name"], arguments=args))
+    return calls
 
-    `base_url` is the OpenAI-compatible root, typically
-    `http://<console-ip>:11434/v1`. Paths are relative so `/v1` is preserved.
-    There is no authentication header: the API is unauthenticated HTTP.
+
+def parse_completion(payload: dict[str, Any]) -> Completion:
+    if "error" in payload:
+        raise map_error_payload(payload["error"])
+    choices = payload.get("choices") or []
+    choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+    message = choice.get("message") or {}
+    if not isinstance(message, dict):
+        message = {}
+    return Completion(
+        content=_str_or_none(message.get("content")),
+        tool_calls=parse_tool_calls(message.get("tool_calls")),
+        finish_reason=_str_or_none(choice.get("finish_reason")),
+        model=_str_or_none(payload.get("model")),
+        usage=_usage(payload),
+    )
+
+
+class _ToolCallAssembler:
+    """Merge indexed ``delta.tool_calls[]`` pieces from SSE chunks."""
+
+    def __init__(self) -> None:
+        self._parts: dict[int, dict[str, str]] = {}
+
+    def add(self, raw: object) -> None:
+        if not isinstance(raw, list):
+            return
+        for pos, item in enumerate(raw):
+            if not isinstance(item, dict):
+                continue
+            index = _as_int(item.get("index"))
+            slot = self._parts.setdefault(pos if index is None else index, {})
+            if isinstance(item.get("id"), str):
+                slot["id"] = item["id"]
+            fn = item.get("function") or {}
+            if isinstance(fn, dict):
+                if isinstance(fn.get("name"), str):
+                    slot["name"] = slot.get("name", "") + fn["name"]
+                if isinstance(fn.get("arguments"), str):
+                    slot["arguments"] = slot.get("arguments", "") + fn["arguments"]
+
+    def calls(self) -> list[ToolCall]:
+        out: list[ToolCall] = []
+        for n, index in enumerate(sorted(self._parts), start=1):
+            slot = self._parts[index]
+            if "name" not in slot:
+                continue
+            out.append(
+                ToolCall(
+                    id=slot.get("id") or f"call_{n}",
+                    name=slot["name"],
+                    arguments=slot.get("arguments", "{}"),
+                )
+            )
+        return out
+
+
+def origin_of(base_url: str) -> str:
+    """``http://host:port/v1`` → ``http://host:port`` (for ``/health`` and ``/api/*``)."""
+    parts = urlsplit(base_url)
+    path = parts.path.rstrip("/")
+    if path.endswith("/v1"):
+        path = path[: -len("/v1")]
+    return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
+
+
+class XllamaClient:
+    """Synchronous client for xllama's LAN API.
+
+    ``base_url`` is the OpenAI-compatible root, typically
+    ``http://<console-ip>:11434/v1``. There is no authentication header:
+    the API is unauthenticated HTTP on a trusted LAN.
     """
 
     def __init__(
@@ -77,10 +266,13 @@ class XllamaClient:
         *,
         timeout: httpx.Timeout | None = None,
         transport: httpx.BaseTransport | None = None,
+        retry: RetryPolicy | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        self.origin = origin_of(self.base_url)
+        self.retry = retry or RetryPolicy()
+        # read= is the idle gap between chunks, which is what a slow console needs.
         self._client = httpx.Client(
-            base_url=self.base_url,
             timeout=timeout or httpx.Timeout(300.0, connect=5.0, write=30.0, pool=5.0),
             headers={"user-agent": f"xlr/{__version__}"},
             follow_redirects=True,
@@ -96,32 +288,170 @@ class XllamaClient:
     def __exit__(self, *args: object) -> None:
         self.close()
 
-    def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    # -- transport -----------------------------------------------------------------
+
+    def _url(self, path: str, *, api: bool = True) -> str:
+        root = self.base_url if api else self.origin
+        return f"{root}/{path.lstrip('/')}"
+
+    def _build(self, method: str, url: str, body: object | None) -> httpx.Request:
+        headers = {"accept": "application/json, text/event-stream, application/x-ndjson"}
+        content: bytes | None = None
+        if body is not None:
+            content = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            headers["content-type"] = "application/json"
+        return self._client.build_request(method, url, content=content, headers=headers)
+
+    def _send(self, method: str, url: str, body: object | None = None) -> httpx.Response:
+        """Send with busy-retry; the response is opened in streaming mode."""
+        delays = self.retry.delays()
+        while True:
+            request = self._build(method, url, body)
+            try:
+                response = self._client.send(request, stream=True)
+            except httpx.HTTPError as exc:
+                raise map_httpx_error(exc) from exc
+            if not response.is_error:
+                return response
+            response.read()
+            response.close()
+            error = map_response_error(response)
+            if isinstance(error, ApiBusyError):
+                delay = next(delays, None)
+                if delay is not None:
+                    self.retry.sleep(delay)
+                    continue
+            raise error
+
+    def _json(self, method: str, url: str, body: object | None = None) -> dict[str, Any]:
+        response = self._send(method, url, body)
         try:
-            response = self._client.request(method, path, **kwargs)
+            response.read()
         except httpx.HTTPError as exc:
             raise map_httpx_error(exc) from exc
-        if response.is_error:
-            raise map_response_error(response)
-        return response
+        finally:
+            response.close()
+        return parse_json_object(response.text)
+
+    # -- discovery -----------------------------------------------------------------
+
+    def health(self) -> dict[str, Any]:
+        """``GET /health`` → ``{"status": "ok", "service": "xllama"}``."""
+        return self._json("GET", self._url("health", api=False))
 
     def list_models(self) -> list[ModelInfo]:
-        """GET /v1/models — every servable on-device model."""
-        response = self._request("GET", "models")
-        try:
-            body = response.json()
-        except ValueError as exc:
-            raise map_response_error(response) from exc
-        if not isinstance(body, dict):
-            raise ApiError("GET /v1/models did not return a JSON object.")
+        """``GET /v1/models``: every servable on-device model."""
+        body = self._json("GET", self._url("models"))
         data = body.get("data") or []
         if not isinstance(data, list):
             raise ApiError("GET /v1/models is missing a data array.")
-        models: list[ModelInfo] = []
-        for entry in data:
-            if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"]:
-                models.append(parse_model(entry))
-        return models
+        return [
+            parse_model(entry)
+            for entry in data
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"]
+        ]
+
+    # -- chat ----------------------------------------------------------------------
+
+    @staticmethod
+    def chat_body(
+        messages: Sequence[Message],
+        *,
+        stream: bool,
+        model: str | None = None,
+        max_tokens: int | None = 512,
+        temperature: float | None = None,
+        top_p: float | None = None,
+        seed: int | None = None,
+        stop: list[str] | None = None,
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str | dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"messages": list(messages), "stream": stream}
+        optional: dict[str, Any] = {
+            "model": model or None,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "top_p": top_p,
+            "seed": seed,
+            "stop": stop or None,
+            "tools": tools or None,
+            "tool_choice": tool_choice if tools else None,
+        }
+        body.update({k: v for k, v in optional.items() if v is not None})
+        return body
+
+    def complete(self, messages: Sequence[Message], **options: Any) -> Completion:
+        """``POST /v1/chat/completions`` without streaming."""
+        body = self.chat_body(messages, stream=False, **options)
+        return parse_completion(self._json("POST", self._url("chat/completions"), body))
+
+    def stream(self, messages: Sequence[Message], **options: Any) -> Iterator[StreamEvent]:
+        """``POST /v1/chat/completions`` with ``stream: true``.
+
+        The parser is chosen from Content-Type: xllama 1.7.0.0 answers a streamed
+        tool proposal with one JSON completion; 1.8.0.0 with SSE after parsing.
+        """
+        body = self.chat_body(messages, stream=True, **options)
+        response = self._send("POST", self._url("chat/completions"), body)
+        try:
+            ctype = response.headers.get("content-type", "").split(";")[0].strip().lower()
+            if ctype != "text/event-stream":
+                response.read()
+                done = parse_completion(parse_json_object(response.text))
+                yield StreamEvent(
+                    text=done.content or "",
+                    finish_reason=done.finish_reason,
+                    model=done.model,
+                    usage=done.usage,
+                    tool_calls=done.tool_calls,
+                )
+                return
+            yield from self._iter_sse(response)
+        except httpx.HTTPError as exc:
+            raise map_httpx_error(exc) from exc
+        finally:
+            response.close()
+
+    def _iter_sse(self, response: httpx.Response) -> Iterator[StreamEvent]:
+        reader = SseReader(response.iter_lines())
+        calls = _ToolCallAssembler()
+        partial: list[str] = []
+        finish: str | None = None
+        model: str | None = None
+        usage: dict[str, int] = {}
+        try:
+            for data in reader:
+                payload = parse_json_object(data)
+                if "error" in payload:
+                    raise map_error_payload(payload["error"])
+                model = _str_or_none(payload.get("model")) or model
+                usage = _usage(payload) or usage
+                choices = payload.get("choices") or []
+                choice = choices[0] if choices and isinstance(choices[0], dict) else {}
+                delta = choice.get("delta") or {}
+                if isinstance(delta, dict):
+                    calls.add(delta.get("tool_calls"))
+                    text = delta.get("content")
+                    if isinstance(text, str) and text:
+                        partial.append(text)
+                        yield StreamEvent(text=text, model=model)
+                finish = _str_or_none(choice.get("finish_reason")) or finish
+        except (httpx.RemoteProtocolError, httpx.ReadError) as exc:
+            raise StreamTruncatedError("".join(partial)) from exc
+        if not reader.done:
+            raise StreamTruncatedError("".join(partial))
+        yield StreamEvent(finish_reason=finish, model=model, usage=usage, tool_calls=calls.calls())
+
+    # Simple single-prompt wrappers (scaffold API).
+
+    @staticmethod
+    def _prompt_messages(prompt: str, system: str | None) -> list[Message]:
+        messages: list[Message] = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+        return messages
 
     def chat(
         self,
@@ -133,38 +463,21 @@ class XllamaClient:
         system: str | None = None,
         stream: bool = False,
     ) -> ChatResult:
-        """POST /v1/chat/completions. Collect streamed deltas into one result."""
-        if stream:
-            pieces: list[str] = []
-            last_model: str | None = None
-            last_finish: str | None = None
-            for event in self.iter_chat(
-                prompt,
-                model=model,
-                max_tokens=max_tokens,
-                temperature=temperature,
-                system=system,
-            ):
-                pieces.append(event.content)
-                last_model = event.model or last_model
-                last_finish = event.finish_reason or last_finish
-            return ChatResult("".join(pieces), model=last_model, finish_reason=last_finish)
-
-        payload = self._chat_body(
-            prompt,
-            model=model,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            system=system,
-            stream=False,
-        )
-        response = self._request("POST", "chat/completions", json=payload)
-        body = parse_json_object(response.text)
-        return ChatResult(
-            message_content(body),
-            model=body.get("model") if isinstance(body.get("model"), str) else None,
-            finish_reason=_finish_reason(body),
-        )
+        messages = self._prompt_messages(prompt, system)
+        opts: dict[str, Any] = {
+            "model": model,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+        }
+        if not stream:
+            done = self.complete(messages, **opts)
+            return ChatResult(done.content or "", done.model, done.finish_reason)
+        pieces: list[str] = []
+        last = StreamEvent()
+        for event in self.stream(messages, **opts):
+            pieces.append(event.text)
+            last = event
+        return ChatResult("".join(pieces), last.model, last.finish_reason)
 
     def iter_chat(
         self,
@@ -175,90 +488,62 @@ class XllamaClient:
         temperature: float | None = None,
         system: str | None = None,
     ) -> Iterator[ChatResult]:
-        """Yield text pieces from a streamed completion.
+        messages = self._prompt_messages(prompt, system)
+        opts = {"model": model, "max_tokens": max_tokens, "temperature": temperature}
+        for event in self.stream(messages, **opts):
+            if event.text or event.finish_reason:
+                yield ChatResult(event.text, event.model, event.finish_reason)
 
-        Parser selection keys off Content-Type, matching xllama 1.7.0.0 vs
-        1.8.0.0 streamed tool-proposal behaviour: `text/event-stream` is SSE
-        `chat.completion.chunk` frames until `data: [DONE]`; a JSON body is
-        treated as a single `chat.completion`.
-        """
-        payload = self._chat_body(
-            prompt,
-            model=model,
-            max_tokens=max_tokens,
-            temperature=temperature,
-            system=system,
-            stream=True,
-        )
+    # -- other endpoints -----------------------------------------------------------
+
+    def pull(self, model: str) -> Iterator[dict[str, Any]]:
+        """``POST /api/pull``: NDJSON progress records, ending in ``status: success``."""
+        response = self._send("POST", self._url("api/pull", api=False), {"model": model})
         try:
-            with self._client.stream("POST", "chat/completions", json=payload) as response:
-                if response.is_error:
-                    # Read the body so JSON error mapping can see it.
-                    response.read()
-                    raise map_response_error(response)
-                yield from self._iter_stream_body(response)
-        except XlrError:
-            raise
+            yield from iter_ndjson(response.iter_lines())
         except httpx.HTTPError as exc:
             raise map_httpx_error(exc) from exc
+        finally:
+            response.close()
 
-    def _iter_stream_body(self, response: httpx.Response) -> Iterator[ChatResult]:
-        content_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
-        if content_type == "text/event-stream":
-            yield from self._iter_sse(response)
-            return
-        # xllama 1.7.0.0 returned one JSON completion for streamed tool proposals.
-        body = parse_json_object(response.read().decode("utf-8"))
-        text = message_content(body)
-        if text:
-            yield ChatResult(
-                text,
-                model=body.get("model") if isinstance(body.get("model"), str) else None,
-                finish_reason=_finish_reason(body),
-            )
-
-    def _iter_sse(self, response: httpx.Response) -> Iterator[ChatResult]:
-        for data in iter_sse_data(response.iter_lines()):
-            payload = parse_json_object(data)
-            text = delta_content(payload)
-            choices = payload.get("choices") or []
-            finish = None
-            if choices and isinstance(choices[0], dict):
-                raw_finish = choices[0].get("finish_reason")
-                finish = raw_finish if isinstance(raw_finish, str) else None
-            model = payload.get("model") if isinstance(payload.get("model"), str) else None
-            if text or finish:
-                yield ChatResult(text, model=model, finish_reason=finish)
-
-    def _chat_body(
+    def embed(
         self,
-        prompt: str,
+        inputs: str | list[str],
         *,
-        model: str | None,
-        max_tokens: int,
-        temperature: float | None,
-        system: str | None,
-        stream: bool,
+        model: str | None = None,
+        dimensions: int | None = None,
+        encoding_format: str = "float",
     ) -> dict[str, Any]:
-        messages: list[dict[str, str]] = []
-        if system:
-            messages.append({"role": "system", "content": system})
-        messages.append({"role": "user", "content": prompt})
-        body: dict[str, Any] = {
-            "messages": messages,
-            "max_tokens": max_tokens,
-            "stream": stream,
-        }
+        """``POST /v1/embeddings`` (OpenAI shape)."""
+        body: dict[str, Any] = {"input": inputs, "encoding_format": encoding_format}
         if model:
             body["model"] = model
-        if temperature is not None:
-            body["temperature"] = temperature
-        return body
+        if dimensions:
+            body["dimensions"] = dimensions
+        return self._json("POST", self._url("embeddings"), body)
 
+    def image(self, prompt: str, *, steps: int = 1, seed: int | None = None) -> dict[str, Any]:
+        """``POST /v1/images/generations`` (SD-Turbo, ``steps`` 1–4)."""
+        if not 1 <= steps <= 4:
+            raise XlrError("steps must be between 1 and 4.")
+        body: dict[str, Any] = {"prompt": prompt, "steps": steps}
+        if seed is not None:
+            body["seed"] = seed
+        return self._json("POST", self._url("images/generations"), body)
 
-def _finish_reason(payload: dict[str, Any]) -> str | None:
-    choices = payload.get("choices") or []
-    if not choices or not isinstance(choices[0], dict):
-        return None
-    raw = choices[0].get("finish_reason")
-    return raw if isinstance(raw, str) else None
+    def preference(
+        self,
+        label: str,
+        messages: Sequence[Message],
+        *,
+        preferred_assistant: str | None = None,
+    ) -> dict[str, Any]:
+        """``POST /v1/preferences``: label ∈ like|dislike|correction|implicit."""
+        body: dict[str, Any] = {"label": label, "messages": list(messages)}
+        if preferred_assistant:
+            body["preferred_assistant"] = preferred_assistant
+        return self._json("POST", self._url("preferences"), body)
+
+    def training_status(self) -> dict[str, Any]:
+        """``GET /v1/training/status``: read-only snapshot."""
+        return self._json("GET", self._url("training/status"))

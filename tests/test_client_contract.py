@@ -1,0 +1,255 @@
+# SPDX-License-Identifier: MIT
+"""Client contract: 404 kinds, truncated streams, busy retry, framing, endpoints."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+import respx
+
+from tests.conftest import BASE_URL
+from xllama_remote.client import RetryPolicy, XllamaClient
+from xllama_remote.errors import (
+    ApiBusyError,
+    ApiError,
+    ContextLengthError,
+    EndpointNotFoundError,
+    ModelNotFoundError,
+    StreamTruncatedError,
+)
+
+ORIGIN = "http://xbox.invalid:11434"
+CHAT_URL = f"{BASE_URL}/chat/completions"
+BUSY = {"error": {"message": "busy", "type": "xllama_error"}}
+USER = [{"role": "user", "content": "hi"}]
+
+
+def _no_sleep_policy(enabled: bool = True) -> RetryPolicy:
+    clock = iter(float(i) for i in range(1000))
+    return RetryPolicy(enabled=enabled, sleep=lambda _s: None, clock=lambda: next(clock))
+
+
+def _chunk(delta: dict[str, object], finish: str | None = None) -> str:
+    choice: dict[str, object] = {"index": 0, "delta": delta}
+    if finish:
+        choice["finish_reason"] = finish
+    return "data: " + json.dumps({"object": "chat.completion.chunk", "choices": [choice]}) + "\n\n"
+
+
+def _sse(*frames: str) -> httpx.Response:
+    return httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, content="".join(frames)
+    )
+
+
+@respx.mock
+def test_route_404_is_endpoint_not_found_not_missing_model() -> None:
+    respx.get(f"{BASE_URL}/models").mock(
+        return_value=httpx.Response(404, json={"error": {"message": "no such endpoint"}})
+    )
+    with XllamaClient(BASE_URL) as client, pytest.raises(EndpointNotFoundError, match="/v1"):
+        client.list_models()
+
+
+@respx.mock
+def test_model_404_is_model_not_found() -> None:
+    body = {"error": {"message": "model 'x' is not on this console; see GET /v1/models"}}
+    respx.post(CHAT_URL).mock(return_value=httpx.Response(404, json=body))
+    with XllamaClient(BASE_URL) as client, pytest.raises(ModelNotFoundError):
+        client.complete(USER, model="x")
+
+
+@respx.mock
+def test_context_length_error_carries_param() -> None:
+    body = {
+        "error": {
+            "message": "prompt too long: the request needs 3000 tokens plus 512 for the reply",
+            "type": "xllama_error",
+            "code": "context_length_exceeded",
+            "param": "tools",
+        }
+    }
+    respx.post(CHAT_URL).mock(return_value=httpx.Response(400, json=body))
+    with XllamaClient(BASE_URL) as client, pytest.raises(ContextLengthError) as exc:
+        client.complete(USER)
+    assert exc.value.param == "tools"
+
+
+@respx.mock
+def test_stream_without_done_is_truncated_with_partial() -> None:
+    respx.post(CHAT_URL).mock(return_value=_sse(_chunk({"content": "Hel"})))
+    with XllamaClient(BASE_URL) as client, pytest.raises(StreamTruncatedError) as exc:
+        list(client.stream(USER))
+    assert exc.value.partial == "Hel"
+    assert exc.value.exit_code == 5
+
+
+@respx.mock
+def test_stream_final_event_has_finish_and_usage() -> None:
+    final = "data: " + json.dumps(
+        {
+            "choices": [{"index": 0, "delta": {}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 8},
+        }
+    )
+    respx.post(CHAT_URL).mock(
+        return_value=_sse(_chunk({"content": "ab"}), final + "\n\n", "data: [DONE]\n\n")
+    )
+    with XllamaClient(BASE_URL) as client:
+        events = list(client.stream(USER))
+    assert "".join(e.text for e in events) == "ab"
+    assert events[-1].finish_reason == "length"
+    assert events[-1].usage["completion_tokens"] == 8
+
+
+@respx.mock
+def test_stream_assembles_indexed_tool_call_deltas() -> None:
+    respx.post(CHAT_URL).mock(
+        return_value=_sse(
+            _chunk(
+                {
+                    "tool_calls": [
+                        {
+                            "index": 0,
+                            "id": "call_9",
+                            "type": "function",
+                            "function": {"name": "get_weather", "arguments": '{"city":'},
+                        }
+                    ]
+                }
+            ),
+            _chunk({"tool_calls": [{"index": 0, "function": {"arguments": '"Paris"}'}}]}),
+            _chunk({}, finish="tool_calls"),
+            "data: [DONE]\n\n",
+        )
+    )
+    with XllamaClient(BASE_URL) as client:
+        last = list(client.stream(USER))[-1]
+    assert last.finish_reason == "tool_calls"
+    assert [(c.id, c.name, c.arguments) for c in last.tool_calls] == [
+        ("call_9", "get_weather", '{"city":"Paris"}')
+    ]
+
+
+@respx.mock
+def test_busy_is_retried_then_succeeds() -> None:
+    ok = {"choices": [{"message": {"role": "assistant", "content": "yo"}, "finish_reason": "stop"}]}
+    route = respx.post(CHAT_URL).mock(
+        side_effect=[
+            httpx.Response(503, json=BUSY),
+            httpx.Response(503, json=BUSY),
+            httpx.Response(200, json=ok),
+        ]
+    )
+    with XllamaClient(BASE_URL, retry=_no_sleep_policy()) as client:
+        assert client.complete(USER).content == "yo"
+    assert route.call_count == 3
+
+
+@respx.mock
+def test_busy_without_retry_fails_once() -> None:
+    route = respx.post(CHAT_URL).mock(return_value=httpx.Response(503, json=BUSY))
+    with (
+        XllamaClient(BASE_URL, retry=_no_sleep_policy(enabled=False)) as client,
+        pytest.raises(ApiBusyError) as exc,
+    ):
+        client.complete(USER)
+    assert route.call_count == 1
+    assert exc.value.exit_code == 4
+
+
+@respx.mock
+def test_request_has_content_length_and_no_transfer_encoding() -> None:
+    seen: dict[str, str] = {}
+
+    def _check(request: httpx.Request) -> httpx.Response:
+        seen.update(request.headers)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "k"}}]})
+
+    respx.post(CHAT_URL).mock(side_effect=_check)
+    with XllamaClient(BASE_URL) as client:
+        client.complete(USER, tools=[{"type": "function", "function": {"name": "f"}}])
+    assert int(seen["content-length"]) > 0
+    assert "transfer-encoding" not in seen
+
+
+@respx.mock
+def test_complete_parses_tool_calls_and_fills_missing_ids() -> None:
+    body = {
+        "choices": [
+            {
+                "message": {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {"type": "function", "function": {"name": "ls", "arguments": "{}"}}
+                    ],
+                },
+                "finish_reason": "tool_calls",
+            }
+        ]
+    }
+
+    def _check(request: httpx.Request) -> httpx.Response:
+        sent = json.loads(request.content)
+        assert sent["tool_choice"] == "auto"
+        assert sent["tools"][0]["function"]["name"] == "ls"
+        return httpx.Response(200, json=body)
+
+    respx.post(CHAT_URL).mock(side_effect=_check)
+    with XllamaClient(BASE_URL) as client:
+        done = client.complete(
+            USER, tools=[{"type": "function", "function": {"name": "ls"}}], tool_choice="auto"
+        )
+    assert done.content is None
+    assert done.tool_calls[0].id == "call_1"
+    assert done.as_message()["tool_calls"][0]["function"]["name"] == "ls"
+
+
+@respx.mock
+def test_health_uses_origin_not_v1() -> None:
+    respx.get(f"{ORIGIN}/health").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+    with XllamaClient(BASE_URL) as client:
+        assert client.health()["service"] == "xllama"
+
+
+@respx.mock
+def test_pull_streams_ndjson_and_raises_on_error_record() -> None:
+    ok = '{"status":"downloading","completed":1,"total":2}\n{"status":"success"}\n'
+    respx.post(f"{ORIGIN}/api/pull").mock(
+        side_effect=[
+            httpx.Response(200, headers={"content-type": "application/x-ndjson"}, content=ok),
+            httpx.Response(200, content='{"status":"downloading"}\n{"error":"disk full"}\n'),
+        ]
+    )
+    with XllamaClient(BASE_URL) as client:
+        assert [r["status"] for r in client.pull("lfm25-350m")] == ["downloading", "success"]
+        with pytest.raises(ApiError, match="disk full"):
+            list(client.pull("lfm25-350m"))
+
+
+@respx.mock
+def test_other_endpoints_hit_their_paths() -> None:
+    respx.post(f"{BASE_URL}/embeddings").mock(
+        return_value=httpx.Response(200, json={"data": [{"embedding": [0.1], "index": 0}]})
+    )
+    respx.post(f"{BASE_URL}/images/generations").mock(
+        return_value=httpx.Response(200, json={"data": [{"b64_json": "AA=="}]})
+    )
+    respx.post(f"{BASE_URL}/preferences").mock(
+        return_value=httpx.Response(200, json={"ok": True, "label": "like"})
+    )
+    respx.get(f"{BASE_URL}/training/status").mock(
+        return_value=httpx.Response(200, json={"state": "idle", "usable_samples": 0})
+    )
+    with XllamaClient(BASE_URL) as client:
+        assert client.embed("x", model="embed-bge-m3")["data"][0]["index"] == 0
+        assert client.image("cat", steps=1)["data"][0]["b64_json"] == "AA=="
+        assert client.preference("like", USER)["ok"] is True
+        assert client.training_status()["state"] == "idle"
+        with pytest.raises(Exception, match="steps"):
+            client.image("cat", steps=9)
