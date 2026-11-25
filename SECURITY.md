@@ -8,6 +8,16 @@ Enable **Settings → LAN API** only on a network you trust. Keep xllama in the 
 
 `xlr` does not add a password, TLS, or an API key. The API has none, and this client does not fake them.
 
+## Tools run on your PC
+
+`xlr agent` and `/agent on` execute tool calls that a small model proposes. Treat every proposal as untrusted: text inside a file or a command's output can steer the model. The permission engine, not the prompt, decides what runs:
+
+- reads only inside `--cwd`; writes and shell commands ask first, and are refused without a terminal;
+- `.git`, `.ssh`, `.aws`, `.gnupg`, `.env`, `.netrc` are never written (and secret stores never read), even with `--yolo`;
+- `deny` rules in `[agent]` always win.
+
+Use `--yolo` only in a throwaway container or VM.
+
 ## Off-LAN
 
 If you need a laptop that is not on the same LAN, use a **private tunnel**:

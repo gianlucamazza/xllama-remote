@@ -1,6 +1,7 @@
 [project]
 name = "xllama-remote"
-version = "0.1.0"
+version = "0.2.0"
+license = "MIT"
 description = "Thin remote CLI (xlr) for the xllama LAN API on Xbox Series X|S"
 readme = "README.md"
 authors = [
@@ -10,6 +11,7 @@ requires-python = ">=3.11"
 keywords = ["xllama", "xbox", "llm", "cli"]
 classifiers = [
     "Development Status :: 3 - Alpha",
+    "License :: OSI Approved :: MIT License",
     "Environment :: Console",
     "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",

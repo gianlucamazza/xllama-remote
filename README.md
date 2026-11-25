@@ -1,12 +1,12 @@
 # xllama-remote (`xlr`)
 
-Thin remote command-line client for [xllama](https://github.com/gianlucamazza/xllama): local LLM inference on Xbox Series X|S. `xlr` talks to the console's OpenAI-compatible LAN API from a laptop, phone, or script. It does not run models itself.
+Remote command-line client and agent harness for [xllama](https://github.com/gianlucamazza/xllama): local LLM inference on Xbox Series X|S. `xlr` talks to the console's OpenAI-compatible LAN API from a laptop, phone, or script. It does not run models itself. When the model proposes tool calls, `xlr` can run them on your PC, only with your permission.
 
 This repository is **private** and **early**. The CLI is named `xlr` on purpose. Do not confuse it with `xllama-cli`, which is the host-inference binary in the xllama repo.
 
 Maintained by Gianluca Mazza, Independent AI consultant.
 
-**License: TBD (private)**
+**License: MIT** ([`LICENSE`](LICENSE))
 
 ## Mission
 
@@ -14,7 +14,7 @@ Use xllama on the console from other devices on a trusted network, without copyi
 
 ## Status
 
-Early private scaffold. MVP commands work against a mocked API in CI. Later slices (pull, embeddings, images, preferences, training status, interactive REPL) are listed in [`docs/ROADMAP.md`](docs/ROADMAP.md), not implemented here.
+Private, early (v0.2). Every LAN API endpoint has a command, plus sessions, a REPL and an agent harness. CI runs against a mocked API; `tests/live` runs against a real console. Next steps are in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## Install
 
@@ -45,40 +45,61 @@ On the console: open xllama, keep it in the **foreground**, and enable **Setting
 
 ```bash
 xlr config --set http://<console-ip>:11434/v1
+xlr doctor                                   # config → TCP → /health → models → 1-token chat
 xlr models
-xlr chat "Say hello in one short sentence."
-xlr chat --stream "Say hello in one short sentence."
+xlr chat "Say hello in one short sentence."  # streams on a terminal
+git diff | xlr chat "Write a commit message for this diff" --no-stream
+xlr agent "Which files in this folder mention TODO?"
+xlr repl
 ```
-
-`--model` selects a catalogue id from `xlr models`. If you omit it, the console uses its own default. `--max-tokens` defaults to 512, matching the LAN API.
 
 ## Config
 
-The OpenAI-compatible base URL is resolved in this order:
-
-1. `--base-url` on the command
-2. environment variable `XLR_BASE_URL`
-3. `config.toml` in the user config directory (via platformdirs; on Linux typically `~/.config/xlr/config.toml`)
-
-There is **no** default console address in this project. If nothing is set, `xlr` tells you how to set one.
+Resolution order: `--base-url` → `XLR_BASE_URL` → profile (`--profile`/`-p` → `XLR_PROFILE` → `default_profile`) → top-level `base_url` in `config.toml` (platformdirs; on Linux `~/.config/xlr/config.toml`). There is **no** default console address.
 
 ```bash
-xlr config                          # show the resolved URL and its source
-xlr config --set http://<console-ip>:11434/v1
-xlr --base-url http://<console-ip>:11434/v1 models
+xlr config                                   # resolved URL, source, profiles
+xlr config --set http://<console-ip>:11434   # /v1 is appended
+xlr config --set http://<console-ip>:11434 --name tv --model lfm25-1.2b-instruct --default
+xlr -p tv models
 ```
 
-Host and port alone (`http://<console-ip>:11434`) are accepted; `xlr` appends `/v1`.
+Optional harness settings in the same file:
 
-## Commands (MVP)
+```toml
+[agent]
+allow_shell = ["git status*", "git diff*", "ls*"]   # run without asking (no ; | & > allowed)
+deny = ["*rm -rf*", "write_file:*.lock"]            # always refused
+
+[[hooks]]
+event = "pre_tool"          # or "post_tool"; JSON payload on stdin
+matcher = "run_shell"       # tool-name glob, default "*"
+command = "~/bin/xlr-audit" # exit 2 blocks the call
+```
+
+## Commands
 
 | Command | API | Notes |
 | --- | --- | --- |
-| `xlr config` | (local) | Show or `--set` the base URL |
-| `xlr models` | `GET /v1/models` | Marks the loaded model with `[active]` |
-| `xlr chat "prompt"` | `POST /v1/chat/completions` | `--stream` parses SSE `chat.completion.chunk` until `data: [DONE]` |
+| `config` | (local) | Show, `--set`, profiles (`--name`, `--model`, `--default`) |
+| `health` | `GET /health` | Liveness |
+| `doctor` | several | Stops at the first broken layer, with a hint |
+| `models` | `GET /v1/models` | `[active]` marks the loaded model; `--json` adds `n_ctx` and tool support |
+| `chat` | `POST /v1/chat/completions` | Prompt or `-`/stdin; `--stream/--no-stream`; `-c`, `--cid`, `--save`; `--json` |
+| `agent` | chat + tools | `--tools read/edit/shell/all`, `--cwd`, `--accept-edits`, `--yolo`, `--max-steps` |
+| `repl` | chat (+ tools) | `/help`, `/model`, `/tools`, `/agent on`, `/compact`, `/clear`, `/exit` |
+| `sessions ls/show/rm` | (local) | JSONL under the platform data dir |
+| `pull MODEL` | `POST /api/pull` | Catalogue ids only; progress bar or `--json` NDJSON |
+| `embed TEXT…` | `POST /v1/embeddings` | nomic needs a `search_query:`/`search_document:` prefix |
+| `image PROMPT -o F` | `POST /v1/images/generations` | SD-Turbo, `--steps 1-4`, `--seed` |
+| `prefs LABEL` | `POST /v1/preferences` | `like/dislike/correction/implicit` |
+| `train status` | `GET /v1/training/status` | Read-only |
 
-Chat options: `--model`, `--max-tokens` (default 512), `--temperature`, `--system`.
+Global: `--wait SECONDS` (`XLR_WAIT`, default 30) keeps retrying while the console is busy; `--no-retry` disables it. Exit codes: `2` usage, `3` unreachable, `4` busy, `5` stream cut off.
+
+## Agent harness
+
+The model runs on the console; tools run here. Each request offers a small tool profile (`read` by default: `read_file`, `list_dir`, `grep`). Reads inside `--cwd` run freely. Writes and shell commands ask on a terminal and are **refused** when there is no terminal. Paths outside `--cwd`, `.git`, `.ssh`, `.env` and similar are refused in every mode. The default agent model is `lfm25-1.2b-instruct`; `xlr models --json` shows which models are validated for tool calls. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
 
 ## Security
 
@@ -92,7 +113,7 @@ See [`SECURITY.md`](SECURITY.md).
 
 - [`docs/MISSION.md`](docs/MISSION.md) — why this client exists
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — components, data flow, compatibility
-- [`docs/ROADMAP.md`](docs/ROADMAP.md) — MVP vs later slices
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) — what is done and what is next
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — development setup
 
 The LAN API contract lives in [xllama `docs/api-endpoint.md`](https://github.com/gianlucamazza/xllama/blob/main/docs/api-endpoint.md).

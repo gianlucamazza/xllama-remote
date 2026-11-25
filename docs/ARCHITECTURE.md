@@ -1,76 +1,75 @@
 # Architecture
 
-`xllama-remote` is a Python package with a console script `xlr`. Inference stays on the console. This process is an HTTP client.
+`xllama-remote` is a Python package with a console script `xlr`. Inference stays on the console; this process is an HTTP client **and** a client-side agent harness. xllama proposes tool calls but never executes them (xllama ADR 0004/0005); `xlr` executes them on the PC, only after its permission engine allows them.
 
-## Components
+## Layers
+
+```mermaid
+flowchart TB
+  CLI["cli/ (typer): one-shot commands, repl, doctor"] --> Agent["agent: tool loop + guards"]
+  CLI --> Sessions["sessions: JSONL store"]
+  Agent --> Tools["tools/: registry + builtins"]
+  Agent --> Perm["permissions: deny > path > protected > ask/allow"]
+  Agent --> Hooks["hooks: pre_tool / post_tool"]
+  Agent --> Context["context: token budget + compaction"]
+  CLI --> Context
+  Agent --> Client["client: typed HTTP, busy retry, stream integrity"]
+  CLI --> Client
+  Client --> LAN["xllama LAN API (console, foreground, opt-in)"]
+```
 
 | Module | Role |
 | --- | --- |
-| `config` | Resolve the OpenAI-compatible base URL |
-| `client` | Typed httpx client for the LAN API |
-| `sse` | `data:` frames until `data: [DONE]` |
-| `errors` | Map transport and HTTP failures to plain-English messages |
-| `cli` | Typer app: `config`, `models`, `chat` |
+| `config` | Resolve base URL and profile; `[agent]` and `[[hooks]]` tables |
+| `catalog` | `n_ctx`, display name and tool capability per model id (the API exposes only ids) |
+| `errors` | Typed errors, each with a stable exit code |
+| `sse` | `data:` frames with `[DONE]` tracking; NDJSON for `/api/pull` |
+| `client` | Every LAN API endpoint; 503 retry; truncation detection; tool-call parsing |
+| `context` | Token estimate (chars/3) and the compaction ladder |
+| `sessions` | Append-only JSONL conversations under the platform data dir |
+| `permissions` | Decides each tool call; enforced in code, never in the prompt |
+| `tools/` | `read_file`, `list_dir`, `grep`, `write_file`, `edit_file`, `run_shell`; profiles |
+| `hooks` | User shell commands around tool calls; exit 2 blocks |
+| `agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |
+| `repl` | Multi-turn chat with slash commands and an agent mode |
+| `doctor` | Config → TCP → `/health` → `/v1/models` → one-token chat |
+| `output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |
 
-Libraries: `httpx` (sync and streaming), `typer`, `rich`, `platformdirs`. Python 3.11 or newer.
+## Wire contract (xllama `docs/api-endpoint.md`)
 
-## Data flow
+- Base `http://<host>:<port>/v1`, default port 11434, plain HTTP, no auth. `/health` and `/api/*` live at the origin (no `/v1`).
+- Bodies are bytes with `Content-Length`; the server answers `411` to `Transfer-Encoding`.
+- Single slot: a second request gets `503 {"error":{"message":"busy"}}`. The client retries with jittered backoff (0.25 s doubling to 4 s, budget `--wait`, default 30 s) **only before a reply starts**; a started stream is never replayed.
+- Streams: `chat.completion.chunk` events, a final chunk with `finish_reason` and `usage`, then `data: [DONE]`. No `[DONE]` → `StreamTruncatedError` (exit 5) with the partial text kept. A mid-stream `{"error":…}` event raises.
+- The parser is chosen by Content-Type: 1.7.0.0 answers a streamed tool proposal with one JSON completion; 1.8.0.0 with SSE after parsing, including indexed `delta.tool_calls[]`.
+- Errors: OpenAI routes `{"error":{"message","type","code"?,"param"?}}`, Ollama routes `{"error":"…"}`. `404 is not on this console` → missing model; any other 404 → wrong base URL or older server. `context_length_exceeded` → `ContextLengthError(param)`.
+- No version endpoint exists, so capabilities are detected by behaviour.
 
-```mermaid
-flowchart LR
-  User[User or script] --> CLI["xlr CLI"]
-  CLI --> Config[Config resolver]
-  Config --> Client[HTTP client]
-  Client --> LAN[xllama LAN API]
-  LAN --> Session["xllama Session on the console"]
-```
+## Agent loop
 
-1. `xlr` resolves a base URL (flag, env, or config file).
-2. The client calls `GET /v1/models` or `POST /v1/chat/completions` relative to that `/v1` root.
-3. The console listener (foreground only, opt-in, default off) runs the request on the process-wide Session.
-4. Non-stream chat returns one JSON `chat.completion`. Streamed chat is SSE: `chat.completion.chunk` events, then `data: [DONE]`.
-5. Errors are mapped before anything is printed as a successful reply.
+1. Fit history to the model context (`catalog.n_ctx`, default 2048) minus the server's reply reserve `max(max_tokens, 250) + 1`.
+2. `POST /v1/chat/completions` with the profile's tool schemas, `tool_choice: auto`, temperature 0.1.
+3. No tool calls → final answer. Otherwise, for each call: parse JSON args, validate against the schema, check permissions (with a preview of writes), run `pre_tool` hooks, run the tool, truncate the output (1500 chars, head + tail), run `post_tool` hooks, append a `tool` message with the matching `tool_call_id`.
+4. Guards: `--max-steps` (8); the same call 3× → `doom_loop`; more than 2 rounds of malformed calls → `error`; `context_length_exceeded` with `param=tools` drops a tool, otherwise the history budget shrinks by 30%.
 
-Requests use plain HTTP and send no authentication header.
+Small-model choices behind this: at most six short, conventionally named tools per request; whole-file writes or exact unique replacements instead of diffs; one step at a time with state held by the harness, not the model.
 
-## Config precedence
+## Context ladder
 
-1. `--base-url`
-2. `XLR_BASE_URL`
-3. `config.toml` in the platform user config directory (`platformdirs`, app name `xlr`)
+1. Truncate tool outputs over 1500 chars.
+2. Replace all but the newest 3 tool results with a stub.
+3. Drop the oldest turn groups. An assistant message with `tool_calls` drops together with its tool results. The system message and the current turn are never dropped.
 
-No built-in host, IP, or hostname. Missing configuration is an error, not a fallback to localhost.
+The server trims too; trimming here first keeps transcripts valid (no orphaned `tool` messages) and visible.
 
-A URL that is only scheme, host, and port gets `/v1` appended. The documented default **port** is 11434; that is documentation, not a hidden default target.
+## Permission model
 
-## Error model
+Order: `deny` patterns (any mode) → path must resolve inside `--cwd` (symlinks resolved) → protected paths (`.git`, `.ssh`, `.aws`, `.gnupg`, `.env`, `.netrc`) never written; secret stores never read → reads allowed → writes ask (or `--accept-edits`) → shell asks unless it matches `allow_shell` without shell metacharacters (or `--yolo`). Without an interactive terminal, anything that would ask is denied.
 
-| Condition | Typical cause | Client type |
-| --- | --- | --- |
-| Connection refused / connect timeout | App not in the foreground, or LAN API off | `ApiUnreachableError` |
-| HTTP 503, `error.message` `busy` | Another LAN request, UI turn, image job, or training holds the slot | `ApiBusyError` |
-| HTTP 404, model not on console | Id is not a servable `LocalState\models\<id>` (and not the resident model) | `ModelNotFoundError` |
-| Other HTTP / SSE `{"error":...}` | Validation, generation failure, and similar | `ApiError` |
+## Exit codes
 
-OpenAI-compatible routes return `{"error":{"message":"...","type":"xllama_error"}}`. `code` and `param` are optional (they matter more on tool-proposal failures in xllama 1.8.0.0).
-
-## Versioning and compatibility
-
-`xlr` tracks **xllama LAN API v1** as documented in xllama `docs/api-endpoint.md`.
-
-- Base: `http://<host>:<port>/v1`, default port 11434, plain HTTP, no auth.
-- MVP uses `GET /v1/models` and `POST /v1/chat/completions`.
-- Streamed **plain chat** is SSE on both 1.7.0.0 and 1.8.0.0.
-- Streamed **tool proposals** differ: 1.7.0.0 returns one JSON completion; 1.8.0.0 returns SSE after generation and parse. `xlr` selects the parser from `Content-Type` (`text/event-stream` vs JSON). Tool calling is not an MVP command; the branch exists so a later slice does not guess the wire format.
-- New xllama endpoints get new `xlr` commands. Existing commands should not change their meaning to chase extras.
-
-When the API contract and this client disagree, the xllama docs win. Do not encode benchmark numbers or console addresses here.
+`0` ok · `1` API/runtime error or agent stopped early · `2` usage/config · `3` console unreachable · `4` busy after retries · `5` truncated stream.
 
 ## Out of scope
 
-- Inference, token sampling, GGUF/ONNX loading
-- Anything named `xllama-cli`
-- Model conversion, MSIX packaging, or the on-console UI
-- Ollama native `/api/chat` (xllama does not implement it)
-- Exposing the console port on the public internet
-- Baking a default console address into the client
+Inference, model conversion, MSIX packaging, the on-console UI, Ollama `/api/chat` (xllama does not implement it), exposing the console port publicly, and a baked-in console address.

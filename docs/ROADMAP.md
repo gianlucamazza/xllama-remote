@@ -1,29 +1,32 @@
 # Roadmap
 
-Private early client. Scope is sliced so each step stays a thin HTTP front-end.
+## v0.2 (this branch)
 
-## MVP (this repository)
+- Every LAN API endpoint as a command: `health`, `models`, `chat`, `pull`, `embed`, `image`, `prefs`, `train status`
+- Config profiles; `--json` on read commands; stable exit codes; `xlr doctor`
+- 503 retry before a reply starts; truncated-stream detection; route-vs-model 404s
+- Resumable JSONL sessions (`-c`, `--cid`, `--save`, `xlr sessions`)
+- Client-side context budget and compaction for 2048-token models
+- Agent harness: `xlr agent`, tool profiles, permission engine, hooks, guards
+- `xlr repl` with slash commands and agent mode
+- Live contract suite (`tests/live`, gated by `XLR_LIVE_BASE_URL`)
 
-- Installable `xlr` console script (not `xllama-cli`)
-- Config: show and set the LAN API base URL (flag > `XLR_BASE_URL` > config file)
-- `xlr models` — `GET /v1/models`, highlight `"active": true`
-- `xlr chat` — `POST /v1/chat/completions`, non-stream and `--stream` SSE
-- Error mapping for unreachable, 503 busy, 404 missing model
-- Tests with mocked HTTP; GitHub Actions on Ubuntu for Python 3.11–3.13
+## Next
 
-## Next slices
+1. **Measure tool-calling success per model** on the console with the live suite, and tune the system prompt and tool descriptions from the results.
+2. **Summarising compaction**: `/compact` that asks the model for a "state so far" message, for long REPL sessions.
+3. **Keyword tool selection**: pick ≤3 tools per turn from the task text instead of a fixed profile.
+4. **OS sandbox for `run_shell`** on Linux (bubblewrap, network off).
+5. **MCP client**: MCP tools registered in the same registry, off by default, enabled per server. Their schemas are verbose, so this needs keyword tool selection first to fit in 2048 tokens.
+6. **LAN discovery**: opt-in `xlr discover` probing `/health` on the local /24.
 
-Documented only. Not implemented in the MVP.
+## Asks for the xllama server
 
-1. **`xlr pull`** — `POST /api/pull` (NDJSON progress). Trusted catalogue ids only; no arbitrary URLs.
-2. **`xlr embeddings`** — `POST /v1/embeddings` (OpenAI shape; `float` or `base64`).
-3. **`xlr image`** — `POST /v1/images/generations` (prompt, steps 1–4, seed). Shares the busy slot with chat.
-4. **`xlr preferences`** — `POST /v1/preferences` (same contract as the on-console rate op).
-5. **`xlr training status`** — `GET /v1/training/status` (read-only snapshot; does not start a job).
-6. **Interactive REPL** — multi-turn chat on a trusted network, still one HTTP request per turn, still no local inference.
+- A `version` (and capability list) on `/health`, so the client can stop detecting 1.7 vs 1.8 by behaviour.
+- `n_ctx`, `kind` and display name on `/v1/models`, so `catalog.py` does not have to mirror `manifest.json`.
 
-## Explicitly later or never
+## Not planned
 
-- Tool-proposal UX (`tools` / `tool_choice`) — the wire format is documented in Architecture so a later slice can key off Content-Type; MVP chat is plain prompts.
-- Health probe sugar (`GET /` / `GET /health`) as a dedicated command
-- Shipping `xlr` as a public PyPI package while the repo is private
+- Running inference on the PC
+- Public package or binary distribution while the repo is private (`uv tool install` covers it)
+- A full-screen TUI
