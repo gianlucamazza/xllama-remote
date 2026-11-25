@@ -24,6 +24,8 @@ With [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv tool install git+https://github.com/gianlucamazza/xllama-remote.git
+# with the MCP client (official SDK):
+uv tool install 'xllama-remote[mcp] @ git+https://github.com/gianlucamazza/xllama-remote.git'
 ```
 
 With [pipx](https://pipx.pypa.io/):
@@ -83,6 +85,8 @@ max_tools = 6
 
 [agent]
 allow_shell = ["git status", "git diff*", "git log*"]  # no ; | & > $ .. ~ or /abs args
+sandbox = "auto"                     # run_shell in bubblewrap when it works (Linux); "bwrap" requires it, "off"
+sandbox_read = ["~/.local/share/uv"] # extra read-only toolchain paths (not home, not a secret store)
 deny = ["*rm -rf*", "write_file:*.lock"]
 
 [[hooks]]
@@ -95,11 +99,31 @@ What xlr knows about a model (context size, tool support, reasoning, languages, 
 
 xllama-only commands (`model pull`, `image`, `train`) say so on other backends.
 
+### MCP servers
+
+Tools from [MCP](https://modelcontextprotocol.io) servers join the built-in ones (install with `[mcp]`). They are off by default and each server runs only with `enabled = true`:
+
+```toml
+[mcp.servers.time]
+command = ["uvx", "mcp-server-time"]        # stdio, started and stopped by xlr
+enabled = true
+allow = ["get_current_time"]                # these run without asking; the rest ask
+
+[mcp.servers.github]
+url = "https://api.githubcopilot.com/mcp/"  # Streamable HTTP
+bearer_token_env = "GITHUB_TOKEN"           # the token stays in the environment; https only
+tools = ["search_issues"]                   # register only these
+env = []                                    # stdio only: variables passed to the server
+enabled = true
+```
+
+`xlr mcp ls` connects and lists what each server offers, and names any entry in `tools` or `allow` the server does not have (also a warning at start). MCP tools are added to any profile except `none`, and per-turn retrieval keeps the request within the model's `max_tools`. Permission rules name them `server.tool`, so `deny = ["github.create_*"]` works. A tool whose name clashes with another one is exposed as `server_tool`. Server stderr goes to `<cache>/xlr/mcp/<name>.log`.
+
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `xlr` | REPL. `/help`, `/model`, `/tools`, `/thinking on`, `/compact`, `/clear`, `/exit` |
+| `xlr` | REPL. `/help`, `/model`, `/tools`, `/thinking on`, `/compact` (the model summarizes older turns; `/compact trim` just drops them), `/clear`, `/exit` |
 | `xlr run TASK…` | One task. `-t none` plain chat · `read` (default) · `edit` · `shell` · `all` · `auto`; `-o text\|json\|stream-json`; `-c`, `--cid`, `--save`; `-` inserts stdin |
 | `xlr sessions ls\|show\|rm\|resume` | Saved conversations (JSONL in the platform data dir) |
 | `xlr model ls\|show\|pull\|eval` | Console models; `show` = catalogue facts; `eval` = tool-use suite (102 cases) |
@@ -109,12 +133,13 @@ xllama-only commands (`model pull`, `image`, `train`) say so on other backends.
 | `xlr doctor` · `xlr health` | Step-by-step reachability check · liveness |
 | `xlr discover [--subnet CIDR] [--save]` | Find consoles on this network (`/health` on port 11434; private ranges ≤1024 addresses, by default this network or the /24 around you if it is larger; opt-in) |
 | `xlr trust [PATH]` | Allow tools in a folder (and its subfolders) without asking |
+| `xlr mcp ls` | Configured MCP servers and their tools |
 
 Global: `--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) while the console is busy, `--no-retry`. Exit codes: `2` usage, `3` unreachable, `4` busy, `5` stream cut off.
 
 ## Agent harness
 
-The model runs on the backend; tools run here. Tools act only in folders you trust: the first run in a folder asks (always / once / no), `xlr trust [PATH]` trusts it ahead of time, `run --trust` for one run; your home directory is never trusted as a whole. Each request offers the chosen tool profile (`read` by default: `list_dir`, `read_file`, `grep`, `get_current_time`) with `tool_choice: auto`; larger sets (e.g. MCP) are trimmed per request with BM25 retrieval to the model's `max_tools`. Every request carries a fresh `<environment_context>` (cwd, git, ISO date with timezone, OS), never stored in the session. Reasoning comes from the API's `reasoning_content` when the server provides it. Reads inside `--cwd` run freely; writes and shell commands ask on a terminal and are **refused** without one; `.git`, `.ssh`, `.env*` and xlr's own config are refused in every mode.
+The model runs on the backend; tools run here. Tools act only in folders you trust: the first run in a folder asks (always / once / no), `xlr trust [PATH]` trusts it ahead of time, `run --trust` for one run; your home directory is never trusted as a whole. Each request offers the chosen tool profile (`read` by default: `list_dir`, `read_file`, `grep`, `get_current_time`) with `tool_choice: auto`; larger sets (e.g. MCP) are trimmed per request with BM25 retrieval to the model's `max_tools`. Every request carries a fresh `<environment_context>` (cwd, git, ISO date with timezone, OS), never stored in the session. Reasoning comes from the API's `reasoning_content` when the server provides it. Reads inside `--cwd` run freely; writes and shell commands ask on a terminal and are **refused** without one; on Linux an allowed command runs in a bubblewrap sandbox (system directories read-only, no home, no host sockets, no network, writes only in `--cwd`; `xlr doctor` shows it); `.git`, `.ssh`, `.env*` and xlr's own config are refused in every mode.
 
 Measure a model before relying on it: `xlr model eval [ID] --save`, then `--compare <report>` after a change. `--variant extra-tools` adds 12 MCP-style tools to every case; `retrieval_recall` says how often BM25 kept the tool the case needs. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
 

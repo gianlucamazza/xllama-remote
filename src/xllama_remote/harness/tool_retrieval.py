@@ -32,7 +32,7 @@ def _tokens(text: str) -> list[str]:
 
 def document(tool: Tool) -> str:
     """The text a tool is retrieved by."""
-    parts = [tool.name, tool.description]
+    parts = [tool.name, tool.description, tool.doc]
     props = tool.parameters.get("properties", {})
     for name, spec in props.items() if isinstance(props, dict) else ():
         parts.append(name)
