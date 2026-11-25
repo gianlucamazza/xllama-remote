@@ -25,6 +25,7 @@ import httpx
 
 from xllama_remote import __version__
 from xllama_remote.errors import (
+    REDIRECT_REFUSED,
     ApiBusyError,
     ApiError,
     StreamTruncatedError,
@@ -275,7 +276,8 @@ class XllamaClient:
         self._client = httpx.Client(
             timeout=timeout or httpx.Timeout(300.0, connect=5.0, write=30.0, pool=5.0),
             headers={"user-agent": f"xlr/{__version__}"},
-            follow_redirects=True,
+            # Never follow redirects: a prompt must not be re-sent to another host.
+            follow_redirects=False,
             transport=transport,
         )
 
@@ -311,6 +313,9 @@ class XllamaClient:
                 response = self._client.send(request, stream=True)
             except httpx.HTTPError as exc:
                 raise map_httpx_error(exc) from exc
+            if response.is_redirect:
+                response.close()
+                raise ApiError(REDIRECT_REFUSED, status_code=response.status_code)
             if not response.is_error:
                 return response
             response.read()

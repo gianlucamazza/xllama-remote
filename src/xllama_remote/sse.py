@@ -7,7 +7,7 @@ import json
 from collections.abc import Iterable, Iterator
 from typing import Any
 
-from xllama_remote.errors import ApiError, map_error_payload
+from xllama_remote.errors import ApiError, StreamTruncatedError, map_error_payload
 
 DONE = "[DONE]"
 
@@ -37,8 +37,11 @@ class SseReader:
 
 
 def iter_sse_data(lines: Iterable[str]) -> Iterator[str]:
-    """Yield ``data:`` payloads until ``data: [DONE]`` (no truncation check)."""
-    yield from SseReader(lines)
+    """Yield ``data:`` payloads until ``data: [DONE]``; raise if it never comes."""
+    reader = SseReader(lines)
+    yield from reader
+    if not reader.done:
+        raise StreamTruncatedError()
 
 
 def iter_ndjson(lines: Iterable[str]) -> Iterator[dict[str, Any]]:

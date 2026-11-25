@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A stream that ends without `[DONE]` is reported (exit 5) instead of looking complete.
 - `finish_reason: length` is reported.
 - `xlr config --set` keeps the other keys in the config file.
+- The HTTP client no longer follows redirects, so a prompt is never re-sent to another host.
 
 ### Changed
 
@@ -36,3 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `xlr models` (`GET /v1/models`) with `[active]` on the loaded model.
 - `xlr chat` (`POST /v1/chat/completions`), including `--stream` SSE until `data: [DONE]`.
 - Error mapping for unreachable API, HTTP 503 busy, and HTTP 404 missing model.
+
+### Changed
+
+- `xlr --help` states that the LAN API is plain HTTP with no authentication and is for a trusted LAN or a private tunnel.
+- HTTP client does not follow redirects.
+- An SSE stream that closes without `data: [DONE]` is an error.

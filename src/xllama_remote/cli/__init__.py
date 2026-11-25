@@ -12,9 +12,19 @@ from xllama_remote.cli import core, harness, media
 from xllama_remote.cli.common import State
 from xllama_remote.cli.core import format_model_line
 
+HELP_SECURITY = (
+    "The xllama LAN API is plain HTTP with no authentication, "
+    "to be used only on a trusted LAN or through a private tunnel."
+)
+MICROSOFT_DISCLAIMER = "Independent project, not affiliated with or endorsed by Microsoft."
+
 app = typer.Typer(
     name="xlr",
-    help="Remote CLI and agent harness for the xllama LAN API on Xbox Series X|S.",
+    help=(
+        "Remote CLI and agent harness for the xllama LAN API on Xbox Series X|S. "
+        + MICROSOFT_DISCLAIMER
+    ),
+    epilog=HELP_SECURITY,
     no_args_is_help=True,
     add_completion=True,
     pretty_exceptions_enable=False,
@@ -60,4 +70,4 @@ core.register(app)
 media.register(app)
 harness.register(app)
 
-__all__ = ["app", "format_model_line"]
+__all__ = ["HELP_SECURITY", "MICROSOFT_DISCLAIMER", "app", "format_model_line"]

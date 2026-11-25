@@ -1,6 +1,6 @@
 # Mission
 
-`xlr` exists so you can use [xllama](https://github.com/gianlucamazza/xllama) on an Xbox Series X|S from a laptop, a phone, or a script, over a trusted network.
+`xlr` exists so you can use [xllama](https://github.com/gianlucamazza/xllama) on an Xbox Series X|S from a laptop, a phone, or a script, over a trusted network. Independent project, not affiliated with or endorsed by Microsoft.
 
 xllama already exposes an OpenAI-compatible LAN HTTP endpoint. The missing piece is a small, honest client: type a prompt on another machine, get a completion from the console, without standing up a second inference stack.
 

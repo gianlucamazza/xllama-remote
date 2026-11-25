@@ -30,6 +30,16 @@ ENDPOINT_MISSING_HINT = (
     "ends in /v1 (e.g. http://<console-ip>:11434/v1) and that xllama is recent enough."
 )
 
+STREAM_CLOSED_WITHOUT_DONE = (
+    "The SSE stream closed without data: [DONE]. The console may have dropped "
+    "the connection before the reply finished (did the app leave the foreground?)."
+)
+
+REDIRECT_REFUSED = (
+    "The LAN API returned a redirect. xlr does not follow redirects, so a prompt "
+    "is never sent to another host."
+)
+
 EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_USAGE = 2
@@ -97,10 +107,7 @@ class StreamTruncatedError(XlrError):
     exit_code = EXIT_TRUNCATED
 
     def __init__(self, partial: str = "") -> None:
-        super().__init__(
-            "The console closed the stream before it finished (no [DONE]). "
-            "The reply is incomplete; the app may have left the foreground."
-        )
+        super().__init__(STREAM_CLOSED_WITHOUT_DONE)
         self.partial = partial
 
 

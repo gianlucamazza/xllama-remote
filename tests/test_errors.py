@@ -13,6 +13,7 @@ from xllama_remote.client import XllamaClient
 from xllama_remote.errors import (
     BUSY_HINT,
     MODEL_MISSING_HINT,
+    REDIRECT_REFUSED,
     UNREACHABLE_HINT,
     ApiBusyError,
     ApiError,
@@ -109,3 +110,21 @@ def test_sse_error_event(configured_env: str) -> None:
     )
     with XllamaClient(BASE_URL) as client, pytest.raises(ApiError, match="generation failed"):
         list(client.iter_chat("ping"))
+
+
+def test_httpx_client_does_not_follow_redirects() -> None:
+    with XllamaClient(BASE_URL) as client:
+        assert client._client.follow_redirects is False
+
+
+@respx.mock
+def test_redirect_is_refused(configured_env: str) -> None:
+    respx.get(MODELS_URL).mock(
+        return_value=httpx.Response(
+            302,
+            headers={"location": "http://other.invalid/v1/models"},
+        )
+    )
+    with XllamaClient(BASE_URL) as client, pytest.raises(ApiError) as exc:
+        client.list_models()
+    assert str(exc.value) == REDIRECT_REFUSED

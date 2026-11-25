@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 
 import httpx
+import pytest
 import respx
 from typer.testing import CliRunner
 
-from tests.conftest import BASE_URL
+from tests.conftest import BASE_URL, cli_output
 from xllama_remote.cli import app
 from xllama_remote.client import XllamaClient
+from xllama_remote.errors import STREAM_CLOSED_WITHOUT_DONE, StreamTruncatedError
 from xllama_remote.sse import delta_content, iter_sse_data, message_content
 
 CHAT_URL = f"{BASE_URL}/chat/completions"
@@ -35,7 +37,7 @@ def _sse_frame(payload: dict[str, object]) -> str:
     return f"data: {json.dumps(payload)}\n\n"
 
 
-def sse_body(*contents: str) -> str:
+def sse_body(*contents: str, done: bool = True) -> str:
     frames = [
         _sse_frame(
             {
@@ -67,7 +69,8 @@ def sse_body(*contents: str) -> str:
             }
         )
     )
-    frames.append("data: [DONE]\n\n")
+    if done:
+        frames.append("data: [DONE]\n\n")
     return "".join(frames)
 
 
@@ -154,3 +157,24 @@ def test_chat_stream_json_body_uses_content_type(
     with XllamaClient(BASE_URL) as client:
         pieces = list(client.iter_chat("Ping"))
     assert [piece.content for piece in pieces] == ["Hello from the console."]
+
+
+def test_sse_parser_errors_when_stream_omits_done() -> None:
+    body = sse_body("Hel", "lo", done=False)
+    with pytest.raises(StreamTruncatedError, match="data: \\[DONE\\]"):
+        list(iter_sse_data(body.splitlines()))
+
+
+@respx.mock
+def test_chat_stream_without_done_is_an_error(runner: CliRunner, configured_env: str) -> None:
+    respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=sse_body("Hel", "lo", done=False),
+        )
+    )
+    result = runner.invoke(app, ["chat", "--stream", "Count"], catch_exceptions=False)
+    assert result.exit_code != 0
+    text = cli_output(result)
+    assert STREAM_CLOSED_WITHOUT_DONE in text or "data: [DONE]" in text
