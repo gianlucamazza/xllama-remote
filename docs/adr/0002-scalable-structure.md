@@ -1,8 +1,8 @@
 # ADR 0002: explicit boundaries, an eval check registry, negotiated server capabilities
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-11-26
-- **Issues:** to be opened per phase once this ADR is accepted
+- **Issues:** #54 (this ADR); implementation in one PR per phase (boundaries, evals, capabilities and sampling)
 
 ## Context
 

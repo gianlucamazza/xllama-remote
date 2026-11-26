@@ -36,7 +36,7 @@
 
 ## Next
 
-- **Scalable structure** ([ADR 0002](adr/0002-scalable-structure.md), proposed): a tested layering rule, one responsibility per CLI/API module, an eval check registry, server capabilities read from `/health`, and one `Sampling` value sent in each server's dialect.
+- **Scalable structure** ([ADR 0002](adr/0002-scalable-structure.md)): a tested layering rule, one responsibility per CLI/API module, an eval check registry, server capabilities read from `/health`, and one `Sampling` value sent in each server's dialect.
 
 - **Local runtime daemon** ([ADR 0001](adr/0001-local-daemon.md), #38–#47): `xlr daemon` on loopback with HTTP+SSE and an always-required bearer token. It keeps several sessions open, each with one controller, and runs one console request at a time. The CLI attaches to it automatically (`--no-daemon` opts out), `--allow-lan` is opt-in, and a thin web client lets a phone continue a session while tools run on the PC. Order: `SessionRuntime` (#39), server (#40), sessions and turns (#41), approvals (#42), auto-attach (#43), several sessions (#44), LAN (#45), web client (#46, #47).
 
