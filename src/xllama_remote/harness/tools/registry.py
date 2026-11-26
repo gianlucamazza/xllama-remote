@@ -89,10 +89,15 @@ MISSING_HINT = "do not guess a value; if the user did not give it, ask them for 
 
 
 def _builtin() -> dict[str, Tool]:
+    """Built-in tools, each with its multilingual retrieval words (``keywords``)."""
+    from dataclasses import replace
+
     from xllama_remote.harness.tools import builtin
+    from xllama_remote.harness.tools.keywords import SEARCH_TERMS
     from xllama_remote.harness.web import tools as web_tools
 
-    return {tool.name: tool for tool in [*builtin.ALL, *web_tools.ALL]}
+    tools = [*builtin.ALL, *web_tools.ALL]
+    return {t.name: replace(t, doc=SEARCH_TERMS.get(t.name, t.doc)) for t in tools}
 
 
 PROFILES: dict[str, tuple[str, ...]] = {

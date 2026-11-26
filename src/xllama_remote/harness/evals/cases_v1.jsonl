@@ -112,3 +112,15 @@
 {"id": "web-9", "category": "web", "lang": "it", "prompt": "che file ci sono in questa cartella?", "expect": "list_dir", "web_tools": true}
 {"id": "web-10", "category": "web", "lang": "it", "prompt": "cosa c'è scritto in notes.txt?", "expect": "read_file", "web_tools": true}
 {"id": "web-11", "category": "web", "lang": "en", "prompt": "what time is it?", "expect": "get_current_time", "web_tools": true}
+{"id": "retrieval-builtin-0", "category": "retrieval", "lang": "it", "prompt": "cerca online le ultime notizie su anthropic", "expect": "web_search", "profile": "all"}
+{"id": "retrieval-builtin-1", "category": "retrieval", "lang": "es", "prompt": "busca en internet las últimas noticias sobre anthropic", "expect": "web_search", "profile": "all"}
+{"id": "retrieval-builtin-2", "category": "retrieval", "lang": "fr", "prompt": "cherche sur internet les dernières actualités d'anthropic", "expect": "web_search", "profile": "all"}
+{"id": "retrieval-builtin-3", "category": "retrieval", "lang": "de", "prompt": "suche im Internet nach den neuesten Nachrichten über Anthropic", "expect": "web_search", "profile": "all"}
+{"id": "retrieval-builtin-4", "category": "retrieval", "lang": "it", "prompt": "apri la pagina https://docs.python.org/3/whatsnew/3.13.html e riassumila", "expect": "web_fetch", "profile": "all"}
+{"id": "retrieval-builtin-5", "category": "retrieval", "lang": "es", "prompt": "abre la página https://docs.python.org/3/ y resúmela", "expect": "web_fetch", "profile": "all"}
+{"id": "retrieval-builtin-6", "category": "retrieval", "lang": "fr", "prompt": "ouvre la page https://docs.python.org/3/ et résume-la", "expect": "web_fetch", "profile": "all"}
+{"id": "retrieval-builtin-7", "category": "retrieval", "lang": "de", "prompt": "öffne die Seite https://docs.python.org/3/ und fasse sie zusammen", "expect": "web_fetch", "profile": "all"}
+{"id": "retrieval-builtin-8", "category": "retrieval", "lang": "it", "prompt": "esegui git status", "expect": "run_shell", "profile": "all"}
+{"id": "retrieval-builtin-9", "category": "retrieval", "lang": "es", "prompt": "ejecuta el comando ls -la", "expect": "run_shell", "profile": "all"}
+{"id": "retrieval-builtin-10", "category": "retrieval", "lang": "it", "prompt": "crea un file todo.txt con scritto comprare il latte", "expect": "write_file", "profile": "all"}
+{"id": "retrieval-builtin-11", "category": "retrieval", "lang": "de", "prompt": "wie spät ist es gerade?", "expect": "get_current_time", "profile": "all"}

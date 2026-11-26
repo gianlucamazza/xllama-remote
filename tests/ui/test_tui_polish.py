@@ -168,3 +168,14 @@ def test_agent_result_carries_the_last_request_usage(tmp_path: Path) -> None:
     assert result.usage["prompt_tokens"] == 2100  # summed: what the turn cost
     assert result.last_usage == {"prompt_tokens": 1100, "completion_tokens": 5}
     assert _json.dumps(result.last_usage)
+
+
+def test_footer_after_a_model_switch_says_why_nothing_was_reused() -> None:
+    err = io.StringIO()
+    repl = _repl(ReplState(model="m"), err)
+    repl.last_seconds, repl.fresh_model = 3.8, True
+    repl._footer({"prompt_tokens": 900, "completion_tokens": 22, "cached_tokens": 0})
+    repl._footer({"prompt_tokens": 950, "completion_tokens": 10, "cached_tokens": 0})
+    first, second = err.getvalue().splitlines()
+    assert first.endswith("new model, nothing cached yet")
+    assert second.endswith("0% of the prompt reused")  # only the first reply after it

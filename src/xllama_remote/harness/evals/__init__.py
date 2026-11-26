@@ -82,6 +82,7 @@ class Case:
     mode: str = "agent"  # "agent" = tools offered (REPL default); "chat" = -t none
     extra_tools: bool = False  # offer read + extra_tools.EXTRA (retrieval cases)
     web_tools: bool = False  # offer read + web_search/web_fetch (web cases)
+    profile: str = "read"  # the built-in profile offered ("all": retrieval across built-ins)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Case:
@@ -99,6 +100,7 @@ class Case:
             mode=raw.get("mode", "agent"),
             extra_tools=bool(raw.get("extra_tools", False)),
             web_tools=bool(raw.get("web_tools", False)),
+            profile=str(raw.get("profile", "read")),
         )
 
 
@@ -362,7 +364,7 @@ def _one(
     # Web cases get the real definitions, in the order of the default profile with
     # [web] set; they never reach the network here: the eval stops after the first
     # call, and without a terminal every web call is denied.
-    pool = get_tools("read", web=bool(case.web_tools or variant.get("web")))
+    pool = get_tools(case.profile, web=bool(case.web_tools or variant.get("web")))
     if case.extra_tools or variant.get("extra"):
         pool += EXTRA
     tools = (

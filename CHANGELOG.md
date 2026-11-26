@@ -67,8 +67,8 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
   - the new risk `web`: searches ask unless `allow_search`, and a fetch runs without asking only for a URL the user typed or a web tool returned, on an `allow_domains` host;
   - with a `[web]` table (even a bare header), both tools join `read`, `edit` and `shell`; `web_search` only with a provider. `in_profiles = false` keeps them to `-t web` and `all`, and without `[web]` the default stays offline;
   - `xlr doctor` checks the provider.
-- **Eval suite v1** (`xlr model eval`, 114 cases, `--save/--compare/--variant/--only`):
-  - categories: single, irrelevance (12 of its cases are short turns such as "ciao", "ok", "grazie"), multiturn, missing_param, environment (content checks, agent and chat modes), retrieval (23 cases whose tool is one of 12 MCP-style `extra_tools`) and web (12);
+- **Eval suite v1** (`xlr model eval`, 126 cases, `--save/--compare/--variant/--only`):
+  - categories: single, irrelevance (12 of its cases are short turns such as "ciao", "ok", "grazie"), multiturn, missing_param, environment (content checks, agent and chat modes), retrieval (23 cases whose tool is one of 12 MCP-style `extra_tools`, and 12 in it/es/fr/de over the built-in `all` profile) and web (12);
   - metrics: `retrieval_recall`, `text_instead_of_call` and `language_match` (the `[eval]` extra);
   - variants: `extra-tools`, `web`, language and environment placements;
   - `--repeat N` and `--seed` (trial t sends seed + t): pass rate with a 95% bootstrap interval over cases, and pass^k (cases that passed every trial);
@@ -85,7 +85,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 - **Breaking:** exit codes are now config/usage errors 2, unreachable 3, busy 4 and truncated stream 5 (they were all 1).
 - The code is split into `api/`, `harness/`, `ui/` and `cli/`.
 - `503 busy` is retried for up to `--wait` seconds before a reply starts.
-- When a profile has more tools than the model's `max_tools`, BM25 retrieval picks the ones each turn offers, kept in profile order so an unchanged set sends the same bytes. It indexes names, descriptions and parameters (as Anthropic's tool search does), and ties keep profile order.
+- When a profile has more tools than the model's `max_tools`, BM25 retrieval picks the ones each turn offers, kept in profile order so an unchanged set sends the same bytes. It indexes names, descriptions and parameters (as Anthropic's tool search does), and ties keep profile order. Built-in tools also carry everyday words in it/es/fr/de/pt (`harness/tools/keywords.py`, indexed, never sent to the model): an Italian "cerca online le ultime notizie" with `/tools all` on a 6-tool model offered no web tool before.
 - `list_dir` behaves like `ls`: dotfiles only with `all=true`, and secret stores are never listed.
 - Tool errors say what to do: a missing argument asks the model not to guess and to ask the user; a `read_file`/`edit_file` path that is a directory or does not exist points to `list_dir` or asking. Unknown arguments list the valid ones. The eval records `asked_after_error` for `missing_param` (a second step after a tool error).
 - Tool descriptions say paths are relative, with an example. `read_file` success on lfm25-1.2b went from 0/8 to 4/8 with that change alone.

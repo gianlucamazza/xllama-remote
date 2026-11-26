@@ -164,6 +164,7 @@ class Repl:
         self.select_tools: Callable[[str], str] | None = None
         self.on_language: Callable[[str | None], None] | None = None
         self.where = ""  # "xbox" (profile) or the host, for the header line
+        self.fresh_model = False  # a /model switch since the last reply (footer wording)
         self.startup_notes: list[str] = []
         if session:
             state.history = list(session.messages)
@@ -175,7 +176,7 @@ class Repl:
         codes = {"dim": "2", "red": "31", "yellow": "33"}
         return f"\x1b[{codes[style]}m{text}\x1b[0m"
 
-    def _note(self, text: str) -> None:
+    def note(self, text: str) -> None:
         """Information: indented, dimmed."""
         self.err.write(self._styled("  " + output.literal(text), "dim") + "\n")
         self.err.flush()
@@ -210,9 +211,9 @@ class Repl:
             to_err=True,
         )
         if self.resumed:
-            self._note(f"resumed “{self.resumed.title}” ({self.resumed.id}) · /history")
+            self.note(f"resumed “{self.resumed.title}” ({self.resumed.id}) · /history")
         for note in self.startup_notes:
-            self._note(note)
+            self.note(note)
         while True:
             try:
                 line = self.input_fn("xlr> ")
@@ -233,7 +234,7 @@ class Repl:
             except XlrError as exc:
                 self._error(str(exc))
             except KeyboardInterrupt:
-                self._note("interrupted")
+                self.note("interrupted")
 
     def _command(self, line: str) -> str | None:
         cmd, *args = line.split(maxsplit=1)
@@ -323,12 +324,13 @@ class Repl:
         st.model = model
         st.full_noted = False
         self.context_reported = None  # the old model's count says nothing now
+        self.fresh_model = model != previous
         self._say(f"model: {model}", to_err=True)
         if verdict.note:
-            self._note(verdict.note)
+            self.note(verdict.note)
         resident = any(m.id == model and m.active for m in listed or ())
         if self.backend_kind == "xllama" and model != previous and not resident:
-            self._note(
+            self.note(
                 "the console loads it now; the first reply takes longer and "
                 "the cached prompt is rebuilt"
             )
@@ -424,7 +426,11 @@ class Repl:
             parts.append(f"{usage['completion_tokens']} tokens")
         if usage.get("prompt_tokens") and "cached_tokens" in usage:
             share = usage["cached_tokens"] * 100 // usage["prompt_tokens"]
-            parts.append(f"{share}% of the prompt reused")
+            if share == 0 and self.fresh_model:
+                parts.append("new model, nothing cached yet")
+            else:
+                parts.append(f"{share}% of the prompt reused")
+        self.fresh_model = False
         self._say("  " + " · ".join(parts), to_err=True)
 
     def _show_status(self) -> None:
