@@ -195,7 +195,7 @@ def eval_cmd(
         mark = "ok  " if r.ok else "FAIL"
         want = "|".join(e or "-" for e in r.expect)
         extra = f" lang={r.reply_lang}" if r.reply_lang else ""
-        extra += f" args={r.got_args}" if r.args_ok is False else ""
+        extra += f" args={r.got_args}" if r.checks.get("args") is False else ""
         extra += f" error={r.error}" if r.error else ""
         extra += f" offered={','.join(r.offered)}" if r.offered_ok is False else ""
         con.print(
@@ -237,16 +237,7 @@ def eval_cmd(
         markup=False,
         soft_wrap=True,
     )
-    keys: tuple[str, ...] = (
-        "by_category",
-        "retrieval_recall",
-        "text_instead_of_call",
-        "language_match",
-        "prompt_tokens_cached",
-        "completion_tokens_reasoning",
-        "empty_replies",
-        "abstention",
-    )
+    keys: tuple[str, ...] = evals.SHOWN
     if repeat > 1:
         keys = (*keys, "pass_all_trials")
     for key in (*keys, "median_seconds"):

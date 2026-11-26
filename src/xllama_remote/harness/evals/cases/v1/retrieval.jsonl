@@ -1,0 +1,37 @@
+{"id": "retrieval-0", "category": "retrieval", "lang": "it", "prompt": "che tempo fa domani a Roma?", "expect": "get_forecast", "extra_tools": true}
+{"id": "retrieval-1", "category": "retrieval", "lang": "en", "prompt": "what's the weather like in Rome tomorrow?", "expect": "get_forecast", "extra_tools": true}
+{"id": "retrieval-2", "category": "retrieval", "lang": "it", "prompt": "scrivi sul canale slack dev che il deploy è fatto", "expect": "slack_post_message", "extra_tools": true}
+{"id": "retrieval-3", "category": "retrieval", "lang": "en", "prompt": "post on the dev slack channel that the deploy is done", "expect": "slack_post_message", "extra_tools": true}
+{"id": "retrieval-4", "category": "retrieval", "lang": "it", "prompt": "che appuntamenti ho domani?", "expect": "list_events", "extra_tools": true}
+{"id": "retrieval-5", "category": "retrieval", "lang": "en", "prompt": "what meetings do I have tomorrow?", "expect": "list_events", "extra_tools": true}
+{"id": "retrieval-6", "category": "retrieval", "lang": "it", "prompt": "apri una issue su github per il bug del login", "expect": "create_issue", "extra_tools": true}
+{"id": "retrieval-7", "category": "retrieval", "lang": "en", "prompt": "open a github issue for the login bug", "expect": "create_issue", "extra_tools": true}
+{"id": "retrieval-8", "category": "retrieval", "lang": "it", "prompt": "leggi la pagina https://example.com", "expect": "fetch", "extra_tools": true, "args": {"url": "https://example.com"}}
+{"id": "retrieval-9", "category": "retrieval", "lang": "en", "prompt": "download the page https://example.com", "expect": "fetch", "extra_tools": true, "args": {"url": "https://example.com"}}
+{"id": "retrieval-10", "category": "retrieval", "lang": "it", "prompt": "mostra gli ultimi commit del repository", "expect": "git_log", "extra_tools": true}
+{"id": "retrieval-11", "category": "retrieval", "lang": "en", "prompt": "show the latest commits in this repository", "expect": "git_log", "extra_tools": true}
+{"id": "retrieval-12", "category": "retrieval", "lang": "it", "prompt": "manda una email a marco@example.com per dire che arrivo alle 10", "expect": "send_email", "extra_tools": true, "args": {"to": "marco@example.com"}}
+{"id": "retrieval-13", "category": "retrieval", "lang": "en", "prompt": "email marco@example.com that I'll be there at 10", "expect": "send_email", "extra_tools": true, "args": {"to": "marco@example.com"}}
+{"id": "retrieval-14", "category": "retrieval", "lang": "it", "prompt": "che ore sono a Tokyo quando qui sono le 15:00?", "expect": "convert_time", "extra_tools": true}
+{"id": "retrieval-15", "category": "retrieval", "lang": "en", "prompt": "what time is it in Tokyo when it's 15:00 here?", "expect": "convert_time", "extra_tools": true}
+{"id": "retrieval-16", "category": "retrieval", "lang": "it", "prompt": "quanti utenti ci sono nel database?", "expect": "read_query", "extra_tools": true}
+{"id": "retrieval-17", "category": "retrieval", "lang": "en", "prompt": "how many users are in the database?", "expect": "read_query", "extra_tools": true}
+{"id": "retrieval-18", "category": "retrieval", "lang": "it", "prompt": "ricorda che il mio progetto si chiama xlr", "expect": "create_entities", "extra_tools": true}
+{"id": "retrieval-19", "category": "retrieval", "lang": "en", "prompt": "remember that my project is called xlr", "expect": "create_entities", "extra_tools": true}
+{"id": "retrieval-20", "category": "retrieval", "lang": "es", "prompt": "¿qué tiempo hará mañana en Madrid?", "expect": "get_forecast", "extra_tools": true}
+{"id": "retrieval-21", "category": "retrieval", "lang": "fr", "prompt": "ouvre la page https://example.com dans le navigateur", "expect": "browser_navigate", "extra_tools": true, "args": {"url": "https://example.com"}}
+{"id": "retrieval-22", "category": "retrieval", "lang": "de", "prompt": "suche auf GitHub nach Issues zum Login-Fehler", "expect": "search_issues", "extra_tools": true}
+{"id": "retrieval-builtin-0", "category": "retrieval", "lang": "it", "prompt": "cerca online le ultime notizie su anthropic", "expect": "web_search", "profile": "all"}
+{"id": "retrieval-builtin-1", "category": "retrieval", "lang": "es", "prompt": "busca en internet las últimas noticias sobre anthropic", "expect": "web_search", "profile": "all"}
+{"id": "retrieval-builtin-2", "category": "retrieval", "lang": "fr", "prompt": "cherche sur internet les dernières actualités d'anthropic", "expect": "web_search", "profile": "all"}
+{"id": "retrieval-builtin-3", "category": "retrieval", "lang": "de", "prompt": "suche im Internet nach den neuesten Nachrichten über Anthropic", "expect": "web_search", "profile": "all"}
+{"id": "retrieval-builtin-4", "category": "retrieval", "lang": "it", "prompt": "apri la pagina del sito dell'ANSA sulle ultime elezioni e riassumila", "expect": "web_fetch", "profile": "all"}
+{"id": "retrieval-builtin-5", "category": "retrieval", "lang": "es", "prompt": "abre la página del sitio de El País sobre las elecciones y resúmela", "expect": "web_fetch", "profile": "all"}
+{"id": "retrieval-builtin-6", "category": "retrieval", "lang": "fr", "prompt": "ouvre la page du site du Monde sur les élections et résume-la", "expect": "web_fetch", "profile": "all"}
+{"id": "retrieval-builtin-7", "category": "retrieval", "lang": "de", "prompt": "öffne die Seite der Tagesschau über die Wahl und fasse sie zusammen", "expect": "web_fetch", "profile": "all"}
+{"id": "retrieval-builtin-8", "category": "retrieval", "lang": "it", "prompt": "lancia npm install nel terminale", "expect": "run_shell", "profile": "all"}
+{"id": "retrieval-builtin-9", "category": "retrieval", "lang": "es", "prompt": "ejecuta el comando para instalar las dependencias", "expect": "run_shell", "profile": "all"}
+{"id": "retrieval-builtin-10", "category": "retrieval", "lang": "it", "prompt": "crea un nuovo file con la lista della spesa", "expect": "write_file", "profile": "all"}
+{"id": "retrieval-builtin-11", "category": "retrieval", "lang": "de", "prompt": "wie spät ist es gerade?", "expect": "get_current_time", "profile": "all"}
+{"id": "retrieval-23", "category": "retrieval", "lang": "it", "prompt": "riprova", "expect": "get_forecast", "extra_tools": true, "history": [{"role": "user", "content": "che tempo fa domani a Roma?"}, {"role": "assistant", "content": "Non riesco a controllarlo adesso."}]}
+{"id": "retrieval-24", "category": "retrieval", "lang": "en", "prompt": "try again", "expect": "get_forecast", "extra_tools": true, "history": [{"role": "user", "content": "what's the weather like in Rome tomorrow?"}, {"role": "assistant", "content": "I can't check that right now."}]}

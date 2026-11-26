@@ -13,6 +13,7 @@
 
 ## Done since v0.2
 
+- **Scalable structure** ([ADR 0002](adr/0002-scalable-structure.md)): tested layering (`tests/test_layers.py`), `cli/common.py` split into `state`/`agent`/`trust`, wire types in `api/wire.py` (#56); the eval suite as a package with a check registry (#59).
 - **Any OpenAI-compatible backend** (Ollama, llama.cpp, LM Studio, vLLM, OpenRouter): `backend`, `api_key_env`; `ModelProfile` resolves each model fact from overrides, the backend, models.dev, the xllama catalogue and defaults (`xlr model show`).
 - **Reply language** as an explicit setting (`language`, `--lang`, `/lang`, `"system"`), measured by `language_match`.
 - **Workspace trust** (`xlr trust`, first-run question; never the whole home directory).
@@ -36,7 +37,7 @@
 
 ## Next
 
-- **Scalable structure** ([ADR 0002](adr/0002-scalable-structure.md)): a tested layering rule, one responsibility per CLI/API module, an eval check registry, server capabilities read from `/health`, and one `Sampling` value sent in each server's dialect.
+- **Sampling parameters** ([ADR 0002](adr/0002-scalable-structure.md), deferred decision 5): one `Sampling` value (`top_k`, repetition penalty, model-card values) once xllama #609 reports in `/health` which parameters it accepts.
 
 - **Local runtime daemon** ([ADR 0001](adr/0001-local-daemon.md), #38–#47): `xlr daemon` on loopback with HTTP+SSE and an always-required bearer token. It keeps several sessions open, each with one controller, and runs one console request at a time. The CLI attaches to it automatically (`--no-daemon` opts out), `--allow-lan` is opt-in, and a thin web client lets a phone continue a session while tools run on the PC. Order: `SessionRuntime` (#39), server (#40), sessions and turns (#41), approvals (#42), auto-attach (#43), several sessions (#44), LAN (#45), web client (#46, #47).
 
