@@ -61,7 +61,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
   - metrics: `retrieval_recall`, `text_instead_of_call` and `language_match` (the `[eval]` extra);
   - variants: `extra-tools`, `web`, language and environment placements;
   - `--repeat N` and `--seed` (trial t sends seed + t): pass rate with a 95% bootstrap interval over cases, and pass^k (cases that passed every trial);
-  - `--compare` is paired per case: McNemar's exact p-value on the trials that flipped, an interval for the change, "within noise" when it includes zero; fixed/broken only for cases whose pass rate moved by ≥0.5.
+  - `--compare` is paired, one outcome per case (trials of a case are correlated): the pass-rate change on the common cases with a bootstrap interval, an exact sign test on the cases that got better vs worse (McNemar's exact test with one trial), "within noise" when the interval includes zero; fixed/broken only for cases whose pass rate moved by ≥0.5.
 - **Tests:** live contract tests (`tests/live`, gated by `XLR_LIVE_BASE_URL`). MIT licence.
 
 ### Changed
