@@ -225,7 +225,7 @@ def mcp_hub(tools: str, cwd: Path) -> Iterator[mcp_mod.McpHub]:
 def web_settings() -> web_settings_mod.WebSettings:
     """``[web]`` from the config file, validated."""
     try:
-        return web_settings_mod.parse(cfgmod.section("web"))
+        return web_settings_mod.parse(cfgmod.table("web"))
     except XlrError as exc:
         fail(exc)
 

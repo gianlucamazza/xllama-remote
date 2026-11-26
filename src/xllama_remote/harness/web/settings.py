@@ -12,7 +12,7 @@
     max_bytes = 2000000
     in_profiles = true                     # false: only -t web / all offer the web tools
 
-With a ``[web]`` section the web tools join the read, edit and shell
+With a ``[web]`` table (even an empty one) the web tools join the read, edit and shell
 profiles (see ``tools.get_tools``); without one they stay on request.
 """
 
@@ -37,7 +37,10 @@ class WebSettings:
     in_profiles: bool = False  # web tools join read/edit/shell
 
 
-def parse(section: dict[str, Any]) -> WebSettings:
+def parse(section: dict[str, Any] | None) -> WebSettings:
+    """``section`` is the ``[web]`` table, None when the config has none."""
+    present = section is not None
+    section = section or {}
     where = "[web]"
     search = section.get("search")
     provider: SearchProvider | None = None
@@ -70,5 +73,5 @@ def parse(section: dict[str, Any]) -> WebSettings:
         allow_search,
         tuple(d.lower() for d in domains),
         max_bytes,
-        in_profiles=bool(section) and in_profiles,
+        in_profiles=present and in_profiles,
     )

@@ -123,7 +123,7 @@ enabled = true
 
 ### Web tools
 
-Once `[web]` is in your config, `web_search` and `web_fetch` join the `read` (default), `edit` and `shell` profiles; `web_search` only with a `search` provider. `in_profiles = false` keeps them on request: `-t web` (or `/tools web`) and `all` always have them. They run on this machine:
+Once your config has a `[web]` table (even an empty one), `web_search` and `web_fetch` join the `read` (default), `edit` and `shell` profiles; `web_search` only with a `search` provider. `in_profiles = false` keeps them on request: `-t web` (or `/tools web`) and `all` always have them. They run on this machine:
 
 ```toml
 [web]
@@ -138,7 +138,7 @@ allow_domains = ["docs.python.org", "*.wikipedia.org"]  # fetched without asking
 - `web_search` asks before each query (it leaves your machine) unless `allow_search`.
 - `web_fetch` runs without asking only for a URL that is in the conversation (you typed it, or `web_search`/`web_fetch` returned it) on an `allow_domains` host; anything else asks and says when the URL is new. It reaches public internet addresses only (never this machine, the console or your LAN), follows redirects itself (a redirect to another host outside `allow_domains` asks), reads text and HTML up to `max_bytes` (2 MB), and honours robots.txt for URLs the model found.
 - A page comes back as the passages that best match the call's `query` (BM25), within the 1500-character tool result, not as a model summary.
-- Two more tools cost small models a little: on LFM2.5-1.2B the suite went from 85/114 to 81/114 with them on every case, the losses in irrelevance and retrieval. Set `in_profiles = false` if that matters more than the web.
+- On LFM2.5-1.2B two more tools made no measurable difference: two runs each gave 79–85/114 without them and 81–83/114 with them (`--variant web`, same order as the default profile), within run-to-run noise. `in_profiles = false` is there if you want the default offline.
 - Pages that need JavaScript or a login: use an MCP browser server (for example Playwright's) through `[mcp.servers]`.
 
 ## Commands
@@ -146,7 +146,7 @@ allow_domains = ["docs.python.org", "*.wikipedia.org"]  # fetched without asking
 | Command | What it does |
 | --- | --- |
 | `xlr` | REPL. `/help`, `/model`, `/tools`, `/thinking on`, `/compact` (the model summarizes older turns; `/compact trim` just drops them), `/clear`, `/exit` |
-| `xlr run TASK…` | One task. `-t none` plain chat · `read` (default) · `edit` · `shell` · `all` · `auto`; `-o text\|json\|stream-json`; `-c`, `--cid`, `--save`; `-` inserts stdin |
+| `xlr run TASK…` | One task. `-t none` plain chat · `read` (default) · `edit` · `shell` · `web` · `all` · `auto`; `-o text\|json\|stream-json`; `-c`, `--cid`, `--save`; `-` inserts stdin |
 | `xlr sessions ls\|show\|rm\|resume` | Saved conversations (JSONL in the platform data dir) |
 | `xlr model ls\|show\|pull\|eval` | Console models; `show` = catalogue facts; `eval` = tool-use suite (114 cases, `--variant web` adds the web tools) |
 | `xlr embed` · `xlr image` | `/v1/embeddings` · SD-Turbo `/v1/images/generations` |
@@ -161,7 +161,7 @@ Global: `--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) 
 
 ## Agent harness
 
-The model runs on the backend; tools run here. Tools act only in folders you trust: the first run in a folder asks (always / once / no), `xlr trust [PATH]` trusts it ahead of time, `run --trust` for one run; your home directory is never trusted as a whole. Each request offers the chosen tool profile (`read` by default: `list_dir`, `read_file`, `grep`, `get_current_time`) with `tool_choice: auto`; larger sets (e.g. MCP) are trimmed per request with BM25 retrieval to the model's `max_tools`. Every request carries a fresh `<environment_context>` (cwd, git, ISO date with timezone, OS), never stored in the session. Reasoning comes from the API's `reasoning_content` when the server provides it (`/thinking on` shows it); a reasoning model's reply may use whatever the prompt leaves in `n_ctx`, because its thinking counts against the same budget as the answer. Reads inside `--cwd` run freely; writes and shell commands ask on a terminal and are **refused** without one; on Linux an allowed command runs in a bubblewrap sandbox (system directories read-only, no home, no host sockets, no network, writes only in `--cwd`; `xlr doctor` shows it); `.git`, `.ssh`, `.env*` and xlr's own config are refused in every mode.
+The model runs on the backend; tools run here. Tools act only in folders you trust: the first run in a folder asks (always / once / no), `xlr trust [PATH]` trusts it ahead of time, `run --trust` for one run; your home directory is never trusted as a whole. Each request offers the chosen tool profile (`read` by default: `list_dir`, `read_file`, `grep`, `get_current_time`, plus `web_search`/`web_fetch` once `[web]` is configured) with `tool_choice: auto`; larger sets (e.g. MCP) are trimmed per request with BM25 retrieval to the model's `max_tools`. Every request carries a fresh `<environment_context>` (cwd, git, ISO date with timezone, OS), never stored in the session. Reasoning comes from the API's `reasoning_content` when the server provides it (`/thinking on` shows it); a reasoning model's reply may use whatever the prompt leaves in `n_ctx`, because its thinking counts against the same budget as the answer. Reads inside `--cwd` run freely; writes and shell commands ask on a terminal and are **refused** without one; on Linux an allowed command runs in a bubblewrap sandbox (system directories read-only, no home, no host sockets, no network, writes only in `--cwd`; `xlr doctor` shows it); `.git`, `.ssh`, `.env*` and xlr's own config are refused in every mode.
 
 Measure a model before relying on it: `xlr model eval [ID] --save`, then `--compare <report>` after a change. `--variant extra-tools` adds 12 MCP-style tools to every case; `retrieval_recall` says how often BM25 kept the tool the case needs. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
 

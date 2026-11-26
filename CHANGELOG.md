@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- With a `[web]` section, `web_search` (when a provider is set) and `web_fetch` join the `read`, `edit` and `shell` profiles, so they are on by default; `[web] in_profiles = false` keeps them to `-t web` and `all`. Without `[web]` nothing changes.
+- With a `[web]` section, `web_search` (when a provider is set) and `web_fetch` join the `read`, `edit` and `shell` profiles, so they are on by default; `[web] in_profiles = false` keeps them to `-t web` and `all`. A bare `[web]` header counts; without `[web]` nothing changes. `--variant web` now offers the web tools in that same order.
 - BM25 tool retrieval indexes parameter names and descriptions too (as Anthropic's tool search does); ties keep profile order.
 
 ### Fixed

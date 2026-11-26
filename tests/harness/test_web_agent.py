@@ -240,6 +240,8 @@ def test_make_agent_offers_web_when_configured(isolated_config: Path, tmp_path: 
         return {t.name for t in agent.tools}
 
     assert not names("read") & {"web_search", "web_fetch"}  # no [web]: on request only
+    isolated_config.write_text("[web]\n")
+    assert "web_fetch" in names("read")  # a bare [web] header is enough
     isolated_config.write_text('[web]\nallow_domains = ["docs.python.org"]\n')
     assert "web_fetch" in names("read") and "web_search" not in names("read")  # no provider
     isolated_config.write_text('[web]\nsearch = "searxng"\nsearxng_url = "http://searx.invalid"\n')

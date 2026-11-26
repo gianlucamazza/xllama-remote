@@ -185,7 +185,7 @@ def test_text_that_only_looks_like_a_url_is_skipped() -> None:
 
 
 def test_settings() -> None:
-    assert settings.parse({}) == settings.WebSettings()
+    assert settings.parse(None) == settings.WebSettings()
     parsed = settings.parse(
         {
             "search": "searxng",
@@ -198,7 +198,8 @@ def test_settings() -> None:
     assert parsed.allow_domains == ("docs.python.org", "*.wikipedia.org")
     assert isinstance(settings.parse({"search": "brave"}).provider, search.Brave)
     # A [web] section puts the web tools in the default profiles; in_profiles opts out.
-    assert parsed.in_profiles and not settings.parse({}).in_profiles
+    assert parsed.in_profiles and settings.parse({}).in_profiles  # a bare [web] counts
+    assert settings.parse(None) == settings.WebSettings()  # no [web] at all
     assert not settings.parse({"search": "brave", "in_profiles": False}).in_profiles
     for bad in (
         {"in_profiles": "yes"},
