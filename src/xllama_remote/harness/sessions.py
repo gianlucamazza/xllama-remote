@@ -14,7 +14,7 @@ import os
 import secrets
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -206,12 +206,16 @@ class SessionStore:
         session.rewrite([])
         return session
 
-    def load(self, session_id: str) -> Session:
+    def load(self, session_id: str, *, lock: bool = True) -> Session:
+        """Read a session. ``lock=False`` is for read-only listing: turns are
+        appended one record per line (an unfinished last line is skipped
+        below) and rewrites replace the file atomically, so a reader without
+        the lock sees a complete version; only writers need the revision."""
         path = self._path(session_id)
         if not path.is_file():
             raise SessionNotFound(session_id)
         session = Session(session_id, path)
-        with _locked(path):
+        with _locked(path) if lock else nullcontext():
             try:
                 with path.open("rb") as fh:
                     data = fh.read()
@@ -268,7 +272,9 @@ class SessionStore:
         out: list[SessionInfo] = []
         for updated, path in self._files():
             try:
-                session = self.load(path.stem)
+                # No lock per file: listing never writes (a lock was ~40% of
+                # the time on 500 large sessions).
+                session = self.load(path.stem, lock=False)
             except SessionNotFound:
                 continue
             out.append(

@@ -123,6 +123,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
   - a read timeout in the middle of a streamed reply keeps the text that arrived (exit 5), like a dropped connection;
   - the token estimate counts `reasoning_content` kept in history (`keep_reasoning`);
   - eval chat cases score the answer, not inline `<think>` text;
+  - `sessions ls` and `sessions resume --pick` read without the store lock: they failed with "Session store is busy" while another `xlr` was saving a turn, and the lock was ~40% of the listing time (500 sessions × 400 messages: 0.57–0.86 s → 0.36–0.44 s);
   - the trust prompt takes a key or a whole word ("oa" was read as "once") and shows the default once;
   - `xlr model eval --compare` counted content-check failures as passes;
   - the `--variant` help lists every variant;
