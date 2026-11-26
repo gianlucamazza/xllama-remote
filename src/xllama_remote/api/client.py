@@ -415,6 +415,10 @@ class XllamaClient:
         tool_choice: str | dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {"messages": list(messages), "stream": stream}
+        if stream:
+            # OpenAI and vLLM send usage in a stream only when asked (a last chunk
+            # with empty choices); xllama and llama.cpp send it anyway.
+            body["stream_options"] = {"include_usage": True}
         optional: dict[str, Any] = {
             "model": model or None,
             "max_tokens": max_tokens,

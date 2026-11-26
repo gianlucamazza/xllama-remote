@@ -66,6 +66,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 
 ### Changed
 
+- Streamed requests ask for usage (`stream_options.include_usage`): OpenAI and vLLM send it in a stream only when asked; xllama and llama.cpp ignore the field and send it anyway.
 - **Breaking:** `xlr` alone opens the REPL. `xlr run` replaces `chat` and `agent` (`-t none` is plain chat; `-o text|json|stream-json`).
 - **Breaking:** commands are grouped: `model ls|show|pull|eval`, `config show|set|use|profile …`, `train status|prefs`, `sessions … resume`.
 - **Breaking:** exit codes are now config/usage errors 2, unreachable 3, busy 4 and truncated stream 5 (they were all 1).
@@ -108,6 +109,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
   - stdin is read only for `-` or an empty prompt, so idle stdin never hangs;
   - `config set` keeps the other keys in the config file;
   - the trust prompt in the home directory offers only once/no (it used to accept "always" and silently not save it);
+  - the trust prompt takes a key or a whole word ("oa" was read as "once") and shows the default once;
   - `xlr model eval --compare` counted content-check failures as passes;
   - the `--variant` help lists every variant;
   - eval chat cases skipped the context fit the REPL and `run` apply; the three paths now share `turn.fit_chat`.

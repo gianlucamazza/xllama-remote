@@ -402,11 +402,14 @@ def ensure_trust(cwd: Path, tools: str, *, assume: bool = False) -> str:
     con.print(f"Let xlr use tools ([bold]{tools}[/]) in {here}?")
     choices = {"o": "once", "n": "no"} if home else {"a": "always", "o": "once", "n": "no"}
     label = " / ".join(f"[{k}]{v[1:]}" if k != "n" else "[N]o" for k, v in choices.items())
+    words = {word: key for key, word in choices.items()}
     while True:
-        answer = typer.prompt(label, default="n", err=True).strip().lower()[:1]
-        if answer in choices:
+        # The label marks the default ([N]o), so typer's "[n]" is not repeated.
+        typed = typer.prompt(label, default="n", show_default=False, err=True).strip().lower()
+        answer = typed if typed in choices else words.get(typed, "")
+        if answer:
             break
-        con.print(f"please answer {', '.join(choices)}")
+        con.print(f"please answer {', '.join(choices)} (or {', '.join(words)})")
     if answer == "a":
         cfgmod.trust_dir(here)
         con.print(f"trusted (saved): {here}")

@@ -274,3 +274,27 @@ def test_missing_ids_count_only_empty_calls() -> None:
         ]
     )
     assert [c.id for c in calls] == ["x", "call_1"]
+
+
+@respx.mock
+def test_stream_asks_for_usage_and_reads_the_empty_choices_chunk() -> None:
+    """OpenAI/vLLM send usage only with stream_options.include_usage, in a last
+    chunk whose choices are empty."""
+    usage_chunk = "data: " + json.dumps(
+        {"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 2}}
+    )
+    route = respx.post(CHAT_URL).mock(
+        return_value=_sse(_chunk({"content": "hi"}), usage_chunk + "\n\n", "data: [DONE]\n\n")
+    )
+    with XllamaClient(BASE_URL) as client:
+        events = list(client.stream(USER))
+        body = json.loads(route.calls[0].request.content)
+        assert body["stream_options"] == {"include_usage": True}
+        assert events[-1].usage == {"prompt_tokens": 7, "completion_tokens": 2}
+        respx.post(CHAT_URL).mock(
+            return_value=httpx.Response(
+                200, json={"choices": [{"message": {"role": "assistant", "content": "x"}}]}
+            )
+        )
+        client.complete(USER)
+        assert "stream_options" not in json.loads(respx.calls.last.request.content)
