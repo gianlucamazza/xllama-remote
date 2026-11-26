@@ -1,0 +1,256 @@
+# SPDX-License-Identifier: MIT
+"""The agent a command runs: approvals, sandbox, permissions, hooks, MCP, the
+web tools and the notes printed about them."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from textwrap import indent
+from typing import Any
+
+import typer
+from rich.markup import escape
+from rich.text import Text
+
+from xllama_remote.api import config as cfgmod
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.api.errors import ConfigError, XlrError
+from xllama_remote.cli.state import fail
+from xllama_remote.harness import mcp as mcp_mod
+from xllama_remote.harness import sandbox
+from xllama_remote.harness.agent import Agent, AgentEvent
+from xllama_remote.harness.hooks import HookSpec
+from xllama_remote.harness.language import NAMES
+from xllama_remote.harness.models import ModelProfile
+from xllama_remote.harness.permissions import NO_READ_NAMES, ApprovalRequest, Mode, Permissions
+from xllama_remote.harness.sandbox import SandboxMode
+from xllama_remote.harness.tools import Tool, get_tools
+from xllama_remote.harness.tools.registry import WEB_TOOLS
+from xllama_remote.harness.web import Web
+from xllama_remote.harness.web import extract as web_extract
+from xllama_remote.harness.web import settings as web_settings_mod
+from xllama_remote.harness.web.fetch import Fetcher
+from xllama_remote.ui import output
+
+
+def tty_approver() -> Any:
+    """An approval callback on an interactive terminal, else None (deny)."""
+    if not output.can_ask():
+        return None
+
+    def ask(summary: str) -> bool:
+        output.err().print(Text.assemble(("\nAllow? ", "bold yellow"), output.literal(summary)))
+        return typer.confirm("Run it", default=False, err=True)
+
+    return ask
+
+
+def repl_approver(cwd: Path | None = None) -> Callable[[ApprovalRequest], bool] | None:
+    if not output.can_ask():
+        return None
+
+    def ask(request: ApprovalRequest) -> bool:
+        # One question line, then what would run, indented and dim. Only the
+        # target is shortened: the summary is shown exactly as it would run
+        # (shortening paths inside a shell command can change its meaning).
+        from xllama_remote.ui.render import short_paths
+
+        raw_target = str(request.target)
+        same_as_cwd = cwd is not None and Path(raw_target).resolve() == Path(cwd).resolve()
+        target = "" if same_as_cwd else short_paths(raw_target, cwd)
+        details = indent(output.literal(request.summary), "    ")
+        output.err().print(
+            Text.assemble(
+                ("? ", "bold yellow"),
+                ("Allow ", "bold"),
+                (output.literal(str(request.tool)), "bold cyan"),
+                (f" on {output.literal(target)}" if target else "", "bold"),
+                "\n",
+                (details, "dim"),
+            ),
+            soft_wrap=True,
+        )
+        try:
+            return typer.confirm("  Run it", default=False, err=True)
+        except typer.Abort as exc:
+            # Typer normalizes both Ctrl+C and EOF to Abort. The REPL owns the turn.
+            raise KeyboardInterrupt from exc
+
+    return ask
+
+
+def sandbox_mode() -> SandboxMode:
+    """``[agent] sandbox`` from the config file (default ``auto``)."""
+    raw = cfgmod.section("agent").get("sandbox", "auto")
+    if raw not in sandbox.MODES:
+        raise ConfigError(
+            f"[agent] sandbox must be one of {', '.join(sandbox.MODES)}, not {raw!r}."
+        )
+    return raw  # type: ignore[no-any-return]
+
+
+def mcp_servers() -> list[mcp_mod.ServerSpec]:
+    """``[mcp.servers.*]`` from the config file, validated."""
+    return mcp_mod.parse_servers(cfgmod.section("mcp"))
+
+
+def new_mcp_hub(tools: str, cwd: Path) -> mcp_mod.McpHub:
+    """The (not yet started) hub for the enabled MCP servers; raises XlrError
+    on a bad ``[mcp]`` table. Nothing starts with ``-t none`` or no server."""
+    specs = mcp_mod.parse_servers(cfgmod.section("mcp")) if tools != "none" else []
+    return mcp_mod.McpHub(
+        specs,
+        cwd=cwd.resolve(),
+        reserved={t.name for t in get_tools("all")},
+        on_warning=lambda m: output.err().print(
+            Text.assemble(("warning: ", "yellow"), output.literal(m))
+        ),
+    )
+
+
+@contextmanager
+def mcp_hub(tools: str, cwd: Path) -> Iterator[mcp_mod.McpHub]:
+    """Connections to the enabled MCP servers, for one run or REPL session."""
+    try:
+        hub = new_mcp_hub(tools, cwd)
+    except XlrError as exc:
+        fail(exc)
+    try:
+        with hub:
+            yield hub
+    except XlrError as exc:
+        fail(exc)
+
+
+def web_settings() -> web_settings_mod.WebSettings:
+    """``[web]`` from the config file, validated."""
+    return web_settings_mod.parse(cfgmod.table("web"))
+
+
+def permissions(cwd: Path, mode: Mode) -> Permissions:
+    agent_cfg = cfgmod.section("agent")
+    web = web_settings()
+    allow = [s for s in agent_cfg.get("allow_shell", []) if isinstance(s, str)]
+    deny = [s for s in agent_cfg.get("deny", []) if isinstance(s, str)]
+    return Permissions(
+        cwd=cwd,
+        mode=mode,
+        allow_shell=allow,
+        allow_mcp=mcp_mod.allowed(mcp_servers()),
+        deny=deny,
+        ask=tty_approver(),
+        sandbox=sandbox_mode(),
+        sandbox_read=sandbox_read(agent_cfg.get("sandbox_read", [])),
+        allow_web=web.allow_domains,
+        allow_search=web.allow_search,
+    )
+
+
+def sandbox_read(raw: object) -> list[Path]:
+    """``[agent] sandbox_read``, checked now so a bad path fails before any command."""
+    if not isinstance(raw, list) or not all(isinstance(p, str) for p in raw):
+        raise ConfigError("[agent] sandbox_read must be a list of paths (strings).")
+    try:
+        return sandbox.check_read_paths([Path(p) for p in raw], no_read=NO_READ_NAMES)
+    except sandbox.SandboxRefused as exc:
+        raise ConfigError(f"[agent] {exc}") from exc
+
+
+def note_sandbox(perms: Permissions, tool_list: list[Tool]) -> None:
+    """Say once when shell commands will run unconfined under ``sandbox = "auto"``."""
+    global _SANDBOX_NOTED
+    if perms.sandbox != "auto" or _SANDBOX_NOTED:
+        return
+    if not any(t.name == "run_shell" for t in tool_list):
+        return
+    status = sandbox.probe()
+    if not status.available:
+        _SANDBOX_NOTED = True
+        output.err().print(
+            f"[yellow]note:[/] shell commands run without an OS sandbox ({status.reason}); "
+            'set [agent] sandbox = "off" to silence this or "bwrap" to require it.',
+            highlight=False,
+        )
+
+
+def hook_specs() -> list[HookSpec]:
+    return [h for h in (HookSpec.parse(raw) for raw in cfgmod.hooks()) if h is not None]
+
+
+_WARNED: set[str] = set()
+
+
+_SANDBOX_NOTED = False
+
+
+def language_note(model: str | None, profile: ModelProfile, language: str | None) -> str | None:
+    """Once per model+language: the model card does not list this language."""
+    key = f"lang:{model}:{language}"
+    if profile.covers(language) is not False or key in _WARNED:
+        return None
+    _WARNED.add(key)
+    name = NAMES.get(language or "", language)
+    langs = ", ".join(profile.languages or ())
+    return f"{model}'s model card doesn't list {name} ({langs}); replies may drift"
+
+
+def warn_language(model: str | None, profile: ModelProfile, language: str | None) -> None:
+    note = language_note(model, profile, language)
+    if note:
+        output.err().print(f"[yellow]note:[/] {escape(output.literal(note))}", highlight=False)
+
+
+def mode_for(accept_edits: bool, yolo: bool) -> Mode:
+    return "yolo" if yolo else "accept-edits" if accept_edits else "default"
+
+
+def make_agent(
+    client: XllamaClient,
+    *,
+    model: str | None,
+    tools: str,
+    cwd: Path,
+    mode: Mode,
+    profile: ModelProfile | None = None,
+    max_steps: int = 8,
+    max_tokens: int = 512,
+    on_event: Callable[[AgentEvent], None] | None = None,
+    extra_tools: list[Tool] | None = None,
+) -> Agent:
+    """An agent with the ``tools`` profile plus ``extra_tools`` (MCP), if any."""
+    web = web_settings()
+    try:
+        tool_list = get_tools(tools, web=web.in_profiles)
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+    if web.provider is None:  # never offer a tool that cannot work
+        tool_list = [t for t in tool_list if t.name != "web_search"]
+    if tools != "none":
+        tool_list += extra_tools or []
+    if profile and tool_list and not profile.tools and model not in _WARNED:
+        _WARNED.add(model or "")
+        source = profile.sources.get("tools", "default")
+        output.err().print(
+            f"[yellow]note:[/] {model} is not known to support tool calls (source: {source}); "
+            f'set [models."{model}"] tools = true if it does.'
+        )
+    perms = permissions(cwd, mode)
+    note_sandbox(perms, tool_list)
+    has_web = any(t.name in WEB_TOOLS for t in tool_list)
+    if has_web and not web_extract.available() and "web-extract" not in _WARNED:
+        _WARNED.add("web-extract")
+        output.err().print(f"[yellow]note:[/] {web_extract.INSTALL_HINT}", highlight=False)
+    return Agent(
+        client,
+        tools=tool_list,
+        permissions=perms,
+        model=model,
+        hooks=hook_specs(),
+        max_steps=max_steps,
+        max_tokens=max_tokens,
+        on_event=on_event,
+        profile=profile,
+        web=Web(Fetcher(max_bytes=web.max_bytes), web.provider) if has_web else None,
+    )

@@ -232,7 +232,7 @@ def test_web_tools_join_default_profiles() -> None:
 
 
 def test_make_agent_offers_web_when_configured(isolated_config: Path, tmp_path: Path) -> None:
-    from xllama_remote.cli.common import make_agent
+    from xllama_remote.cli.agent import make_agent
 
     def names(tools: str) -> set[str]:
         client = XllamaClient(BASE_URL)

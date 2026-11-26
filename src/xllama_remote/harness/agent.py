@@ -20,14 +20,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from xllama_remote.api.client import (
-    Completion,
-    ProgressCallback,
-    StreamEvent,
-    ToolCall,
-    XllamaClient,
-)
+from xllama_remote.api.client import ProgressCallback, XllamaClient
 from xllama_remote.api.errors import ApiError, ContextLengthError
+from xllama_remote.api.wire import Completion, StreamEvent, ToolCall
 from xllama_remote.harness import environment
 from xllama_remote.harness.cancel import CancelToken
 from xllama_remote.harness.context import (

@@ -17,7 +17,7 @@ pytest.importorskip("mcp")
 from mcp.server import MCPServer  # noqa: E402
 
 from tests.conftest import BASE_URL  # noqa: E402
-from xllama_remote.api.client import XllamaClient  # noqa: E402
+from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import ConfigError  # noqa: E402
 from xllama_remote.harness import mcp  # noqa: E402
 from xllama_remote.harness.agent import Agent  # noqa: E402

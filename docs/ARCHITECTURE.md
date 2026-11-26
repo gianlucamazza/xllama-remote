@@ -22,7 +22,7 @@ flowchart TB
   Client --> LAN["backend: xllama LAN API or OpenAI-compatible"]
 ```
 
-Code is split by layer under `src/xllama_remote/`; lower layers never import upper ones (`api` ← `harness` ← `ui` ← `cli`).
+Code is split by layer under `src/xllama_remote/`; lower layers never import upper ones: `api` ← `harness` ← {`ui`, `daemon`} ← `cli`, with `ui` and `daemon` unaware of each other. `tests/test_layers.py` checks every import, lazy ones included ([ADR 0002](adr/0002-scalable-structure.md)); a new package has to be given its layer there.
 
 | Package / module | Role |
 | --- | --- |
@@ -32,7 +32,8 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `api/discovery` | `xlr discover`: TCP connect + `/health` over a private range (this network via the Linux netmask when it has ≤1024 addresses, else the /24 around this machine), xllama replies only |
 | `api/errors` | Typed errors, each with a stable exit code |
 | `api/sse` | `data:` frames with `[DONE]` tracking; NDJSON for `/api/pull` |
-| `api/client` | Every LAN API endpoint; 503 retry; truncation detection; tool-call parsing |
+| `api/wire` | The chat wire format, no I/O: `Completion`, `ToolCall`, `StreamEvent`, `ModelInfo` and their parsers (replies, tool calls, usage, reasoning fields) |
+| `api/client` | Transport and every LAN API endpoint; 503 retry; truncation detection; stream assembly |
 | `harness/turn` | Builds every request (profile, tools, system prompt, environment) for the REPL, `xlr run` and the evals |
 | `harness/models` | `ModelProfile`: per-field resolution (override → backend → models.dev → catalogue → default); reply and request budgets |
 | `harness/environment` | The `<environment_context>` block, built once per turn and stored with it |
@@ -59,9 +60,12 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `ui/output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |
 | `daemon/` | `xlr daemon` (optional `[daemon]` extra, [ADR 0001](adr/0001-local-daemon.md)): loopback-only Starlette app behind a Host/Origin allowlist and a bearer token (`0600` file), single instance by a lock held for its lifetime, state file for other processes; `service` runs sessions and turns (see [Local daemon](#local-daemon)) |
 | `harness/cancel` | Cooperative cancel of a turn on another thread: checked between steps, before each tool call and on every streamed line |
-| `cli/` | Thin typer layer: argument parsing and wiring only |
+| `cli/state` | What every command shares: `State` (config, client, model profiles), the common options, `fail` |
+| `cli/agent` | The agent a command runs: approvals, sandbox, permissions, hooks, MCP hub, web settings, `make_agent` |
+| `cli/trust` | `ensure_trust`: tools in a folder only if trusted, asked once, or refused |
+| `cli/` (commands) | Thin typer layer: argument parsing and wiring only |
 
-Tests mirror the layers: `tests/api`, `tests/harness`, `tests/cli`, plus `tests/live` against a console.
+Tests mirror the layers: `tests/api`, `tests/harness`, `tests/ui`, `tests/daemon`, `tests/cli`, plus `tests/live` against a console and `tests/test_layers.py` for the import rule.
 
 ## Wire contract (xllama `docs/api-endpoint.md`)
 

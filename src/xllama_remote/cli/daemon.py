@@ -13,15 +13,8 @@ import typer
 from xllama_remote.api import config as cfgmod
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import ConfigError, XlrError
-from xllama_remote.cli.common import (
-    JsonOpt,
-    State,
-    fail,
-    make_agent,
-    mode_for,
-    new_mcp_hub,
-    state,
-)
+from xllama_remote.cli.agent import make_agent, mode_for, new_mcp_hub
+from xllama_remote.cli.state import JsonOpt, State, fail, state
 from xllama_remote.daemon import DEFAULT_PORT, auth
 from xllama_remote.daemon import state as state_mod
 from xllama_remote.daemon.service import OpenRuntime, Service

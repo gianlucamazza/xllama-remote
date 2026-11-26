@@ -240,11 +240,11 @@ def test_config_sandbox_read_is_checked_at_load(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from xllama_remote.api.errors import ConfigError
-    from xllama_remote.cli import common
+    from xllama_remote.cli import agent
 
     monkeypatch.setenv("HOME", str(tmp_path))  # what both Path.home and ~ read
     (tmp_path / "uv").mkdir()
-    assert common.sandbox_read(["~/uv"]) == [(tmp_path / "uv").resolve()]
+    assert agent.sandbox_read(["~/uv"]) == [(tmp_path / "uv").resolve()]
     for bad in (["~"], ["~/.aws"], "~/uv", [3]):
         with pytest.raises(ConfigError):  # the command turns it into an exit
-            common.sandbox_read(bad)
+            agent.sandbox_read(bad)

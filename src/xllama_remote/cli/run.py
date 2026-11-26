@@ -14,23 +14,25 @@ from urllib.parse import urlsplit
 import typer
 
 from xllama_remote.api.errors import ConfigError, StreamTruncatedError, XlrError
-from xllama_remote.cli.common import (
-    CwdOpt,
-    JsonOpt,
-    State,
-    ToolsOpt,
-    ensure_trust,
-    fail,
+from xllama_remote.cli.agent import (
     language_note,
     make_agent,
     mcp_hub,
     mode_for,
-    open_session,
-    read_prompt,
     repl_approver,
-    state,
     warn_language,
 )
+from xllama_remote.cli.state import (
+    CwdOpt,
+    JsonOpt,
+    State,
+    ToolsOpt,
+    fail,
+    open_session,
+    read_prompt,
+    state,
+)
+from xllama_remote.cli.trust import ensure_trust
 from xllama_remote.harness import environment
 from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.language import normalize
