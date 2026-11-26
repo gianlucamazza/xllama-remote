@@ -64,7 +64,7 @@ def test_a_bad_id_keeps_the_model_and_says_why(tmp_path: Path) -> None:
     repl.run()
     assert repl.state.model == "lfm25-350m"
     text = err.getvalue()
-    assert "not a chat model" in text and "nope is not on this backend" in text
+    assert "not a chat model" in text and "nope is not on this console" in text
     assert text.count("(model unchanged)") == 2
 
 
@@ -89,3 +89,26 @@ def test_bare_model_lists_or_picks(tmp_path: Path) -> None:
     picked.pick_model = lambda rows: seen.extend(r.id for r in rows) or "big"
     picked.run()
     assert picked.state.model == "big" and seen[:2] == ["lfm25-350m", "big"]
+
+
+def test_a_header_write_failure_leaves_everything_unchanged(tmp_path: Path) -> None:
+    from xllama_remote.api.errors import XlrError
+
+    err = io.StringIO()
+    repl = _repl(tmp_path, err, lines=["/model big", "/exit"])
+    assert repl.session is not None
+
+    def broken(model: str) -> None:
+        raise XlrError("Session changed on disk")
+
+    repl.session.set_model = broken  # type: ignore[method-assign]
+    before = (repl.state.model, repl.state.n_ctx)
+    repl.run()
+    assert (repl.state.model, repl.state.n_ctx) == before and "(model unchanged)" in err.getvalue()
+
+
+def test_no_load_note_for_the_model_already_resident(tmp_path: Path) -> None:
+    err = io.StringIO()
+    repl = _repl(tmp_path, err, lines=["/model big", "/model lfm25-350m", "/exit"])
+    repl.run()
+    assert err.getvalue().count("the console loads it now") == 1  # big, not the active one

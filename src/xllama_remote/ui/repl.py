@@ -244,18 +244,23 @@ class Repl:
             except XlrError as exc:  # e.g. a bad [models."<id>"] override
                 self._say(f"error: {exc} (model unchanged)", to_err=True)
                 return False
+        if self.session:
+            try:  # first: if the header cannot be written, nothing has changed
+                self.session.set_model(model)
+            except XlrError as exc:
+                self._say(f"error: {exc} (model unchanged)", to_err=True)
+                return False
         previous = st.model
         if prof is not None:
             self.apply_profile(prof)
         st.model = model
         st.full_noted = False
         self.context_reported = None  # the old model's count says nothing now
-        if self.session:
-            self.session.set_model(model)
         self._say(f"model: {model}", to_err=True)
-        if verdict.note and listed:
+        if verdict.note:
             self._say(f"note: {verdict.note}", to_err=True)
-        if self.backend_kind == "xllama" and model != previous:
+        resident = any(m.id == model and m.active for m in listed or ())
+        if self.backend_kind == "xllama" and model != previous and not resident:
             self._say(
                 "note: the console loads it now; the first reply takes longer and "
                 "the cached prompt is rebuilt.",
@@ -274,7 +279,7 @@ class Repl:
     def _choose_model(self) -> None:
         """Bare /model: the picker in the full editor, else the list."""
         listed = list(self.list_models()) if self.list_models is not None else []
-        rows = model_choice.choices(listed, self.backend_kind)
+        rows = model_choice.choices(listed, self.backend_kind)  # [] when nothing was listed
         if not rows:
             self._say(f"model: {self.state.model or 'console default'} (no list from the backend)")
             return

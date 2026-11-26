@@ -30,14 +30,27 @@ def test_a_catalogue_model_not_downloaded_points_to_pull() -> None:
     assert not verdict.ok and "xlr model pull llama32-3b" in str(verdict.note)
 
 
-def test_an_unknown_id_gets_close_suggestions() -> None:
-    verdict = mc.validate("lfm25-35m", LISTED, "openai")
+def test_an_unknown_id_is_refused_on_xllama_with_suggestions() -> None:
+    verdict = mc.validate("lfm25-35m", LISTED, "xllama")
     assert not verdict.ok and "did you mean lfm25-350m" in str(verdict.note)
 
 
+def test_other_backends_try_an_unlisted_id_with_a_warning() -> None:
+    """OpenRouter :online variants, Ollama bare names, proxies with partial lists."""
+    verdict = mc.validate("openai/gpt-4o:online", [ModelInfo("openai/gpt-4o")], "openai")
+    assert verdict.model == "openai/gpt-4o:online" and "trying it" in str(verdict.note)
+    latest = mc.validate("llama3", [ModelInfo("llama3:latest")], "openai")
+    assert latest.model == "llama3:latest"
+
+
 def test_nothing_listed_means_it_cannot_be_checked() -> None:
-    verdict = mc.validate("anything", [], "openai")
-    assert verdict.ok and "can't be checked" in str(verdict.note)
+    assert mc.validate("anything", [], "xllama") == mc.Verdict("anything")
+    assert mc.choices([], "xllama") == []  # an empty list says nothing about downloads
+
+
+def test_an_embedding_catalogue_model_is_not_suggested_for_pull() -> None:
+    verdict = mc.validate("embed-nomic-v2-moe", LISTED, "xllama")
+    assert not verdict.ok and "model pull" not in str(verdict.note)
 
 
 def test_default_is_the_active_chat_model_else_the_first() -> None:

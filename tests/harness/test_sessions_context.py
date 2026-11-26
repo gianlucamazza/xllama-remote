@@ -319,3 +319,13 @@ def test_listing_skips_a_turn_still_being_written(tmp_path: Path) -> None:
     with session.path.open("a", encoding="utf-8") as fh:
         fh.write('{"type": "turn", "messages": [{"role": "user", "content": "half')
     assert store.list()[0].messages == 2
+
+
+def test_set_model_keeps_the_old_model_if_the_rewrite_fails(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path)
+    session = store.create("a")
+    other = store.load(session.id)
+    other.extend([{"role": "user", "content": "x"}])  # someone else wrote it
+    with pytest.raises(XlrError):
+        session.set_model("b")
+    assert session.model == "a"

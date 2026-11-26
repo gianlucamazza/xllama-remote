@@ -410,6 +410,12 @@ def test_repl_continue_no_save_leaves_the_existing_session_intact(
     assert result.exit_code == 0, cli_output(result)
     assert "fresh answer" in result.stdout
     assert session.path.read_bytes() == original
+    # a different model for this run is not written into the header either
+    other = runner.invoke(
+        app, ["-t", "none", "-c", "--no-save", "-m", "lfm25-1.2b-instruct"], input="/exit\n"
+    )
+    assert other.exit_code == 0, cli_output(other)
+    assert session.path.read_bytes() == original
 
 
 @respx.mock
@@ -604,8 +610,8 @@ def test_a_resumed_sessions_missing_model_falls_back_with_a_note(
 
     st = State()
     st._models = [ModelInfo("lfm25-350m", active=True)]
-    monkeypatch.setattr(State, "backend", lambda self, client: "openai")
+    monkeypatch.setattr(State, "backend", lambda self, client: "xllama")
     monkeypatch.delenv("XLR_MODEL", raising=False)
     chosen = st.pick_model(None, None, session_model="gone-model")  # type: ignore[arg-type]
     assert chosen == "lfm25-350m"
-    assert "session's model gone-model is not on this backend" in capsys.readouterr().err
+    assert "gone-model is not on this console" in capsys.readouterr().err

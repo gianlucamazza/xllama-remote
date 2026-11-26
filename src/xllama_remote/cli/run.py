@@ -324,8 +324,11 @@ def launch_repl(
         prof = profile_for(chosen)
         rs.language = st.cfg().language
         warn_language(chosen, prof, rs.language)
-        if session:
-            session.set_model(chosen)  # the header holds the model actually used
+        if session and save:  # -c --no-save reads the session without touching it
+            try:
+                session.set_model(chosen)  # the header holds the model actually used
+            except XlrError as exc:
+                fail(exc)
 
         def factory(s: ReplState) -> Agent:
             agent = make_agent(

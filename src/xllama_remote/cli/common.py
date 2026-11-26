@@ -125,9 +125,9 @@ class State:
         """The model to start with (``harness/model_choice`` rules).
 
         ``-m``, then a resumed session's model, then the config's; else the
-        active chat model, else the first one. An explicit or configured id the
-        backend does not serve is an error with a hint; a session's model that
-        is gone (deleted, renamed) falls back to the default with a note, so the
+        active chat model, else the first one. An explicit or configured id that
+        ``validate`` refuses is an error with its hint; a session's refused
+        model (deleted, renamed) falls back to the default with a note, so the
         conversation can still be resumed."""
         listed = self._safe_models(client)
         backend = self.backend(client)
@@ -140,16 +140,16 @@ class State:
                 continue
             verdict = model_choice.validate(candidate, listed, backend)
             if verdict.ok and verdict.model:
-                if verdict.note and listed:
-                    output.err().print(f"[dim]{verdict.note}[/]", highlight=False)
+                if verdict.note:
+                    output.err().print(f"[yellow]note:[/] {verdict.note}", highlight=False)
                 return verdict.model
             if source == "session":
                 output.err().print(
-                    f"[yellow]note:[/] the session's model {verdict.note}; using the default.",
+                    f"[yellow]note:[/] the session's model: {verdict.note}; using the default.",
                     highlight=False,
                 )
                 continue
-            fail(ConfigError(f"Model {verdict.note}."))
+            fail(ConfigError(f"{verdict.note}."))
         chosen = model_choice.default_model(listed)
         if chosen is None:
             fail(ConfigError("No model to use: pass -m ID (see `xlr model ls`)."))
