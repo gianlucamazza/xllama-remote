@@ -70,6 +70,7 @@ def main(
     no_save: Annotated[bool, typer.Option("--no-save", help="REPL: do not keep it.")] = False,
     plain_repl: run.PlainReplOpt = False,
     no_agent_stream: run.NoAgentStreamOpt = False,
+    no_alt_screen: run.NoAltScreenOpt = False,
     version: Annotated[
         bool,
         typer.Option("--version", callback=_version_callback, is_eager=True, help="Show version."),
@@ -88,6 +89,7 @@ def main(
             save=not no_save,
             plain=plain_repl,
             no_agent_stream=no_agent_stream,
+            no_alt_screen=no_alt_screen,
         )
 
 

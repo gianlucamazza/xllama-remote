@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 import time
 from collections.abc import Callable
@@ -61,6 +60,15 @@ PlainReplOpt = Annotated[
 
 NoAgentStreamOpt = Annotated[
     bool, typer.Option("--no-agent-stream", help="Wait for complete replies in agent mode.")
+]
+
+
+NoAltScreenOpt = Annotated[
+    bool,
+    typer.Option(
+        "--no-alt-screen",
+        help="Keep the conversation in the terminal's scrollback (no separate screen).",
+    ),
 ]
 
 
@@ -293,6 +301,7 @@ def launch_repl(
     save: bool = True,
     plain: bool = False,
     no_agent_stream: bool = False,
+    no_alt_screen: bool = False,
 ) -> None:
     """Interactive session (``xlr`` with no command, or ``xlr sessions resume``)."""
     session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
@@ -347,11 +356,7 @@ def launch_repl(
             agent.permissions.approve = repl_approver(agent.permissions.cwd)
             return agent
 
-        enhanced = (
-            not plain
-            and os.environ.get("TERM") != "dumb"
-            and all(output.is_tty(stream) for stream in (sys.stdin, sys.stdout, sys.stderr))
-        )
+        enhanced = not plain and output.interactive()
         input_fn: Callable[[str], str] = input
         if enhanced:
             from xllama_remote.ui.prompt import prompt_session
@@ -402,7 +407,12 @@ def launch_repl(
                 color=output.use_color(sys.stdout),
             )
         repl.on_language = lambda code: warn_language(rs.model, profile_for(rs.model), code)
-        repl.run()
+        from xllama_remote.ui.screen import alternate_screen
+
+        # Only the REPL itself: trust, picker and startup errors stay on the
+        # normal screen, and so does the "session … (resume: …)" line below.
+        with alternate_screen(sys.stdout, enabled=enhanced and not no_alt_screen):
+            repl.run()
     if session and save:
         output.err().print(
             f"[dim]session {session.id} (resume: xlr sessions resume {session.id})[/]"
@@ -469,6 +479,7 @@ def sessions_resume(
     cwd: CwdOpt = Path("."),
     plain: PlainReplOpt = False,
     no_agent_stream: NoAgentStreamOpt = False,
+    no_alt_screen: NoAltScreenOpt = False,
     model: Annotated[
         str | None, typer.Option("--model", "-m", help="Override the saved model.")
     ] = None,
@@ -477,9 +488,7 @@ def sessions_resume(
     if pick:
         if session_id is not None:
             fail(ConfigError("--pick cannot be combined with a session ID."))
-        if os.environ.get("TERM") == "dumb" or not all(
-            output.is_tty(stream) for stream in (sys.stdin, sys.stdout, sys.stderr)
-        ):
+        if not output.interactive():
             fail(ConfigError("--pick requires an interactive terminal."))
         from xllama_remote.ui.session_picker import pick_session
 
@@ -501,6 +510,7 @@ def sessions_resume(
         cid=session_id,
         plain=plain,
         no_agent_stream=no_agent_stream,
+        no_alt_screen=no_alt_screen,
         model=model,
     )
 

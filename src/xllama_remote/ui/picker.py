@@ -86,17 +86,23 @@ def pick(
         nonlocal selected
         selected = max(0, min(selected + 1, len(matches()) - 1))
 
+    def finish(event: KeyPressEvent, result: T | None) -> None:
+        # A second key (Ctrl+C twice, Esc then Ctrl+C) can arrive before the
+        # application has closed; exiting twice raises in prompt_toolkit.
+        if not event.app.is_done:
+            event.app.exit(result=result)
+
     @keys.add("enter", eager=True)
     def choose(event: KeyPressEvent) -> None:
         found = matches()
         if found and selectable(found[selected]):
-            event.app.exit(result=found[selected])
+            finish(event, found[selected])
 
     @keys.add("escape")
     @keys.add("c-c", eager=True)
     @keys.add("c-d", eager=True)
     def cancel(event: KeyPressEvent) -> None:
-        event.app.exit(result=None)
+        finish(event, None)
 
     layout = HSplit(
         [

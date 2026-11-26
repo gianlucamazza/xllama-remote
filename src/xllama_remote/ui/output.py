@@ -34,6 +34,25 @@ def is_tty(stream: TextIO | None = None) -> bool:
     return bool(getattr(stream, "isatty", lambda: False)())
 
 
+# Terminal capabilities: one definition each, used by every caller.
+
+
+def can_ask() -> bool:
+    """A person can answer a question: stdin and stderr are terminals."""
+    return is_tty(sys.stdin) and is_tty(sys.stderr)
+
+
+def can_redraw(stream: TextIO) -> bool:
+    """Cursor control works on ``stream`` (erase a line, move the cursor)."""
+    return is_tty(stream) and os.environ.get("TERM") != "dumb"
+
+
+def interactive() -> bool:
+    """The full-screen-capable terminal the editor, pickers and the alternate
+    screen need: all three streams are terminals and ``TERM`` is not dumb."""
+    return can_ask() and is_tty(sys.stdout) and os.environ.get("TERM") != "dumb"
+
+
 def out() -> Console:
     # Constructed per call so CliRunner's stdout redirection is honoured.
     return Console(no_color=not use_color(), highlight=False)
