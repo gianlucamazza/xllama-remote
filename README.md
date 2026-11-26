@@ -17,6 +17,7 @@ uv tool install git+https://github.com/gianlucamazza/xllama-remote.git
 # with the MCP client (official SDK):
 uv tool install 'xllama-remote[mcp] @ git+https://github.com/gianlucamazza/xllama-remote.git'
 # with web_fetch's HTML extractor (trafilatura); extras combine: [mcp,web]
+# [daemon] adds the local runtime daemon (Starlette, Uvicorn)
 uv tool install 'xllama-remote[web] @ git+https://github.com/gianlucamazza/xllama-remote.git'
 ```
 
@@ -65,6 +66,7 @@ xlr model eval                   # how well the active model uses tools
 | `xlr discover [--subnet CIDR] [--port] [--save]` | Find consoles on this network (`/health` on port 11434; private ranges ≤1024 addresses, by default this network or the /24 around you if it is larger; opt-in) |
 | `xlr trust [PATH]` | Allow tools in a folder (and its subfolders) without asking |
 | `xlr mcp ls` | Configured MCP servers and their tools |
+| `xlr daemon start\|status\|token [--rotate]` | Local runtime daemon (install with `[daemon]`): HTTP on 127.0.0.1 (`[daemon] port`, default 8434), every request needs the bearer token kept in a `0600` file. For now it answers `/health` only; sessions, approvals and auto-attach follow (issues #41–#47) |
 
 ### Interactive REPL
 

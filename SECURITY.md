@@ -31,6 +31,15 @@ Web tools reach the internet from this machine. They are offered only once `[web
 
 Use `--yolo` only in a throwaway container or VM.
 
+## The local daemon
+
+`xlr daemon start` (optional `[daemon]` extra) is a local HTTP endpoint that will run conversations and tools as you, so it is treated as a tool-execution surface:
+
+- it binds only to a loopback address (127.0.0.1 or ::1); any other address is refused;
+- every request needs `Authorization: Bearer <token>`, on loopback too. The token is created at first start in a `0600` file under the config dir (`xlr daemon token` prints the path, never the token). Tools cannot read that dir, a token file other users can read is refused, the token is never taken from a URL and never logged, and it is compared in constant time. `xlr daemon token --rotate` replaces it;
+- `Host` must name the daemon (`127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`) and a present `Origin` must too, otherwise `403`: a web page or a DNS name rebound to 127.0.0.1 cannot reach it. A request that repeats `Host`, `Origin` or `Authorization` gets `400`, and WebSocket connections pass the same checks;
+- no TLS. It protects its own endpoint only: the xllama API it talks to stays plain HTTP without authentication.
+
 ## API keys and network
 
 - API keys are read from the environment variable named by `api_key_env` (or `XLR_API_KEY`), never from `config.toml`, and are sent only as `Authorization: Bearer` to the configured base URL. Redirects are refused.

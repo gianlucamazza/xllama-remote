@@ -2063,6 +2063,10 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+daemon = [
+    { name = "starlette" },
+    { name = "uvicorn" },
+]
 eval = [
     { name = "lingua-language-detector", version = "2.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "lingua-language-detector", version = "2.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -2092,11 +2096,13 @@ requires-dist = [
     { name = "platformdirs", specifier = ">=4.3" },
     { name = "prompt-toolkit", specifier = ">=3.0.52,<4" },
     { name = "rich", specifier = ">=13.9" },
+    { name = "starlette", marker = "extra == 'daemon'", specifier = ">=1.0" },
     { name = "tomli-w", specifier = ">=1.0" },
     { name = "trafilatura", marker = "extra == 'web'", specifier = ">=2.0" },
     { name = "typer", specifier = ">=0.15" },
+    { name = "uvicorn", marker = "extra == 'daemon'", specifier = ">=0.40" },
 ]
-provides-extras = ["eval", "mcp", "web"]
+provides-extras = ["eval", "daemon", "mcp", "web"]
 
 [package.metadata.requires-dev]
 dev = [
