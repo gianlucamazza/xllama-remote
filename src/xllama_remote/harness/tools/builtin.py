@@ -33,10 +33,22 @@ def _rel(path: Path, ctx: ToolContext) -> str:
     return rel or "."
 
 
+def _not_a_file(path: Path, given: str) -> ToolError:
+    """Actionable: small models answer "read the file" with path="." or a made-up name."""
+    if path.is_dir():
+        return ToolError(
+            f"{given} is a directory, not a file: list_dir shows its files; "
+            "if the user did not say which file, ask them"
+        )
+    return ToolError(
+        f"{given} does not exist: check the name with list_dir; do not guess a file name"
+    )
+
+
 def read_file(args: dict[str, Any], ctx: ToolContext) -> str:
     path = _path(args, ctx)
     if not path.is_file():
-        raise ToolError(f"{args['path']} is not a file")
+        raise _not_a_file(path, args["path"])
     offset = max(int(args.get("offset", 1)), 1)
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -116,7 +128,7 @@ def write_file(args: dict[str, Any], ctx: ToolContext) -> str:
 def edit_file(args: dict[str, Any], ctx: ToolContext) -> str:
     path = _path(args, ctx)
     if not path.is_file():
-        raise ToolError(f"{args['path']} is not a file")
+        raise _not_a_file(path, args["path"])
     text = path.read_text(encoding="utf-8")
     count = text.count(args["old"])
     if count == 0:

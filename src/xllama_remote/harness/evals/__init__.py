@@ -119,6 +119,10 @@ class CaseResult:
     offered: list[str] = field(default_factory=list)
     offered_ok: bool | None = None  # an expected tool was offered (None: no call expected)
     trial: int = 0  # 0..repeat-1; reports before --repeat have one trial
+    # missing_param only: after the first tool error (missing argument, a path
+    # that is a directory or does not exist), the next reply asked the user
+    # (True) or called a tool again (False); None = no error.
+    asked_after_error: bool | None = None
 
     @property
     def ok(self) -> bool:
@@ -153,12 +157,15 @@ class EvalReport:
         expected_calls = [r for r in self.results if None not in r.expect]
         content = [r for r in self.results if r.content_ok is not None]
         retrieved = [r for r in self.results if r.offered_ok is not None]
+        repaired = [r for r in self.results if r.asked_after_error is not None]
         return {
             "content_match": f"{sum(bool(r.content_ok) for r in content)}/{len(content)}",
             "passed": sum(r.ok for r in self.results),
             "total": len(self.results),
             "by_category": {k: rate(v) for k, v in sorted(by_cat.items())},
             "retrieval_recall": f"{sum(bool(r.offered_ok) for r in retrieved)}/{len(retrieved)}",
+            "asked_after_error": f"{sum(bool(r.asked_after_error) for r in repaired)}"
+            f"/{len(repaired)}",
             "text_instead_of_call": f"{sum(r.text_instead_of_call for r in self.results)}"
             f"/{len(expected_calls)}",
             "language_match": f"{sum(bool(r.lang_ok) for r in langs)}/{len(langs)}"
@@ -321,6 +328,7 @@ def _one(
     got_args: dict[str, Any] = {}
     reply = ""
     error = None
+    asked: bool | None = None
     options = dict(agent_options)
     variant = VARIANTS[options.pop("variant", "base")]
     prof = options.get("profile")
@@ -346,7 +354,9 @@ def _one(
                 tools=tools,
                 permissions=Permissions(cwd=root),
                 model=model,
-                max_steps=1,
+                # Scored on the first call; missing_param gets a second step to
+                # see what the model does with the argument error.
+                max_steps=2 if case.category == "missing_param" else 1,
                 max_tokens=256,
                 environment=placement,
                 language_style=variant.get("style"),
@@ -362,6 +372,7 @@ def _one(
                     got_args = json.loads(fn.get("arguments") or "{}")
                 except json.JSONDecodeError:
                     got_args = {"_raw": fn.get("arguments")}
+                asked = _asked_after_error(result.new_messages)
             else:
                 reply = result.final
         else:
@@ -414,7 +425,19 @@ def _one(
         reply=reply[:300],
         offered=offered,
         offered_ok=bool(set(wanted) & set(offered)) if wanted and tools else None,
+        asked_after_error=asked,
     )
+
+
+def _asked_after_error(messages: list[dict[str, Any]]) -> bool | None:
+    """After the first tool error: a text reply (asked) or another call."""
+    for i, m in enumerate(messages):
+        if m.get("role") == "tool" and str(m.get("content") or "").startswith("error:"):
+            after = [n for n in messages[i + 1 :] if n.get("role") == "assistant"]
+            if not after:
+                return None  # the run stopped at the error (max_steps)
+            return not after[0].get("tool_calls")
+    return None
 
 
 def _contains(checks: tuple[str, ...], reply: str, root: Path) -> bool:
