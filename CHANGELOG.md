@@ -67,6 +67,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 ### Changed
 
 - Streamed requests ask for usage (`stream_options.include_usage`): OpenAI and vLLM send it in a stream only when asked; xllama and llama.cpp ignore the field and send it anyway.
+- `usage` keeps the OpenAI-style details as flat keys: `cached_tokens` (prompt tokens the backend reused; xllama #595) and `reasoning_tokens` (xllama #585); they were dropped before. `xlr model eval` reports `prompt_tokens_cached`.
 - **Breaking:** `xlr` alone opens the REPL. `xlr run` replaces `chat` and `agent` (`-t none` is plain chat; `-o text|json|stream-json`).
 - **Breaking:** commands are grouped: `model ls|show|pull|eval`, `config show|set|use|profile …`, `train status|prefs`, `sessions … resume`.
 - **Breaking:** exit codes are now config/usage errors 2, unreachable 3, busy 4 and truncated stream 5 (they were all 1).

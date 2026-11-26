@@ -88,6 +88,8 @@ llama.cpp and xllama keep the KV cache of the previous request and evaluate only
 - when retrieval trims a profile, the chosen tools keep profile order, so the same set gives the same bytes. A different set still changes the prompt near its start: per-turn retrieval trades prompt reuse for fewer tools, and runs only when the profile exceeds `max_tools` (the default `read`, with or without the web tools, never does);
 - `[agent]`-level changes (`/tools`, `/model`, `fit()` dropping old turns, `/compact`) rewrite the prefix by design.
 
+The client reads the backend's `usage.prompt_tokens_details.cached_tokens` (and `completion_tokens_details.reasoning_tokens`) into flat `usage` keys, and `xlr model eval` sums them as `prompt_tokens_cached`, so the reuse is visible on any backend that reports it.
+
 Measured on the local LFM2.5-1.2B (llama.cpp `timings.prompt_n`, 8 turns, `read` + web tools, 2026-11-26): the first request of each later turn evaluated 592–912 tokens when the block was re-inserted before the latest message, about 113 with it stored; 6148 → 1835 tokens over the conversation.
 
 What the harness does **not** do: guess the user's language, route tools by keywords, or retry replies that claim an action. Those are measured by the eval (`text_instead_of_call`, `language_match`) and, where they are server defects, filed upstream (xllama #563–#566).

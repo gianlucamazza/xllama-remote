@@ -164,11 +164,29 @@ def _reasoning(part: dict[str, Any]) -> str | None:
     return None
 
 
+# OpenAI-style nested usage details, flattened so usage stays dict[str, int]:
+# prompt tokens the backend reused from its cache (xllama #595, llama.cpp,
+# vLLM, OpenRouter) and reasoning tokens inside completion_tokens (xllama #585).
+USAGE_DETAILS = {
+    ("prompt_tokens_details", "cached_tokens"): "cached_tokens",
+    ("completion_tokens_details", "reasoning_tokens"): "reasoning_tokens",
+}
+
+
+def _count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _usage(payload: dict[str, Any]) -> dict[str, int]:
     raw = payload.get("usage")
     if not isinstance(raw, dict):
         return {}
-    return {k: v for k, v in raw.items() if isinstance(v, int) and not isinstance(v, bool)}
+    out = {k: v for k, v in raw.items() if _count(v)}
+    for (group, key), name in USAGE_DETAILS.items():
+        details = raw.get(group)
+        if isinstance(details, dict) and _count(details.get(key)):
+            out[name] = details[key]
+    return out
 
 
 def parse_model(entry: dict[str, Any]) -> ModelInfo:

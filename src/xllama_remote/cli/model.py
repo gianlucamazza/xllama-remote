@@ -228,6 +228,7 @@ def eval_cmd(
         "retrieval_recall",
         "text_instead_of_call",
         "language_match",
+        "prompt_tokens_cached",
     )
     if repeat > 1:
         keys = (*keys, "pass_all_trials")
