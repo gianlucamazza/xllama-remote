@@ -25,6 +25,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from xllama_remote import __version__
+from xllama_remote.api.config import DEFAULT_TIMEOUT_S
 from xllama_remote.api.errors import (
     REDIRECT_REFUSED,
     ApiBusyError,
@@ -339,7 +340,7 @@ class XllamaClient:
         self.retry = retry or RetryPolicy()
         # read= is the idle gap between chunks, which is what a slow console needs.
         self._client = httpx.Client(
-            timeout=timeout or httpx.Timeout(300.0, connect=5.0, write=30.0, pool=5.0),
+            timeout=timeout or httpx.Timeout(DEFAULT_TIMEOUT_S, connect=5.0, write=30.0, pool=5.0),
             headers=headers,
             # Never follow redirects: a prompt must not be re-sent to another host.
             follow_redirects=False,
@@ -608,6 +609,10 @@ class XllamaClient:
                 finish = _str_or_none(choice.get("finish_reason")) or finish
         except (httpx.RemoteProtocolError, httpx.ReadError) as exc:
             raise StreamTruncatedError("".join(partial)) from exc
+        except httpx.TimeoutException:
+            if partial:  # keep what arrived, as for a dropped connection
+                raise StreamTruncatedError("".join(partial)) from None
+            raise  # nothing yet: the timeout error (and its hint) is the right one
         if not reader.done:
             raise StreamTruncatedError("".join(partial))
         yield StreamEvent(finish_reason=finish, model=model, usage=usage, tool_calls=calls.calls())

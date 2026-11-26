@@ -275,3 +275,9 @@ def test_legacy_message_without_final_newline_survives_append(tmp_path: Path) ->
     reopened = store.load("legacy")
     assert reopened.model == "new"
     assert [m["content"] for m in reopened.messages] == ["legacy prompt", "new reply"]
+
+
+def test_estimate_counts_kept_reasoning() -> None:
+    plain = [{"role": "assistant", "content": "ok"}]
+    kept = [{"role": "assistant", "content": "ok", "reasoning_content": "x" * 300}]
+    assert estimate_tokens(kept) - estimate_tokens(plain) == 100

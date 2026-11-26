@@ -33,9 +33,10 @@ def estimate_tokens(messages: list[Message], tools: list[dict[str, Any]] | None 
     """
     chars = 0
     for message in messages:
-        content = message.get("content")
-        if isinstance(content, str):
-            chars += len(content)
+        for key in ("content", "reasoning_content"):  # kept with keep_reasoning
+            text = message.get(key)
+            if isinstance(text, str):
+                chars += len(text)
         if message.get("tool_calls"):
             chars += len(json.dumps(message["tool_calls"]))
     if tools:

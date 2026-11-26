@@ -57,11 +57,11 @@ xlr model eval                   # how well the active model uses tools
 | `xlr` | REPL (sessions are saved unless `--no-save`). `/help`, `/history [N]`, `/status`, `/model`, `/tools`, `/lang`, `/thinking on`, `/compact` (the model summarizes older turns; `/compact trim` just drops them), `/clear`, `/exit` (or `/quit`) |
 | `xlr run TASK…` | One task; `-` inserts stdin. Saved only with `--save`; `-c` / `--cid ID` continue a session |
 | `xlr sessions ls\|show\|rm\|resume` | Saved conversations (JSONL in the platform data dir) |
-| `xlr model ls\|show\|pull\|eval` | Backend models; `show` = every resolved field with its source; `eval` = tool-use suite (114 cases) |
+| `xlr model ls\|show\|pull\|eval` | Backend models (embedding and image models are marked, and never picked for chat); `show` = every resolved field with its source; `eval` = tool-use suite (114 cases) |
 | `xlr embed` · `xlr image` | `/v1/embeddings` · SD-Turbo `/v1/images/generations` |
 | `xlr train status\|prefs` | On-device training snapshot · preference samples (`prefs LABEL --user … --assistant … [--preferred …]`) |
 | `xlr config show\|set\|use\|profile add\|rm\|ls` | Console address and named profiles |
-| `xlr doctor` · `xlr health` | Step-by-step reachability check · liveness |
+| `xlr doctor` · `xlr health` | Step-by-step reachability check (server version and capabilities when reported) · liveness |
 | `xlr discover [--subnet CIDR] [--port] [--save]` | Find consoles on this network (`/health` on port 11434; private ranges ≤1024 addresses, by default this network or the /24 around you if it is larger; opt-in) |
 | `xlr trust [PATH]` | Allow tools in a folder (and its subfolders) without asking |
 | `xlr mcp ls` | Configured MCP servers and their tools |
@@ -100,7 +100,7 @@ Use `--no-agent-stream` with `xlr` or `xlr sessions resume` to wait for full age
 
 ### Environment variables
 
-`XLR_BASE_URL`, `XLR_PROFILE`, `XLR_MODEL`, `XLR_BACKEND` (`xllama`/`openai`/`auto`), `XLR_API_KEY`, `XLR_LANG`, `XLR_WAIT`, `XLR_OFFLINE=1` (no models.dev), `XLR_TRUST=1` (treat the folder as trusted, for scripts and CI).
+`XLR_BASE_URL`, `XLR_PROFILE`, `XLR_MODEL`, `XLR_BACKEND` (`xllama`/`openai`/`auto`), `XLR_API_KEY`, `XLR_LANG`, `XLR_WAIT`, `XLR_OFFLINE=1` (no models.dev), `XLR_TRUST=1` (treat the folder as trusted, for scripts and CI), `XLR_TIMEOUT` (seconds, default 300: raise it for long prompts on a slow model).
 
 ## Configuration
 
@@ -110,6 +110,7 @@ Resolution order: `--base-url` → `XLR_BASE_URL` → profile (`--profile`/`-p` 
 default_profile = "xbox"
 language = "it"                      # always reply in Italian; unset = the model mirrors you;
                                      # "system" = OS locale (LC_ALL > LC_MESSAGES > LANG). XLR_LANG, --lang, /lang
+timeout_s = 300                      # longest silence while a reply is generated (also per profile; XLR_TIMEOUT)
 
 [profiles.xbox]                      # xllama on the console (backend auto-detected via /health)
 base_url = "http://<console-ip>:11434/v1"
@@ -213,7 +214,7 @@ Before relying on a model, measure it: `xlr model eval [ID] --save`, then `--com
 
 - `--repeat N` runs every case N times (trial t sends `--seed` + t). The report gives the pass rate with a 95% interval and, with N > 1, how many cases passed every trial. A single run of the 114 cases moves by ±4–6 on a small model, so compare with `--repeat 3` or more.
 - `--compare` pairs the two reports case by case: it prints the change in pass rate on the common cases with its interval, how many cases got better or worse (with a sign test), and **within noise** when the interval includes zero. Cases are listed as fixed or broken only when their pass rate moved by at least half.
-- `prompt_tokens_cached` is how much of the prompt the backend reused from its cache, when it reports `usage.prompt_tokens_details.cached_tokens` (llama.cpp, OpenRouter, xllama with #595; vLLM only with `--enable-prompt-tokens-details`, and some versions return it empty). Otherwise it says n/a.
+- `prompt_tokens_cached` is how much of the prompt the backend reused from its cache, when it reports `usage.prompt_tokens_details.cached_tokens` (llama.cpp, OpenRouter, xllama with #595; vLLM only with `--enable-prompt-tokens-details`, and some versions return it empty). Otherwise it says n/a. `completion_tokens_reasoning` is the share of generated tokens spent thinking, when the backend reports `reasoning_tokens` (xllama #585).
 - `--variant` changes the harness (`extra-tools` adds 12 MCP-style tools to every case, `web` the web tools; `xlr model eval --help` lists all), `--only CATEGORY` runs one category; `retrieval_recall` says how often BM25 kept the tool the case needs.
 
 Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#measuring).

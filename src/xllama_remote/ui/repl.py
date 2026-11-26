@@ -170,7 +170,11 @@ class Repl:
             self._show_status()
         elif cmd == "/model" and arg:
             if self.profile_for is not None:
-                prof = self.profile_for(arg)
+                try:
+                    prof = self.profile_for(arg)
+                except XlrError as exc:  # e.g. a bad [models."<id>"] override
+                    self._say(f"error: {exc} (model unchanged)", to_err=True)
+                    return None
                 st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
                 st.max_tokens = reply_budget(512, prof)
                 st.reasoning = prof.reasoning

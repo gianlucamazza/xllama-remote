@@ -28,7 +28,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | --- | --- |
 | `api/config` | Resolve base URL, profile, backend, API key and language; `[agent]`, `[trust]` and `[[hooks]]` tables |
 | `api/backend` | What the server can do: `/health` capabilities on xllama, a per-backend table otherwise |
-| `api/catalog` | xllama catalogue: `n_ctx`, display name and tool capability per model id, for servers that report less |
+| `api/catalog` | xllama catalogue: `n_ctx`, display name, kind, role and tool capability per model id, for servers that report less; `facts`/`is_chat` prefer what `/v1/models` reports (#572) and keep embedding and image models out of the chat pick |
 | `api/discovery` | `xlr discover`: TCP connect + `/health` over a private range (this network via the Linux netmask when it has ≤1024 addresses, else the /24 around this machine), xllama replies only |
 | `api/errors` | Typed errors, each with a stable exit code |
 | `api/sse` | `data:` frames with `[DONE]` tracking; NDJSON for `/api/pull` |

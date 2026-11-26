@@ -24,16 +24,26 @@ def register(app: typer.Typer) -> None:
 
 
 def format_model_line(model: ModelInfo) -> str:
-    """One list line. The loaded model is marked active."""
-    return f"{model.id}  [active]" if model.active else model.id
+    """One list line. The loaded model is marked active; non-chat models say so."""
+    marks = ["active"] if model.active else []
+    if not catalog.is_chat(model.id, model.raw):
+        marks.append(catalog.facts(model.id, model.raw)["role"] or "not for chat")
+    return f"{model.id}  [{', '.join(marks)}]" if marks else model.id
 
 
-def _info(st: State, client: XllamaClient, model_id: str, active: bool | None) -> dict[str, Any]:
+def _info(
+    st: State,
+    client: XllamaClient,
+    model_id: str,
+    active: bool | None,
+    reported: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     prof = st.model_profile(client, model_id)
-    entry = catalog.entry(model_id) if st.backend(client) == "xllama" else None
     data: dict[str, Any] = {"id": model_id, "active": active}
-    if entry:
-        data.update(display=entry.display, kind=entry.kind, role=entry.role or None)
+    if st.backend(client) == "xllama" or any(k in (reported or {}) for k in ("kind", "role")):
+        # What /v1/models reports (xllama #572), else the xllama catalogue.
+        data.update(catalog.facts(model_id, reported))
+        data["chat"] = catalog.is_chat(model_id, reported)
     data.update(prof.as_dict())
     return data
 
@@ -45,7 +55,7 @@ def ls(ctx: typer.Context, as_json: JsonOpt = False) -> None:
     try:
         with st.client() as client:
             entries = st.models(client)
-            data = [_info(st, client, m.id, m.active) for m in entries] if as_json else []
+            data = [_info(st, client, m.id, m.active, m.raw) for m in entries] if as_json else []
     except XlrError as exc:
         fail(exc)
     if as_json:
@@ -70,7 +80,10 @@ def show(
         with st.client() as client:
             entries = {m.id: m for m in st.models(client)}
             on_backend = model_id in entries
-            info = _info(st, client, model_id, entries[model_id].active if on_backend else None)
+            found = entries.get(model_id)
+            info = _info(
+                st, client, model_id, found.active if found else None, found.raw if found else None
+            )
             backend = st.backend(client)
     except XlrError as exc:
         fail(exc)
@@ -229,6 +242,7 @@ def eval_cmd(
         "text_instead_of_call",
         "language_match",
         "prompt_tokens_cached",
+        "completion_tokens_reasoning",
     )
     if repeat > 1:
         keys = (*keys, "pass_all_trials")

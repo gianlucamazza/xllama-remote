@@ -341,3 +341,35 @@ def test_prompt_tokens_cached_is_na_when_not_reported() -> None:
     with XllamaClient(BASE_URL) as client:
         report = evals.run(client, "m", cases=[evals.Case("a", "irrelevance", "en", "hi", (None,))])
     assert report.summary()["prompt_tokens_cached"].startswith("n/a")
+
+
+@respx.mock
+def test_reports_reasoning_share_of_completion_tokens() -> None:
+    msg = {"role": "assistant", "content": "Hello!"}
+    usage = {
+        "prompt_tokens": 50,
+        "completion_tokens": 40,
+        "completion_tokens_details": {"reasoning_tokens": 30},
+    }
+    respx.post(f"{BASE_URL}/chat/completions").mock(
+        return_value=httpx.Response(
+            200, json={"choices": [{"message": msg, "finish_reason": "stop"}], "usage": usage}
+        )
+    )
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=[evals.Case("a", "irrelevance", "en", "hi", (None,))])
+    assert report.results[0].reasoning_tokens == 30
+    assert report.summary()["completion_tokens_reasoning"] == "30/40"
+
+
+@respx.mock
+def test_chat_cases_score_the_answer_not_inline_thinking() -> None:
+    case = evals.Case(
+        "t", "environment", "en", "which folder?", (None,), mode="chat", contains=("{cwd}",)
+    )
+    respx.post(f"{BASE_URL}/chat/completions").mock(
+        return_value=_text("<think>the cwd is xlr-eval-…</think>I don't know.")
+    )
+    with XllamaClient(BASE_URL) as client:
+        result = evals.run(client, "m", cases=[case]).results[0]
+    assert result.reply == "I don't know." and result.content_ok is False
