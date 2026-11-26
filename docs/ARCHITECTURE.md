@@ -56,6 +56,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `ui/doctor` | Config → TCP → `/health` → `/v1/models` → one-token chat |
 | `ui/render` | Streamed replies and agent events for humans and scripts (`-o`) |
 | `ui/output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |
+| `daemon/` | `xlr daemon` (optional `[daemon]` extra, ADR 0001 / #38): loopback-only Starlette app behind a Host/Origin allowlist and a bearer token (`0600` file), single instance by a lock held for its lifetime, state file for other processes |
 | `cli/` | Thin typer layer: argument parsing and wiring only |
 
 Tests mirror the layers: `tests/api`, `tests/harness`, `tests/cli`, plus `tests/live` against a console.

@@ -9,7 +9,7 @@ from typing import Annotated
 import typer
 
 from xllama_remote import __version__
-from xllama_remote.cli import mcp, media, model, run, system
+from xllama_remote.cli import daemon, mcp, media, model, run, system
 from xllama_remote.cli.common import CwdOpt, State, ToolsOpt
 from xllama_remote.cli.model import format_model_line
 
@@ -98,5 +98,6 @@ model.register(app)
 media.register(app)
 system.register(app)
 mcp.register(app)
+daemon.register(app)
 
 __all__ = ["HELP_SECURITY", "MICROSOFT_DISCLAIMER", "app", "format_model_line"]

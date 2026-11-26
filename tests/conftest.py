@@ -41,6 +41,9 @@ def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
     monkeypatch.setattr(
         "xllama_remote.harness.sessions.default_root", lambda: tmp_path / "sessions"
     )
+    # The daemon's token and running-instance files.
+    monkeypatch.setattr("xllama_remote.daemon.auth.default_path", lambda: tmp_path / "daemon-token")
+    monkeypatch.setattr("xllama_remote.daemon.state.default_dir", lambda: tmp_path / "run")
     yield path
 
 
