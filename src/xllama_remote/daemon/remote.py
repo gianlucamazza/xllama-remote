@@ -38,7 +38,8 @@ from xllama_remote.harness.runtime import (
 
 S = TypeVar("S", bound=ConversationState)
 Event = dict[str, Any]
-RECONNECTS = 5  # event stream drops resumed with Last-Event-ID before giving up
+RECONNECTS = 5  # event stream drops in a row resumed with Last-Event-ID before giving up
+POST_WAIT_S = 15.0  # how long a message waits for a turn that is still ending
 END = ("done", "error", "cancelled")
 STOPS = ("done", "max_steps", "doom_loop", "error")
 
@@ -179,6 +180,7 @@ class RemoteRuntime(Generic[S]):
     def newly_full(self) -> bool:
         if self._full:
             self._full = False
+            self.state.full_noted = True  # said once, as in-process
             return True
         st = self.state
         if st.full_noted or estimate_tokens(st.history) <= st.n_ctx - reply_reserve(st.max_tokens):
@@ -189,8 +191,7 @@ class RemoteRuntime(Generic[S]):
     # -- turns ----------------------------------------------------------------
 
     def _events(self, cancel: CancelToken | None) -> Iterator[Event]:
-        """The turn's events, resumed after a dropped stream; Ctrl+C cancels
-        the turn on the daemon and keeps reading until it says how it ended."""
+        """The turn's events, resumed after a dropped stream (Last-Event-ID)."""
         last: str | None = None
         drops = 0
         cancelled = False
@@ -198,26 +199,36 @@ class RemoteRuntime(Generic[S]):
             try:
                 for event_id, event in self.daemon.events(self.id, last):
                     last = event_id or last
+                    drops = 0  # flowing again
                     yield event
                     if event.get("type") in END:
                         return
                     if cancel is not None and cancel.cancelled and not cancelled:
                         cancelled = True
-                        self.daemon.cancel(self.id)
+                        self._cancel()
                 return
             except StreamLost:
                 drops += 1
                 if drops > RECONNECTS:
                     raise XlrError("Lost the local daemon's event stream.") from None
                 time.sleep(min(2.0, 0.2 * drops))
-            except KeyboardInterrupt:
-                if not cancelled:
-                    cancelled = True
-                    try:
-                        self.daemon.cancel(self.id)
-                    except XlrError:
-                        pass
-                raise
+
+    def _cancel(self) -> None:
+        try:
+            self.daemon.cancel(self.id)
+        except XlrError:
+            pass  # it ended meanwhile (409 no_turn), or the daemon is gone
+
+    def _wait_end(self) -> None:
+        """After Ctrl+C: cancel on the daemon and read until it says the turn
+        ended, so the next message is not refused. A second Ctrl+C gives up."""
+        self._cancel()
+        try:
+            for event in self._events(None):
+                if event.get("type") in END:
+                    return
+        except (KeyboardInterrupt, XlrError):
+            return
 
     def _run(
         self,
@@ -227,13 +238,47 @@ class RemoteRuntime(Generic[S]):
         approve: Callable[[ApprovalRequest], bool | Decision] | None,
         cancel: CancelToken | None,
     ) -> Event:
-        try:
-            self.daemon.post(self.id, line)
-        except DaemonError as exc:
-            if exc.code == "busy":
-                raise XlrError(f"{exc} Try again in a moment.") from exc
-            raise
+        self._post(line)
         ask = approve or self.approve
+        end: Event = {}
+        answered: set[str] = set()
+        try:
+            end = self._read(on_text, on_event, ask, cancel, answered)
+        except KeyboardInterrupt:
+            self._wait_end()
+            raise
+        if end.get("type") == "cancelled":
+            raise TurnCancelled()
+        if end.get("type") == "error" or not end:
+            raise XlrError(str(end.get("message") or "The turn ended without an answer."))
+        self._reload()
+        self._full = bool(end.get("full"))
+        return end
+
+    def _post(self, line: str) -> None:
+        # A turn just cancelled (or a /compact interrupted here) may still be
+        # finishing on the daemon: wait for it a little instead of refusing.
+        deadline = time.monotonic() + POST_WAIT_S
+        while True:
+            try:
+                self.daemon.post(self.id, line)
+                return
+            except DaemonError as exc:
+                if exc.code == "turn_running" and time.monotonic() < deadline:
+                    time.sleep(0.25)
+                    continue
+                if exc.code == "busy":
+                    raise XlrError(f"{exc} Try again in a moment.") from exc
+                raise
+
+    def _read(
+        self,
+        on_text: Callable[[StreamEvent], None] | None,
+        on_event: Callable[[AgentEvent], None] | None,
+        ask: Callable[[ApprovalRequest], bool | Decision] | None,
+        cancel: CancelToken | None,
+        answered: set[str],
+    ) -> Event:
         end: Event = {}
         for event in self._events(cancel):
             kind = event.get("type")
@@ -241,21 +286,18 @@ class RemoteRuntime(Generic[S]):
                 on_text(StreamEvent(text=str(event.get("text", ""))))
             elif kind == "reasoning" and on_text is not None:
                 on_text(StreamEvent(reasoning=str(event.get("text", ""))))
-            elif kind == "approval":
+            elif kind == "approval" and str(event.get("approval")) not in answered:
                 request = ApprovalRequest(
                     str(event.get("tool")), str(event.get("target")), str(event.get("summary"))
                 )
                 reason = None
-                try:
-                    answer = ask(request) if ask is not None else False
-                except KeyboardInterrupt:
-                    self.daemon.cancel(self.id)
-                    raise
+                answer = ask(request) if ask is not None else False  # Ctrl+C: see _run
                 allowed = answer.allowed if isinstance(answer, Decision) else bool(answer)
                 if ask is None:  # the same words as without a terminal in-process
                     reason = "needs approval, but there is no interactive terminal"
                 elif isinstance(answer, Decision) and not answer.allowed:
                     reason = answer.reason
+                answered.add(str(event["approval"]))  # a reconnect may send it again
                 try:
                     self.daemon.answer(self.id, str(event["approval"]), allowed, reason)
                 except DaemonError as exc:
@@ -266,12 +308,6 @@ class RemoteRuntime(Generic[S]):
             elif kind not in ("turn", "approval_resolved") and on_event is not None:
                 data = {k: v for k, v in event.items() if k not in ("type", "message")}
                 on_event(AgentEvent(kind, str(event.get("message", "")), data))  # type: ignore[arg-type]
-        if end.get("type") == "cancelled":
-            raise TurnCancelled()
-        if end.get("type") == "error" or not end:
-            raise XlrError(str(end.get("message") or "The turn ended without an answer."))
-        self._reload()
-        self._full = bool(end.get("full"))
         return end
 
     def agent_turn(

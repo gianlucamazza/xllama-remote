@@ -65,7 +65,11 @@ class DaemonClient:
         running = state_mod.read(directory)
         if running is None:
             return None
-        return cls(running.url, auth.read(Path(running.token_path)))
+        try:
+            token = auth.read(Path(running.token_path))
+        except OSError as exc:  # gone or unreadable while the daemon runs
+            raise XlrError(f"Cannot read the daemon token {running.token_path}: {exc}") from exc
+        return cls(running.url, token)
 
     def close(self) -> None:
         self._http.close()
@@ -129,6 +133,10 @@ class DaemonClient:
 
     def delete(self, session_id: str) -> None:
         self._call("DELETE", f"/v1/sessions/{session_id}")
+
+    def close_session(self, session_id: str) -> None:
+        """Let the daemon stop the session's MCP servers; the file stays."""
+        self._call("POST", f"/v1/sessions/{session_id}/close")
 
     def events(
         self, session_id: str, last_event_id: str | None = None

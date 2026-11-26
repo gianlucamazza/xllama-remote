@@ -243,6 +243,7 @@ class OpenSession:
     worker: threading.Thread | None = None
     cancel: CancelToken | None = None
     running: bool = False  # set and cleared under Service._lock
+    exclusive: bool = False  # running a PATCH, clear or compact, not a turn
     pending: Pending | None = None  # the approval this turn waits for
 
 
@@ -371,6 +372,7 @@ class Service:
     # Only for ``leases``, so the event loop never waits on ``_lock`` (held
     # across disk writes by other threads).
     _leases_lock: threading.Lock = field(default_factory=threading.Lock)
+    _updating: set[str] = field(default_factory=set)  # sessions inside update()
 
     # -- sessions ----------------------------------------------------------
 
@@ -431,7 +433,8 @@ class Service:
     @contextmanager
     def _exclusive(self, session_id: str, client: str) -> Iterator[OpenSession]:
         """Hold the open session like a turn: no turn starts meanwhile, and its
-        console requests are the session's in the gate."""
+        console requests are the session's in the gate. A lease this call
+        created is dropped again if the operation fails."""
         created = self.claim(session_id, client)
         try:
             current = self._open(session_id)
@@ -442,7 +445,7 @@ class Service:
                     raise Conflict("session_closed", "The session was closed; try again.")
                 if current.running:
                     raise Conflict("turn_running", "A turn is running; cancel it first.")
-                current.running = True
+                current.running, current.exclusive = True, True
         except BaseException:
             if created:
                 self._unclaim(session_id, client)
@@ -450,11 +453,15 @@ class Service:
         self.gate.bind(session_id)
         try:
             yield current
+        except BaseException:
+            if created:
+                self._unclaim(session_id, client)
+            raise
         finally:
             self.gate.unbind()
             self._turn_ended(session_id)
             with self._lock:
-                current.running = False
+                current.running, current.exclusive = False, False
 
     def update(self, session_id: str, client: str, changes: dict[str, Any]) -> dict[str, Any]:
         """``PATCH /v1/sessions/{id}``: model, tools, cwd, mode, language."""
@@ -474,39 +481,73 @@ class Service:
             if not path.is_absolute() or not path.is_dir():
                 raise BadRequest(f"cwd must be an existing absolute folder, not {cwd!r}.")
             cwd = str(path.resolve())
-        out: dict[str, Any] = {}
-        if tools is not None or cwd is not None or mode is not None:
-            # The tool set, folder and MCP servers are fixed when a session
-            # opens: write the header, then open it again with them.
-            with self._exclusive(session_id, client) as current:
-                session = current.runtime.session
-                assert session is not None  # the daemon always writes its sessions
-                new_tools = tools if tools is not None else (session.tools or "none")
-                new_cwd = cwd if cwd is not None else session.cwd
-                if new_tools != "none":
-                    if new_cwd is None:
-                        raise BadRequest("Tools need a cwd (the folder they act in).")
-                    self._check_folder(new_cwd)
-                session.set_header(cwd=cwd, tools=tools, mode=mode)
-                with self._lock:
-                    if self.sessions.get(session_id) is current:
-                        self._forget(current)
-            current.close()
-        with self._exclusive(session_id, client) as current:
-            runtime = current.runtime
-            if "model" in changes and changes["model"]:
-                done = runtime.switch_model(changes["model"])
-                out["switch"] = {
-                    "ok": done.ok,
-                    "error": done.error,
-                    "notes": list(done.notes),
-                    "warnings": list(done.warnings),
-                    "previous": done.previous,
-                }
-            if "language" in changes:
-                runtime.set_language(changes["language"])
-            out.update(self._state(current))
-        return out
+        created = self.claim(session_id, client)
+        with self._lock:
+            if session_id in self._updating:
+                raise Conflict("session_busy", "The session is being updated; try again.")
+            current = self.sessions.get(session_id)
+            if current is not None and current.running:
+                raise Conflict("turn_running", "A turn is running; cancel it first.")
+            self._updating.add(session_id)  # no turn starts until both phases are done
+        try:
+            language = current.runtime.state.language if current is not None else None
+            if tools is not None or cwd is not None or mode is not None:
+                language = self._rewrite_header(session_id, current, tools, cwd, mode, language)
+            out: dict[str, Any] = {}
+            with self._exclusive(session_id, client) as opened:
+                runtime = opened.runtime
+                if "language" in changes:
+                    runtime.set_language(changes["language"])
+                elif language is not None:  # carried over a reopen, as in-process
+                    runtime.set_language(language)
+                if changes.get("model"):
+                    done = runtime.switch_model(changes["model"])
+                    out["switch"] = {
+                        "ok": done.ok,
+                        "error": done.error,
+                        "notes": list(done.notes),
+                        "warnings": list(done.warnings),
+                        "previous": done.previous,
+                    }
+                out.update(self._state(opened))
+            return out
+        except BaseException:
+            if created:
+                self._unclaim(session_id, client)
+            raise
+        finally:
+            with self._lock:
+                self._updating.discard(session_id)
+
+    def _rewrite_header(
+        self,
+        session_id: str,
+        current: OpenSession | None,
+        tools: str | None,
+        cwd: str | None,
+        mode: str | None,
+        language: str | None,
+    ) -> str | None:
+        """Write the new folder, tools or mode. The tool set, folder and MCP
+        servers are fixed when a session opens, so an open one is closed and
+        the caller opens it again; nothing reopens when nothing changed. The
+        old folder is not checked: this is how a moved or untrusted one is
+        replaced. Returns the language to carry over."""
+        session = current.runtime.session if current is not None else self._load(session_id)
+        assert session is not None  # the daemon always writes its sessions
+        new_tools = tools if tools is not None else (session.tools or "none")
+        new_cwd = cwd if cwd is not None else session.cwd
+        if new_tools != "none":
+            if new_cwd is None:
+                raise BadRequest("Tools need a cwd (the folder they act in).")
+            self._check_folder(new_cwd)
+        if not session.set_header(cwd=cwd, tools=tools, mode=mode) or current is None:
+            return language
+        with self._lock:
+            if self.sessions.get(session_id) is current:
+                self._forget(current)
+        current.close()
+        return language
 
     def clear(self, session_id: str, client: str = ANONYMOUS) -> dict[str, Any]:
         with self._exclusive(session_id, client) as current:
@@ -583,6 +624,8 @@ class Service:
                     raise Conflict("session_closed", "The session was closed; send again.")
                 if current.running:
                     raise Conflict("turn_running", "A turn is already running on this session.")
+                if session_id in self._updating:
+                    raise Conflict("session_busy", "The session is being updated; try again.")
                 holder = self.gate.holder
                 if holder is not None:
                     # A new turn waits for nobody: a turn already running reaches
@@ -618,7 +661,8 @@ class Service:
         self.check_controller(session_id, client)
         with self._lock:
             current = self.sessions.get(session_id)
-            token = current.cancel if current is not None and current.running else None
+            turn = current is not None and current.running and not current.exclusive
+            token = current.cancel if turn and current is not None else None
             pending = current.pending if current is not None else None
         if token is None:
             self._load(session_id, lock=False)  # 404 for an unknown id
@@ -647,8 +691,16 @@ class Service:
         if pending is not None and pending.id == approval_id:
             # A client may say why it declines (e.g. no terminal to ask on);
             # an allow always reads the same.
-            why = reason.strip()[:200] if isinstance(reason, str) and reason.strip() else None
-            text = "approved by the user" if allow else (why or "declined by the user")
+            why = (
+                "".join(c for c in reason if c.isprintable()).strip()[:200]
+                if isinstance(reason, str)
+                else ""
+            )
+            # Always "declined by the user" first: a client's words can never
+            # read like an approval to the model.
+            text = "approved by the user" if allow else "declined by the user"
+            if not allow and why:
+                text += f": {why}"
             if pending.resolve(allow, text):
                 return
             done = True

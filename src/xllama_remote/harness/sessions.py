@@ -175,20 +175,21 @@ class Session:
 
     def set_header(
         self, *, cwd: str | None = None, tools: str | None = None, mode: str | None = None
-    ) -> None:
+    ) -> bool:
         """Record the folder, tool profile or mode (an atomic header rewrite);
-        ``None`` leaves a field as it is."""
+        ``None`` leaves a field as it is. True when something changed."""
         previous = (self.cwd, self.tools, self.mode)
         self.cwd = cwd if cwd is not None else self.cwd
         self.tools = tools if tools is not None else self.tools
         self.mode = mode if mode is not None else self.mode
         if (self.cwd, self.tools, self.mode) == previous:
-            return
+            return False
         try:
             self.rewrite(list(self.messages))
         except BaseException:
             self.cwd, self.tools, self.mode = previous
             raise
+        return True
 
     def rewrite(self, messages: list[Message]) -> None:
         """Replace the stored history (`/compact`, `/clear`)."""

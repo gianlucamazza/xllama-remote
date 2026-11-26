@@ -6,7 +6,7 @@ from __future__ import annotations
 import sys
 import time
 from collections.abc import Callable
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import urlsplit
@@ -141,33 +141,46 @@ def run(
     text = read_prompt(task)
     store = SessionStore()
     language = normalize(lang) or st.cfg().language
-    if tools != "none":
-        target = cid
-        if cont and cid is None:
-            latest = store.latest()
-            target = latest.id if latest else None
+    target = cid
+    if cont and cid is None:
         try:
-            # --yolo never goes through the daemon: over HTTP everything asks.
-            daemon = _daemon_for(no_daemon=no_daemon or yolo, save=True, session_id=target)
+            latest = store.latest()
         except XlrError as exc:
             fail(exc)
-        if daemon is not None:
-            _attached_run(
-                st,
-                daemon,
-                store,
-                text,
-                target=target,
-                wanted=cont or cid is not None,
-                keep=save or cont or cid is not None,
-                model=model,
-                tools=tools,
-                cwd=cwd,
-                accept_edits=accept_edits,
-                language=language,
-                fmt=fmt,
-            )
-            return
+        target = latest.id if latest else None
+    # Through the daemon only what it can run as asked: tools in a folder
+    # trusted for good, no --yolo (over HTTP everything asks), and the
+    # daemon's own step and token limits. Everything else stays here, and
+    # then a session the daemon has open is refused (two writers).
+    remote = (
+        tools != "none"
+        and not yolo
+        and _trusted_for_good(cwd)
+        and max_steps == 8
+        and max_tokens == 512
+        and temperature is None
+    )
+    try:
+        daemon = _daemon_for(no_daemon=no_daemon or not remote, save=True, session_id=target)
+    except XlrError as exc:
+        fail(exc)
+    if daemon is not None:
+        _attached_run(
+            st,
+            daemon,
+            store,
+            text,
+            target=target,
+            wanted=cont or cid is not None,
+            keep=save or cont or cid is not None,
+            model=model,
+            tools=tools,
+            cwd=cwd,
+            accept_edits=accept_edits,
+            language=language,
+            fmt=fmt,
+        )
+        return
     session = open_session(store, cont=cont, cid=cid, save=save, model=model)
     try:
         with st.client() as probe:
@@ -270,6 +283,7 @@ def _attached_run(
     here = str(cwd.resolve())
     mode = "accept-edits" if accept_edits else "default"
     sid: str | None = None
+    temporary = False
     try:
         with st.client() as probe, closing(daemon):
             loaded = store.load(target, lock=False) if target is not None else None
@@ -277,25 +291,34 @@ def _attached_run(
             warn_language(chosen, st.model_profile(probe, chosen), language)
             if loaded is None:
                 sid = str(daemon.create(model=chosen, tools=tools, cwd=here, mode=mode)["id"])
+                temporary = not keep
             else:
                 sid = loaded.id
-                daemon.update(sid, tools=tools, cwd=here, mode=mode)
-                if chosen != loaded.model:
-                    daemon.update(sid, model=chosen)
-            if language:
-                daemon.update(sid, language=language)
-            conversation = ConversationState(model=chosen, tools=tools, cwd=cwd.resolve())
-            remote: RemoteRuntime[ConversationState] = RemoteRuntime(
-                daemon, conversation, sid, approve=repl_approver(cwd), console=probe
-            )
-            remote.sync()
-            before = len(conversation.history)
             try:
+                if loaded is not None:
+                    daemon.update(sid, tools=tools, cwd=here, mode=mode)
+                    if chosen != loaded.model:
+                        _switch_or_warn(daemon, sid, chosen)
+                if language:
+                    daemon.update(sid, language=language)
+                conversation = ConversationState(model=chosen, tools=tools, cwd=cwd.resolve())
+                remote: RemoteRuntime[ConversationState] = RemoteRuntime(
+                    daemon, conversation, sid, approve=repl_approver(cwd), console=probe
+                )
+                remote.sync()
+                before = len(conversation.history)
                 result = remote.agent_turn(text, on_event=render.event_printer(fmt, cwd=cwd))
             finally:
-                if not keep:
-                    daemon.delete(sid)
-                    sid = None
+                # The turn has ended on the daemon (Ctrl+C waits for that), so
+                # this cannot hit a running turn; a cleanup error never hides
+                # the original one.
+                with suppress(XlrError):
+                    if temporary:
+                        daemon.delete(sid)
+                    else:
+                        daemon.close_session(sid)
+            if temporary:
+                sid = None
     except XlrError as exc:
         fail(exc)
     fields: dict[str, Any] = {
@@ -441,8 +464,19 @@ def launch_repl(
         except XlrError as exc:
             fail(exc)
         target = latest.id if latest else None
+    if require_daemon:
+        from xllama_remote.daemon import state as daemon_state
+
+        if daemon_state.read() is None:
+            fail(ConfigError("No daemon is running: start one with `xlr daemon start`."))
+    tools = ensure_trust(cwd, tools)
+    # The daemon only knows folders trusted in the config: a folder trusted
+    # "once" (or with XLR_TRUST) keeps the session in this process.
+    once = tools != "none" and not _trusted_for_good(cwd)
+    if once and require_daemon:
+        fail(ConfigError(f"The daemon needs a trusted folder: run `xlr trust {cwd.resolve()}`."))
     try:
-        daemon = _daemon_for(no_daemon=no_daemon, save=save, session_id=target)
+        daemon = _daemon_for(no_daemon=no_daemon or once, save=save, session_id=target)
     except XlrError as exc:
         fail(exc)
     if daemon is None and require_daemon:
@@ -465,7 +499,6 @@ def launch_repl(
         return
     session = open_session(store, cont=cont, cid=cid, save=save, model=model)
     mode = mode_for(accept_edits, False)
-    tools = ensure_trust(cwd, tools)
     with st.client() as client, ExitStack() as stack:
         hub = stack.enter_context(mcp_hub(tools, cwd)) if tools != "none" else None
 
@@ -553,6 +586,24 @@ def _daemon_for(*, no_daemon: bool, save: bool, session_id: str | None) -> Daemo
         ) from exc
 
 
+def _trusted_for_good(cwd: Path) -> bool:
+    """Trusted in the config (``xlr trust``), not only for this run: the
+    daemon checks the config before every turn and knows nothing else."""
+    from xllama_remote.api import config as cfgmod
+    from xllama_remote.harness import trust as trust_mod
+
+    return trust_mod.is_trusted(cwd.resolve(), cfgmod.trusted_dirs())
+
+
+def _switch_or_warn(daemon: DaemonClient, sid: str, model: str) -> None:
+    switch = daemon.update(sid, model=model).get("switch") or {}
+    if not switch.get("ok"):
+        output.err().print(
+            f"[yellow]note:[/] the daemon kept the session's model: {switch.get('error')}",
+            highlight=False,
+        )
+
+
 def _attached_repl(
     st: State,
     daemon: DaemonClient,
@@ -574,7 +625,6 @@ def _attached_repl(
 
     if wanted and target is None:
         fail(XlrError("No saved session to continue. Start one without -c."))
-    tools = ensure_trust(cwd, tools)
     here = str(cwd.resolve())
     mode = "accept-edits" if accept_edits else "default"
     with st.client() as client, closing(daemon):
@@ -589,7 +639,7 @@ def _attached_repl(
                 sid = loaded.id
                 daemon.update(sid, tools=tools, cwd=here, mode=mode)
                 if chosen != loaded.model:
-                    daemon.update(sid, model=chosen)
+                    _switch_or_warn(daemon, sid, chosen)
             rs = ReplState(model=chosen, tools=tools)
             rs.cwd = cwd.resolve()
             rs.language = st.cfg().language
@@ -604,9 +654,17 @@ def _attached_repl(
             if profile == "none":
                 return profile
             try:
-                return ensure_trust(cwd, profile, allow_chat_fallback=True)
+                chosen = ensure_trust(cwd, profile, allow_chat_fallback=True)
             except typer.Abort:
                 return "none"
+            if chosen != "none" and not _trusted_for_good(cwd):
+                output.err().print(
+                    "[yellow]note:[/] the daemon needs this folder trusted for good "
+                    f"(`xlr trust {here}`); tools stay {rs.tools}",
+                    highlight=False,
+                )
+                return rs.tools
+            return chosen
 
         def no_factory(_s: ReplState) -> Agent:
             raise AssertionError("the daemon runs the agent")  # pragma: no cover
@@ -626,7 +684,13 @@ def _attached_repl(
             runtime=remote,
         )
         repl.startup_notes.insert(0, f"attached to the local daemon ({daemon.base_url})")
-        _run_repl(repl, plain=plain, no_alt_screen=no_alt_screen)
+        try:
+            _run_repl(repl, plain=plain, no_alt_screen=no_alt_screen)
+        finally:
+            # Stop its MCP servers there and free it for --no-daemon; the
+            # file stays, and the next attach opens it again.
+            with suppress(XlrError):
+                daemon.close_session(sid)
     output.err().print(f"[dim]session {sid} (resume: xlr sessions resume {sid})[/]")
 
 

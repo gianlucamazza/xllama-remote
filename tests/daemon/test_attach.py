@@ -48,6 +48,9 @@ def _attach(
     store = SessionStore(tmp_path / "sessions")
     http.headers["x-xlr-client"] = "cli-test"
     monkeypatch.setattr(DaemonClient, "discover", classmethod(lambda cls, d=None: cls.over(http)))
+    # conftest trusts every folder with XLR_TRUST=1, which is "this run only";
+    # the daemon needs folders trusted in the config.
+    monkeypatch.setattr("xllama_remote.cli.run._trusted_for_good", lambda _cwd: True)
     return service, store
 
 
@@ -63,7 +66,8 @@ def test_the_repl_attaches_and_chats_through_the_daemon(
     [info] = store.list()
     assert info.messages == 3  # environment, question, answer: saved by the daemon
     assert f"session {info.id}" in result.stderr
-    assert service.sessions[info.id].runtime.state.tools == "none"
+    assert store.load(info.id).tools == "none"
+    assert info.id not in service.sessions  # closed when the REPL ended (MCP servers stop)
 
 
 def test_an_attached_agent_turn_asks_here_and_runs_there(
@@ -99,14 +103,24 @@ def test_slash_commands_go_to_the_daemon(
     tmp_path: Path, runner: CliRunner, console_api: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service, store = _attach(tmp_path, Console(lambda _r: _reply("ok")), monkeypatch)
+    sent: list[dict[str, Any]] = []
+    real_update = DaemonClient.update
+
+    def spy(self: DaemonClient, session_id: str, **changes: Any) -> dict[str, Any]:
+        sent.append(changes)
+        return real_update(self, session_id, **changes)
+
+    monkeypatch.setattr(DaemonClient, "update", spy)
     result = runner.invoke(
-        app, ["--plain-repl", "-t", "none"], input="uno\n/clear\n/history\n/lang it\n/exit\n"
+        app,
+        ["--plain-repl", "-t", "none"],
+        input="uno\n/clear\n/history\n/lang it\n/status\n/exit\n",
     )
     assert result.exit_code == 0, cli_output(result)
     assert "history cleared" in result.stderr and "No conversation history." in result.stdout
     [info] = store.list()
     assert store.load(info.id).messages == []
-    assert service.sessions[info.id].runtime.state.language == "it"
+    assert {"language": "it"} in sent and "Language: Italian" in result.stdout
 
 
 def test_xlr_run_with_tools_goes_through_the_daemon_and_cleans_up(
@@ -180,3 +194,77 @@ def test_without_a_terminal_an_attached_run_declines_with_that_reason(
     assert result.exit_code == 0, cli_output(result)
     tool = [m for m in json.loads(result.stdout)["messages"] if m["role"] == "tool"][0]
     assert "no interactive terminal" in tool["content"] and not (work / "x.txt").exists()
+
+
+def test_a_folder_trusted_only_for_this_run_stays_in_process(
+    tmp_path: Path, runner: CliRunner, console_api: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _attach(tmp_path, Console(lambda _r: _reply("from the daemon")), monkeypatch)
+    monkeypatch.setattr("xllama_remote.cli.run._trusted_for_good", lambda _cwd: False)
+    console_api.mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "model": "lfm25-350m",
+                "choices": [
+                    {"message": {"role": "assistant", "content": "here"}, "finish_reason": "stop"}
+                ],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 2},
+            },
+        )
+    )
+    result = runner.invoke(app, ["run", "--trust", "--cwd", str(tmp_path), "ciao"])
+    assert result.exit_code == 0, cli_output(result)
+    assert "here" in result.stdout and console_api.called
+
+
+@pytest.mark.parametrize("extra", [["--max-steps", "3"], ["--max-tokens", "100"], ["--yolo"]])
+def test_run_options_the_daemon_does_not_take_stay_in_process(
+    tmp_path: Path,
+    runner: CliRunner,
+    console_api: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    extra: list[str],
+) -> None:
+    _attach(tmp_path, Console(lambda _r: _reply("from the daemon")), monkeypatch)
+    console_api.mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "model": "lfm25-350m",
+                "choices": [
+                    {"message": {"role": "assistant", "content": "here"}, "finish_reason": "stop"}
+                ],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 2},
+            },
+        )
+    )
+    result = runner.invoke(app, ["run", "--cwd", str(tmp_path), *extra, "ciao"])
+    assert result.exit_code == 0, cli_output(result)
+    assert "here" in result.stdout and console_api.called
+
+
+def test_chat_run_on_a_session_the_daemon_has_open_is_refused(
+    tmp_path: Path, runner: CliRunner, console_api: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = SessionStore(tmp_path / "sessions")
+    session = store.create(model="lfm25-350m")
+    running = daemon_state.DaemonState(
+        pid=1, bind="127.0.0.1", port=8434, token_path="t", version="0", sessions=[session.id]
+    )
+    monkeypatch.setattr(daemon_state, "read", lambda directory=None: running)
+    result = runner.invoke(app, ["run", "-t", "none", "--cid", session.id, "ciao"])
+    assert result.exit_code == 2 and "open in the running daemon" in cli_output(result)
+
+
+def test_a_vanished_token_is_an_error_not_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xllama_remote.api.errors import XlrError
+
+    running = daemon_state.DaemonState(
+        pid=1, bind="127.0.0.1", port=8434, token_path=str(tmp_path / "gone"), version="0"
+    )
+    monkeypatch.setattr(daemon_state, "read", lambda directory=None: running)
+    with pytest.raises(XlrError, match="daemon token"):
+        DaemonClient.discover()
