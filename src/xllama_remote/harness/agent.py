@@ -404,6 +404,10 @@ class Agent:
         if not decision.allowed:
             self._emit("denied", f"{tool.name}: {decision.reason}", tool=tool.name)
             return f"denied: {decision.reason}", True
+        if self.cancel is not None:
+            # An approval can take minutes; a turn cancelled meanwhile must not
+            # act (nothing of it is saved, so nothing of it may happen).
+            self.cancel.check()
 
         payload = {"tool": tool.name, "arguments": args, "cwd": str(self.permissions.cwd)}
         pre = run_hooks("pre_tool", payload, self.hooks)

@@ -149,6 +149,14 @@ def _service_routes(service: Service) -> list[Route]:
         await asyncio.to_thread(service.cancel, request.path_params["session_id"])
         return Response(status_code=202)
 
+    async def approval(request: Request) -> Response:
+        body = await _json_body(request)
+        params = request.path_params
+        await asyncio.to_thread(
+            service.answer, params["session_id"], params["approval_id"], body.get("allow")
+        )
+        return Response(status_code=204)
+
     async def close(request: Request) -> Response:
         await asyncio.to_thread(service.close_session, request.path_params["session_id"])
         return Response(status_code=204)
@@ -157,21 +165,31 @@ def _service_routes(service: Service) -> list[Route]:
         session_id = request.path_params["session_id"]
         turn_log = await asyncio.to_thread(service.log_of, session_id)
 
+        def frame(event: dict[str, Any]) -> str:
+            body = {k: v for k, v in event.items() if k != "id"}
+            data = json.dumps(body, ensure_ascii=False)
+            return f"id: {event['id']}\nevent: {event['type']}\ndata: {data}\n\n"
+
         async def stream() -> AsyncIterator[str]:
             if turn_log is None:
                 return
             index = turn_log.start_after(request.headers.get("last-event-id"))
-            while True:
-                fresh, done = await turn_log.next(index, KEEPALIVE_S)
-                for event in fresh:
-                    body = {k: v for k, v in event.items() if k != "id"}
-                    data = json.dumps(body, ensure_ascii=False)
-                    yield f"id: {event['id']}\nevent: {event['type']}\ndata: {data}\n\n"
-                index += len(fresh)
-                if (done and not fresh) or service.closing:
-                    return
-                if not fresh:
-                    yield ": keepalive\n\n"  # also tells a dead client from a quiet turn
+            turn_log.attach()  # a reader: a pending approval can still be answered
+            try:
+                pending = turn_log.pending_before(index)
+                if pending is not None:
+                    yield frame(pending)  # a reconnect must see the open question again
+                while True:
+                    fresh, done = await turn_log.next(index, KEEPALIVE_S)
+                    for event in fresh:
+                        yield frame(event)
+                    index += len(fresh)
+                    if (done and not fresh) or service.closing:
+                        return
+                    if not fresh:
+                        yield ": keepalive\n\n"  # also tells a dead client from a quiet turn
+            finally:
+                turn_log.detach()
 
         return StreamingResponse(
             stream(),
@@ -187,6 +205,7 @@ def _service_routes(service: Service) -> list[Route]:
         Route(sid + "/events", events, methods=["GET"]),
         Route(sid + "/cancel", cancel, methods=["POST"]),
         Route(sid + "/close", close, methods=["POST"]),
+        Route(sid + "/approvals/{approval_id}", approval, methods=["POST"]),
     ]
 
 
