@@ -19,6 +19,7 @@ from prompt_toolkit.styles import Style
 
 from xllama_remote.harness.language import NAMES
 from xllama_remote.harness.tools.registry import ALIASES, PROFILES
+from xllama_remote.ui.repl import ALIASES as COMMAND_ALIASES
 from xllama_remote.ui.repl import COMMANDS
 
 SLASH = re.compile(r"[ \t]*(/[a-z-]*)(?:[ \t]+(\S*))?")
@@ -42,6 +43,7 @@ class SlashCompleter(Completer):
                 if name.startswith(command):
                     yield Completion(name, start_position=-len(command), display_meta=description)
             return
+        command = COMMAND_ALIASES.get(command, command)  # /m <Tab> completes like /model
         choices: Sequence[str]
         if command == "/model":
             choices = self.models()

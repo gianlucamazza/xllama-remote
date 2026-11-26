@@ -43,8 +43,10 @@ def test_help_for_one_command_accepts_aliases_and_suggests() -> None:
 def test_aliases_and_suggestions_at_the_prompt() -> None:
     err, out = io.StringIO(), io.StringIO()
     repl = _repl(["/models", "/hsitory", "/quit"], err, out)
+    asked: list[bool] = []
+    repl.list_models = lambda: asked.append(True) or []  # /models must reach /model
     repl.run()  # /quit still exits, though only /exit is listed
-    assert "lfm25-8b-a1b" in out.getvalue() or "no list" in out.getvalue()  # /models = /model
+    assert asked == [True] and "(no list from the backend)" in out.getvalue()
     assert "unknown command: /hsitory (did you mean /history?)" in err.getvalue()
 
 
@@ -70,3 +72,63 @@ def test_thinking_mark_is_erased_on_a_terminal_and_plain_in_pipes() -> None:
             assert "thinking…" in err.getvalue() and "\r\x1b[2K" in err.getvalue()
         else:
             assert err.getvalue() == "(thinking…)\n"
+
+
+def test_alias_completes_arguments_like_its_command() -> None:
+    from prompt_toolkit.completion import CompleteEvent
+    from prompt_toolkit.document import Document
+
+    from xllama_remote.ui.prompt import SlashCompleter
+
+    completer = SlashCompleter(lambda: ["lfm25-350m", "llama32-3b"])
+    found = [c.text for c in completer.get_completions(Document("/m l"), CompleteEvent())]
+    assert found == ["lfm25-350m", "llama32-3b"]
+
+
+def test_no_colour_terminal_gets_a_plain_transient_mark(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setenv("NO_COLOR", "1")
+    err = _Tty()
+    stream = render.ReplStream(io.StringIO(), err, None, show_thinking=False)
+    stream.feed(StreamEvent(text="<think>x</think>"))
+    stream.feed(StreamEvent(text="ok"))
+    stream.finish(complete=True)
+    assert "\x1b[2m" not in err.getvalue() and "  thinking…" in err.getvalue()
+
+
+def test_approval_shows_the_command_exactly_and_no_target_for_cwd(
+    tmp_path,
+    monkeypatch,
+    capsys,  # type: ignore[no-untyped-def]
+) -> None:
+    import typer
+
+    from xllama_remote.cli import common
+    from xllama_remote.harness.permissions import ApprovalRequest
+
+    monkeypatch.setattr(common.output, "is_tty", lambda _s: True)
+    monkeypatch.setattr(typer, "confirm", lambda *a, **k: False)
+    ask = common.repl_approver(tmp_path)
+    assert ask is not None
+    command = f"cd /tmp && rm -rf {tmp_path}/src"
+    request = ApprovalRequest(tool="run_shell", target=str(tmp_path), summary=command)
+    assert ask(request) is False
+    shown = capsys.readouterr().err
+    assert "? Allow run_shell\n" in shown and command in shown  # not shortened
+
+
+def test_trust_prompt_survives_brackets_in_the_folder_name(
+    tmp_path,
+    monkeypatch,
+    capsys,  # type: ignore[no-untyped-def]
+) -> None:
+    import typer
+
+    from xllama_remote.cli import common
+
+    folder = tmp_path / "proj[dev] [bold]"
+    folder.mkdir()
+    monkeypatch.delenv("XLR_TRUST", raising=False)
+    monkeypatch.setattr(common.output, "is_tty", lambda _s: True)
+    monkeypatch.setattr(typer, "prompt", lambda *a, **k: "no")
+    assert common.ensure_trust(folder, "read") == "none"
+    assert "proj[dev] [bold]" in capsys.readouterr().err

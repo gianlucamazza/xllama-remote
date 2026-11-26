@@ -91,9 +91,6 @@ def suggest_command(name: str) -> str:
     return f" (did you mean {ALIASES.get(close[0], close[0])}?)" if close else " (try /help)"
 
 
-HELP = help_text()
-
-
 @dataclass
 class ReplState:
     model: str | None

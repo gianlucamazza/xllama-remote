@@ -13,6 +13,7 @@ from typing import Annotated, Any, NoReturn
 
 import httpx
 import typer
+from rich.markup import escape
 from rich.text import Text
 
 from xllama_remote.api import backend as backend_mod
@@ -231,11 +232,15 @@ def repl_approver(cwd: Path | None = None) -> Callable[[ApprovalRequest], bool] 
         return None
 
     def ask(request: ApprovalRequest) -> bool:
-        # One question line (paths as ~/…), then what would run, indented and dim.
+        # One question line, then what would run, indented and dim. Only the
+        # target is shortened: the summary is shown exactly as it would run
+        # (shortening paths inside a shell command can change its meaning).
         from xllama_remote.ui.render import short_paths
 
-        target = short_paths(str(request.target), cwd)
-        details = indent(output.literal(short_paths(request.summary, cwd)), "    ")
+        raw_target = str(request.target)
+        same_as_cwd = cwd is not None and Path(raw_target).resolve() == Path(cwd).resolve()
+        target = "" if same_as_cwd else short_paths(raw_target, cwd)
+        details = indent(output.literal(request.summary), "    ")
         output.err().print(
             Text.assemble(
                 ("? ", "bold yellow"),
@@ -400,7 +405,7 @@ def language_note(model: str | None, profile: ModelProfile, language: str | None
 def warn_language(model: str | None, profile: ModelProfile, language: str | None) -> None:
     note = language_note(model, profile, language)
     if note:
-        output.err().print(f"[yellow]note:[/] {output.literal(note)}", highlight=False)
+        output.err().print(f"[yellow]note:[/] {escape(output.literal(note))}", highlight=False)
 
 
 def mode_for(accept_edits: bool, yolo: bool) -> Mode:
@@ -479,11 +484,12 @@ def ensure_trust(
     con = output.err()
     from xllama_remote.ui.render import short_paths
 
-    shown = short_paths(str(here), None) if not home else "~"
+    shown = escape(output.literal(short_paths(str(here), None) if not home else "~"))
     con.print(
-        f"[bold yellow]?[/] [bold]Use tools ({tools}) in {output.literal(shown)}"
+        f"[bold yellow]?[/] [bold]Use tools ({escape(tools)}) in {shown}"
         + (" for this session?[/] [dim](home is never trusted for good)[/]" if home else "?[/]"),
         highlight=False,
+        soft_wrap=True,
     )
     choices = {"o": "once", "n": "no"} if home else {"a": "always", "o": "once", "n": "no"}
     label = " / ".join(f"[{k}]{v[1:]}" if k != "n" else "[N]o" for k, v in choices.items())
@@ -497,7 +503,7 @@ def ensure_trust(
         con.print(f"please answer {', '.join(choices)} (or {', '.join(words)})")
     if answer == "a":
         cfgmod.trust_dir(here)
-        con.print(f"[dim]  trusted from now on: {output.literal(shown)}[/]", highlight=False)
+        con.print(f"[dim]  trusted from now on: {shown}[/]", highlight=False)
         return tools
     if answer == "o":
         return tools  # the status bar shows the tools
