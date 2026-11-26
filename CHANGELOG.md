@@ -59,7 +59,9 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 - **Eval suite v1** (`xlr model eval`, 114 cases, `--save/--compare/--variant/--only`):
   - categories: single, irrelevance (12 of its cases are short turns such as "ciao", "ok", "grazie"), multiturn, missing_param, environment (content checks, agent and chat modes), retrieval (23 cases whose tool is one of 12 MCP-style `extra_tools`) and web (12);
   - metrics: `retrieval_recall`, `text_instead_of_call` and `language_match` (the `[eval]` extra);
-  - variants: `extra-tools`, `web`, language and environment placements.
+  - variants: `extra-tools`, `web`, language and environment placements;
+  - `--repeat N` and `--seed` (trial t sends seed + t): pass rate with a 95% bootstrap interval over cases, and pass^k (cases that passed every trial);
+  - `--compare` is paired, one outcome per case (trials of a case are correlated): the pass-rate change on the common cases with a bootstrap interval, an exact sign test on the cases that got better vs worse (McNemar's exact test with one trial), "within noise" when the interval includes zero; fixed/broken only for cases whose pass rate moved by ≥0.5.
 - **Tests:** live contract tests (`tests/live`, gated by `XLR_LIVE_BASE_URL`). MIT licence.
 
 ### Changed
@@ -71,6 +73,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 - `503 busy` is retried for up to `--wait` seconds before a reply starts.
 - When a profile has more tools than the model's `max_tools`, BM25 retrieval picks the ones each turn offers. It indexes names, descriptions and parameters (as Anthropic's tool search does), and ties keep profile order.
 - `list_dir` behaves like `ls`: dotfiles only with `all=true`, and secret stores are never listed.
+- Tool errors say what to do: a missing argument asks the model not to guess and to ask the user; a `read_file`/`edit_file` path that is a directory or does not exist points to `list_dir` or asking. Unknown arguments list the valid ones. The eval records `asked_after_error` for `missing_param` (a second step after a tool error).
 - Tool descriptions say paths are relative, with an example. `read_file` success on lfm25-1.2b went from 0/8 to 4/8 with that change alone.
 - `-t auto` is an alias of `all`, which `/tools auto` in the REPL now accepts too.
 
@@ -106,7 +109,8 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
   - `config set` keeps the other keys in the config file;
   - the trust prompt in the home directory offers only once/no (it used to accept "always" and silently not save it);
   - `xlr model eval --compare` counted content-check failures as passes;
-  - the `--variant` help lists every variant.
+  - the `--variant` help lists every variant;
+  - eval chat cases skipped the context fit the REPL and `run` apply; the three paths now share `turn.fit_chat`.
   - `xlr config set --help` and `config profile add --help` crashed on `[/v1]` (Rich markup); a test now renders every command's help.
 
 ### Security

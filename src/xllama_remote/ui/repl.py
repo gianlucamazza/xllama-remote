@@ -19,11 +19,11 @@ from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
 from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
 from xllama_remote.harness.language import NAMES, normalize
-from xllama_remote.harness.models import empty_reply_note, reply_budget, request_budget
+from xllama_remote.harness.models import empty_reply_note, reply_budget
 from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.sessions import Session
 from xllama_remote.harness.tools.registry import known_profile
-from xllama_remote.harness.turn import chat_messages, offered_tools
+from xllama_remote.harness.turn import chat_messages, fit_chat, offered_tools
 
 Message = dict[str, Any]
 
@@ -208,10 +208,11 @@ class Repl:
             self._say(result.final)
             return
         user = {"role": "user", "content": line}
-        messages = fit(
+        messages, budget = fit_chat(
             chat_messages(st.history, line, language=st.language, cwd=st.cwd),
             n_ctx=st.n_ctx,
-            reserve=reply_reserve(st.max_tokens),
+            max_tokens=st.max_tokens,
+            reasoning=st.reasoning,
         )
         pieces: list[str] = []
         finish = None
@@ -233,12 +234,6 @@ class Repl:
                 self.out.write(text)
                 self.out.flush()
 
-        budget = request_budget(
-            st.max_tokens,
-            reasoning=st.reasoning,
-            n_ctx=st.n_ctx,
-            prompt_tokens=estimate_tokens(messages),
-        )
         for event in self.client.stream(messages, model=st.model, max_tokens=budget):
             if event.reasoning:
                 show([(True, event.reasoning)])

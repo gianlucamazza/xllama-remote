@@ -194,7 +194,13 @@ max_bytes = 2000000                        # largest page read
 
 ## Measuring a model
 
-Before relying on a model, measure it: `xlr model eval [ID] --save`, then `--compare <report>` after a change. `--variant` changes the harness (`extra-tools` adds 12 MCP-style tools to every case, `web` the web tools; `xlr model eval --help` lists all), `--only CATEGORY` runs one category; `retrieval_recall` says how often BM25 kept the tool the case needs. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
+Before relying on a model, measure it: `xlr model eval [ID] --save`, then `--compare <report>` after a change.
+
+- `--repeat N` runs every case N times (trial t sends `--seed` + t). The report gives the pass rate with a 95% interval and, with N > 1, how many cases passed every trial. A single run of the 114 cases moves by ±4–6 on a small model, so compare with `--repeat 3` or more.
+- `--compare` pairs the two reports case by case: it prints the change in pass rate on the common cases with its interval, how many cases got better or worse (with a sign test), and **within noise** when the interval includes zero. Cases are listed as fixed or broken only when their pass rate moved by at least half.
+- `--variant` changes the harness (`extra-tools` adds 12 MCP-style tools to every case, `web` the web tools; `xlr model eval --help` lists all), `--only CATEGORY` runs one category; `retrieval_recall` says how often BM25 kept the tool the case needs.
+
+Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#measuring).
 
 ## Security
 

@@ -18,9 +18,10 @@ from typing import Any
 
 from xllama_remote.harness import environment
 from xllama_remote.harness.agent import chat_system
-from xllama_remote.harness.context import plain_messages
+from xllama_remote.harness.context import estimate_tokens, fit, plain_messages, reply_reserve
 from xllama_remote.harness.environment import Placement
 from xllama_remote.harness.language import Style
+from xllama_remote.harness.models import request_budget
 from xllama_remote.harness.tool_retrieval import select
 from xllama_remote.harness.tools import Tool
 
@@ -49,3 +50,17 @@ def chat_messages(
     )
     env = [{"role": "user", "content": environment.block(cwd)}] if placement == "user" else []
     return [system, *prior, *env, {"role": "user", "content": text}]
+
+
+def fit_chat(
+    messages: list[Message], *, n_ctx: int, max_tokens: int, reasoning: bool
+) -> tuple[list[Message], int]:
+    """Plain-chat messages fitted to ``n_ctx`` and the ``max_tokens`` to send.
+
+    ``max_tokens`` has already been through ``reply_budget``. One rule for the
+    REPL, ``xlr run`` and the evals."""
+    fitted = fit(messages, n_ctx=n_ctx, reserve=reply_reserve(max_tokens))
+    budget = request_budget(
+        max_tokens, reasoning=reasoning, n_ctx=n_ctx, prompt_tokens=estimate_tokens(fitted)
+    )
+    return fitted, budget

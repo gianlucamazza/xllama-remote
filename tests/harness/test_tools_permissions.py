@@ -94,9 +94,9 @@ def test_builtin_tools_roundtrip(tmp_path: Path) -> None:
 
 def test_validate_rejects_bad_arguments() -> None:
     tool = {t.name: t for t in get_tools("read")}["read_file"]
-    with pytest.raises(ToolError, match="missing"):
+    with pytest.raises(ToolError, match="missing required argument 'path': do not guess"):
         tool.validate({})
-    with pytest.raises(ToolError, match="unknown"):
+    with pytest.raises(ToolError, match="unknown argument 'bogus'; valid arguments: path"):
         tool.validate({"path": "a", "bogus": 1})
     with pytest.raises(ToolError, match="integer"):
         tool.validate({"path": "a", "offset": "3"})
@@ -165,3 +165,15 @@ def test_empty_path_means_cwd(tmp_path: Path) -> None:
     p = _perm(tmp_path)
     assert p.resolve_path("") == tmp_path.resolve()
     assert p.check("list_dir", "read", {"path": ""}).allowed
+
+
+def test_read_file_errors_say_what_to_do(tmp_path: Path) -> None:
+    tools = {t.name: t for t in get_tools("edit")}
+    ctx = ToolContext(tmp_path, Permissions(cwd=tmp_path))
+    (tmp_path / "d").mkdir()
+    with pytest.raises(ToolError, match="d is a directory, not a file: list_dir shows"):
+        tools["read_file"].run({"path": "d"}, ctx)  # type: ignore[attr-defined]
+    with pytest.raises(ToolError, match="nope.txt does not exist: check the name with list_dir"):
+        tools["read_file"].run({"path": "nope.txt"}, ctx)  # type: ignore[attr-defined]
+    with pytest.raises(ToolError, match="does not exist"):
+        tools["edit_file"].run({"path": "nope.txt", "old": "a", "new": "b"}, ctx)  # type: ignore[attr-defined]

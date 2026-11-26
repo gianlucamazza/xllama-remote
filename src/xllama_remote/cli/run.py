@@ -28,16 +28,14 @@ from xllama_remote.cli.common import (
     warn_language,
 )
 from xllama_remote.harness import environment
-from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
 from xllama_remote.harness.language import normalize
 from xllama_remote.harness.models import (
     ModelProfile,
     empty_reply_note,
     reply_budget,
-    request_budget,
 )
 from xllama_remote.harness.sessions import Session, SessionStore
-from xllama_remote.harness.turn import chat_messages, offered_tools
+from xllama_remote.harness.turn import chat_messages, fit_chat, offered_tools
 from xllama_remote.ui import output, render
 from xllama_remote.ui.render import OutputFormat
 from xllama_remote.ui.repl import Repl, ReplState
@@ -202,11 +200,8 @@ def _chat(
         built[0] = {"role": "system", "content": system}
     user = built[-1]
     added: list[dict[str, Any]] = [user]
-    messages = fit(built, n_ctx=n_ctx, reserve=reply_reserve(max_tokens))
     # max_tokens already went through reply_budget() in run().
-    max_tokens = request_budget(
-        max_tokens, reasoning=reasoning, n_ctx=n_ctx, prompt_tokens=estimate_tokens(messages)
-    )
+    messages, max_tokens = fit_chat(built, n_ctx=n_ctx, max_tokens=max_tokens, reasoning=reasoning)
     opts: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "temperature": temperature}
     use_stream = fmt == "stream-json" or (
         fmt == "text" and (stream if stream is not None else output.is_tty())
