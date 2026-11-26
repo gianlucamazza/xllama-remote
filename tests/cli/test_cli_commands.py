@@ -568,3 +568,12 @@ def test_a_bad_model_override_is_a_config_error(
     result = runner.invoke(app, ["model", "show", "lfm25-350m", "--json"])
     assert result.exit_code == 2
     assert "tools must be true or false" in cli_output(result)
+
+
+def test_model_completion_offers_chat_models_only() -> None:
+    from xllama_remote.api.client import ModelInfo
+    from xllama_remote.cli.common import State
+
+    st = State()
+    st._models = [ModelInfo("lfm25-350m"), ModelInfo("embed-bge-m3"), ModelInfo("sd-turbo-fp16")]
+    assert st.cached_model_ids() == ("lfm25-350m",)

@@ -11,6 +11,12 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 
 ### Added
 
+- **Inline TUI** (prompt_toolkit + Rich; `--plain-repl` for the basic input):
+  - an editor where Enter sends, Alt+Enter adds a line, paste spans lines, history search works and Tab completes commands, profiles, languages and chat models;
+  - agent turns stream their text (`--no-agent-stream` waits for whole replies); Ctrl+C clears the draft or cancels the turn;
+  - `/history [N]` shows the last exchanges, `/status` shows model, profile, language, save mode, a context estimate and the last turn's usage (prompt, completion, cached and reasoning tokens when the backend reports them);
+  - `sessions resume --pick` searches and selects a saved session, and `--model` overrides the model recorded in its header;
+  - session files take one record per turn, written under a per-session lock with a revision check, and `/clear` and `/compact` replace the file atomically. A reader skips a turn record cut short by a crash.
 - **Commands:**
   - every LAN API endpoint (`health`, `model pull`, `embed`, `image`, `train status`/`prefs`);
   - `xlr doctor`, config profiles, `--json` on read commands, stdin prompts (`-`), stable exit codes;

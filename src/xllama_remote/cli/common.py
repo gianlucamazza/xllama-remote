@@ -115,7 +115,8 @@ class State:
         return self._models
 
     def cached_model_ids(self) -> tuple[str, ...]:
-        return tuple(model.id for model in self._models or ())
+        """Chat models for /model completion (embedding and image models left out)."""
+        return tuple(m.id for m in self._models or () if catalog.is_chat(m.id, m.raw))
 
     def pick_model(self, client: XllamaClient, *candidates: str | None) -> str:
         """First explicit choice, else the active chat model, else the first chat model.
