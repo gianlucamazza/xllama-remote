@@ -8,8 +8,10 @@ import socket
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
+from xllama_remote.api import catalog
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.config import ResolvedConfig
 from xllama_remote.api.errors import ApiBusyError, EndpointNotFoundError, XlrError
@@ -89,6 +91,18 @@ def web_check(settings: WebSettings, *, extractor: bool | None = None) -> Check:
     return Check("web", readable, f"{fetch}; {provider.name} answered ({len(found)} result)", hint)
 
 
+def describe_health(health: dict[str, Any]) -> str:
+    """``xllama 1.8.1.1908 (api 1): tools, cached_tokens…``; the raw body for others."""
+    service = health.get("service", "?")
+    version = health.get("version")
+    caps = health.get("capabilities")
+    if not isinstance(caps, dict):
+        return f"{service} {version}".strip() if version else f"{service}: {health}"
+    names = ", ".join(sorted(k for k, v in caps.items() if v is True)) or "none"
+    api = f" (api {health['api']})" if "api" in health else ""
+    return f"{service} {version or '?'}{api}: {names}"
+
+
 def run(
     cfg: ResolvedConfig,
     client_factory: Callable[[], XllamaClient],
@@ -114,8 +128,7 @@ def run(
     with client_factory() as client:
         try:
             health = client.health()
-            service = health.get("service", "?")
-            checks.append(Check("health", health.get("status") == "ok", f"{service}: {health}"))
+            checks.append(Check("health", health.get("status") == "ok", describe_health(health)))
         except EndpointNotFoundError:
             checks.append(Check("health", True, "no /health (not an xllama backend); skipped"))
         except XlrError as exc:
@@ -137,7 +150,12 @@ def run(
             return checks
         checks.append(Check("models", True, f"{len(models)} listed, active: {active or 'none'}"))
 
-        model = cfg.model or active or models[0].id
+        chat = [m for m in models if catalog.is_chat(m.id, m.raw)]
+        if not cfg.model and not chat:
+            checks.append(Check("chat", False, "no chat model listed", "Pull one: xlr model pull"))
+            return checks
+        active_chat = next((m.id for m in chat if m.active), None)
+        model = cfg.model or active_chat or chat[0].id
         start = time.monotonic()
         try:
             client.complete([{"role": "user", "content": "ping"}], model=model, max_tokens=1)

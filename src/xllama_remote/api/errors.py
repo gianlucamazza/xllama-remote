@@ -164,5 +164,9 @@ def map_httpx_error(exc: BaseException) -> XlrError:
     if isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout):
         return ApiUnreachableError(UNREACHABLE_HINT)
     if isinstance(exc, httpx.TimeoutException):
-        return ApiError("The request timed out waiting for the console.")
+        return ApiError(
+            "The request timed out waiting for the backend. A long prompt on a slow model "
+            "can stay silent longer than the limit: raise it with XLR_TIMEOUT or timeout_s "
+            "in config.toml (seconds, default 300)."
+        )
     return ApiError(str(exc) or exc.__class__.__name__)

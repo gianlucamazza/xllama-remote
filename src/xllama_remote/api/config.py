@@ -41,6 +41,7 @@ File format (``config.toml`` in the platform config dir)::
 
 from __future__ import annotations
 
+import math
 import os
 import tomllib
 from collections.abc import Mapping
@@ -62,6 +63,8 @@ ENV_BACKEND = "XLR_BACKEND"
 ENV_MODEL = "XLR_MODEL"
 ENV_LANG = "XLR_LANG"
 ENV_API_KEY = "XLR_API_KEY"
+ENV_TIMEOUT = "XLR_TIMEOUT"
+DEFAULT_TIMEOUT_S = 300.0  # longest silence between two chunks of a reply
 BACKENDS = ("auto", "xllama", "openai")
 Source = Literal["flag", "env", "profile", "file"]
 
@@ -84,6 +87,7 @@ class ResolvedConfig:
     backend: str = "auto"  # "auto" | "xllama" | "openai"
     language: str | None = None  # reply language (ISO 639-1); None = the model mirrors
     api_key: str | None = field(default=None, repr=False)
+    timeout_s: float = DEFAULT_TIMEOUT_S
 
 
 def config_file_path() -> Path:
@@ -131,6 +135,23 @@ def _profiles(data: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return {k: v for k, v in raw.items() if isinstance(v, dict)}
 
 
+def _timeout(raw: object) -> float:
+    """``timeout_s`` / ``XLR_TIMEOUT``: seconds a reply may stay silent (default 300)."""
+    if raw is None or raw == "":
+        return DEFAULT_TIMEOUT_S
+    value = float("nan")
+    if isinstance(raw, (int, float, str)) and not isinstance(raw, bool):
+        try:
+            value = float(raw)
+        except ValueError:
+            pass
+    if not (math.isfinite(value) and value > 0):
+        raise ConfigError(
+            f"timeout_s / {ENV_TIMEOUT} must be a number of seconds > 0, not {raw!r}."
+        )
+    return value
+
+
 def resolve(
     cli_base_url: str | None = None,
     cli_profile: str | None = None,
@@ -166,6 +187,7 @@ def resolve(
     api_key = env.get(ENV_API_KEY) or (env.get(str(key_env)) if key_env else None) or None
 
     language = env.get(ENV_LANG) or profile.get("language") or data.get("language") or None
+    timeout_s = _timeout(env.get(ENV_TIMEOUT) or profile.get("timeout_s") or data.get("timeout_s"))
 
     def done(url: str, source: Source) -> ResolvedConfig:
         # A profile's default model belongs to that profile's server: when the
@@ -180,6 +202,7 @@ def resolve(
             backend,
             str(language) if language else None,
             api_key,
+            timeout_s,
         )
 
     if cli_base_url and cli_base_url.strip():
