@@ -102,6 +102,13 @@ def _app_dirs() -> list[Path]:
 
 
 @dataclass(frozen=True)
+class ApprovalRequest:
+    tool: str
+    target: str
+    summary: str
+
+
+@dataclass(frozen=True)
 class Decision:
     allowed: bool
     reason: str
@@ -124,6 +131,7 @@ class Permissions:
     sandbox_read: list[Path] = field(default_factory=list)  # extra read-only paths in it
     allow_web: tuple[str, ...] = ()  # domain patterns web_fetch reaches without asking
     allow_search: bool = False  # web_search without asking
+    approve: Callable[[ApprovalRequest], bool] | None = None
 
     def __post_init__(self) -> None:
         self.cwd = self.cwd.resolve()
@@ -187,12 +195,14 @@ class Permissions:
             return self._check_web(tool, args, summary, urls)
         raw = str(args.get("command") if risk == "exec" else args.get("path", "."))
         targets = [raw]
+        target = str(self.cwd)
         if risk != "exec":
             try:
                 path = self.resolve_path(args.get("path", "."))
             except PathEscape as exc:
                 return Decision(False, str(exc))
             targets.append(self.relative(path))
+            target = str(path)
         denied = self._denied_by_pattern(tool, *targets)
         if denied:
             return Decision(False, denied)
@@ -215,7 +225,7 @@ class Permissions:
             ):
                 return Decision(True, "matches allow_shell")
 
-        return self._ask(summary or f"{tool} {raw}")
+        return self._ask(ApprovalRequest(tool, target, summary or f"{tool} {raw}"))
 
     def _check_mcp(self, tool: str, summary: str) -> Decision:
         denied = self._denied_by_pattern(tool, tool)
@@ -225,7 +235,7 @@ class Permissions:
             return Decision(True, "listed in the server's allow")
         if self.mode == "yolo":
             return Decision(True, "mode yolo")
-        return self._ask(summary or tool)
+        return self._ask(ApprovalRequest(tool, tool, summary or tool))
 
     def _check_web(
         self, tool: str, args: dict[str, Any], summary: str, urls: UrlLedger | None
@@ -239,7 +249,7 @@ class Permissions:
                 return Decision(True, "allow_search")
             if self.mode == "yolo":
                 return Decision(True, "mode yolo")
-            return self._ask(summary or f"web_search: {query}")
+            return self._ask(ApprovalRequest(tool, query, summary or f"web_search: {query}"))
         url = str(args.get("url", "")).strip()
         host = _web_host(url)
         if host is None:
@@ -253,7 +263,7 @@ class Permissions:
         if self.mode == "yolo":
             return Decision(True, "mode yolo")
         note = "" if seen else "\n  (new URL: not typed by you nor returned by a web tool)"
-        return self._ask((summary or f"{tool}: {url}") + note)
+        return self._ask(ApprovalRequest(tool, url, (summary or f"{tool}: {url}") + note))
 
     def _allowed_host(self, host: str) -> bool:
         from xllama_remote.harness.web.provenance import host_key
@@ -275,11 +285,15 @@ class Permissions:
             return Decision(True, "same host or in allow_domains")
         if self.mode == "yolo":
             return Decision(True, "mode yolo")
-        return self._ask(f"{tool}: {before} redirects to {to_url}")
+        return self._ask(ApprovalRequest(tool, to_url, f"{tool}: {before} redirects to {to_url}"))
 
-    def _ask(self, summary: str) -> Decision:
-        if self.ask is None:
+    def _ask(self, request: ApprovalRequest) -> Decision:
+        if self.approve is not None:
+            allowed = self.approve(request)
+        elif self.ask is not None:
+            allowed = self.ask(request.summary)
+        else:
             return Decision(False, "needs approval, but there is no interactive terminal")
-        if self.ask(summary):
+        if allowed:
             return Decision(True, "approved by user")
         return Decision(False, "declined by user")

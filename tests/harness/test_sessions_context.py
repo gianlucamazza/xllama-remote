@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -38,14 +40,16 @@ def test_session_rewrite_and_torn_line(tmp_path: Path) -> None:
     s.append({"role": "user", "content": "x"})
     with s.path.open("a") as fh:
         fh.write('{"type": "message", "mess')
-    assert len(store.load(s.id).messages) == 1
+    s = store.load(s.id)
+    assert len(s.messages) == 1
     s.rewrite([{"role": "user", "content": "y"}])
     assert [m["content"] for m in store.load(s.id).messages] == ["y"]
 
 
-def test_session_id_is_validated(tmp_path: Path) -> None:
-    with pytest.raises(XlrError):
-        SessionStore(tmp_path).load("../etc")
+@pytest.mark.parametrize("session_id", ["../etc", "bad\0id"])
+def test_session_id_is_validated(tmp_path: Path, session_id: str) -> None:
+    with pytest.raises(XlrError, match="Invalid session id"):
+        SessionStore(tmp_path).load(session_id)
 
 
 def test_truncate_keeps_head_and_tail() -> None:
@@ -120,6 +124,157 @@ def test_fit_keeps_the_current_turns_environment_block() -> None:
     ]
     out = fit(messages, n_ctx=1000, reserve=500)
     assert block in out and out.index(block) == 1  # older turn dropped, block kept
+
+
+@pytest.mark.parametrize("failure", [OSError("disk full"), KeyboardInterrupt()])
+def test_session_commit_failure_keeps_previous_file_and_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: BaseException
+) -> None:
+    store = SessionStore(tmp_path)
+    session = store.create("first-model")
+    session.append({"role": "user", "content": "first"})
+    previous = session.path.read_bytes()
+
+    def fail_replace(*_args: object) -> None:
+        raise failure
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+    error = KeyboardInterrupt if isinstance(failure, KeyboardInterrupt) else XlrError
+    with pytest.raises(error):
+        session.rewrite([{"role": "assistant", "content": "second"}])
+    assert session.path.read_bytes() == previous
+    assert session.messages == [{"role": "user", "content": "first"}]
+    assert session.model == "first-model"
+    assert set(tmp_path.iterdir()) == {session.path, tmp_path / ".sessions.lock"}
+
+
+def test_stale_session_cannot_overwrite_changes_or_recreate_deleted_file(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path)
+    first = store.create()
+    stale = store.load(first.id)
+    first.append({"role": "user", "content": "first"})
+    with pytest.raises(XlrError, match="reopen"):
+        stale.rewrite([])
+    assert store.load(first.id).messages == first.messages
+
+    store.delete(first.id)
+    with pytest.raises(XlrError, match="reopen"):
+        first.append({"role": "assistant", "content": "second"})
+    assert not first.path.exists()
+
+
+def test_other_process_writes_a_complete_batch_and_invalidates_open_session(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path)
+    first = store.create()
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """import sys
+from pathlib import Path
+from xllama_remote.harness.sessions import SessionStore
+session = SessionStore(Path(sys.argv[1])).load(sys.argv[2])
+session.extend([
+    {"role": "user", "content": "other process"},
+    {"role": "assistant", "content": "complete batch"},
+])
+""",
+            str(tmp_path),
+            first.id,
+        ],
+        check=True,
+        timeout=15,
+    )
+    with pytest.raises(XlrError, match="reopen"):
+        first.check_current()
+    assert [m["content"] for m in store.load(first.id).messages] == [
+        "other process",
+        "complete batch",
+    ]
+
+
+def test_appending_a_turn_keeps_the_file_prefix_and_delete_leaves_no_session_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = SessionStore(tmp_path)
+    session = store.create("old-model")
+    prefix = session.path.read_bytes()
+
+    def unexpected_replace(*_args: object) -> None:
+        raise AssertionError("appending a turn should not replace the session file")
+
+    monkeypatch.setattr(os, "replace", unexpected_replace)
+    session.extend(
+        [
+            {"role": "user", "content": "question"},
+            {"role": "assistant", "content": "reply"},
+        ],
+        model="effective-model",
+    )
+    assert session.path.read_bytes().startswith(prefix)
+    assert len(session.path.read_bytes()[len(prefix) :].splitlines()) == 1
+    assert store.load(session.id).model == "effective-model"
+
+    store.delete(session.id)
+    assert set(tmp_path.iterdir()) == {tmp_path / ".sessions.lock"}
+
+
+def test_interrupted_append_ignores_a_whole_record_without_its_commit_newline(
+    tmp_path: Path,
+) -> None:
+    store = SessionStore(tmp_path)
+    session = store.create()
+    session.append({"role": "user", "content": "saved"})
+    with session.path.open("ab") as file:
+        file.write(b'{"type":"turn","messages":[{"role":"assistant","content":"uncommitted"}]}')
+
+    reopened = store.load(session.id)
+    assert [m["content"] for m in reopened.messages] == ["saved"]
+    reopened.append({"role": "assistant", "content": "replacement"})
+    assert [m["content"] for m in store.load(session.id).messages] == ["saved", "replacement"]
+
+
+def test_failed_append_restores_the_previous_batch_and_can_be_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = SessionStore(tmp_path)
+    session = store.create("before")
+    session.append({"role": "user", "content": "saved"})
+    previous = session.path.read_bytes()
+    fsync = os.fsync
+    blocked = True
+
+    def sync(fd: int) -> None:
+        nonlocal blocked
+        if blocked:
+            blocked = False
+            raise OSError("disk full")
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", sync)
+    reply = {"role": "assistant", "content": "next"}
+    with pytest.raises(XlrError, match="disk full"):
+        session.extend([reply], model="after")
+    assert session.path.read_bytes() == previous
+    assert session.model == "before" and len(session.messages) == 1
+    session.extend([reply], model="after")
+    reopened = store.load(session.id)
+    assert reopened.messages[-1] == reply and reopened.model == "after"
+
+
+def test_legacy_message_without_final_newline_survives_append(tmp_path: Path) -> None:
+    path = tmp_path / "legacy.jsonl"
+    path.write_bytes(
+        b'{"type":"session","id":"legacy","model":"old","created":1}\n'
+        b'{"type":"message","message":{"role":"user","content":"legacy prompt"}}'
+    )
+    store = SessionStore(tmp_path)
+    session = store.load("legacy")
+    assert session.model == "old" and session.messages[0]["content"] == "legacy prompt"
+    session.extend([{"role": "assistant", "content": "new reply"}], model="new")
+    reopened = store.load("legacy")
+    assert reopened.model == "new"
+    assert [m["content"] for m in reopened.messages] == ["legacy prompt", "new reply"]
 
 
 def test_estimate_counts_kept_reasoning() -> None:

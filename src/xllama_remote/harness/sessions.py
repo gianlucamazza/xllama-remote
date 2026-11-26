@@ -1,26 +1,79 @@
 # SPDX-License-Identifier: MIT
-"""Append-only JSONL conversation store.
+"""JSONL conversation store with append-only turns and atomic rewrites.
 
 The xllama server is stateless: every turn resends the history. A session is
 one file under the platform data dir, ``<id>.jsonl``; line 1 is a header
-(``{"type": "session", ...}``), every later line one chat message.
+(``{"type": "session", ...}``). Later lines hold turn batches or individual
+messages, as written by older versions and after compaction.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
+from filelock import FileLock, Timeout
 from platformdirs import user_data_dir
 
 from xllama_remote.api.errors import XlrError
 from xllama_remote.harness import environment
+from xllama_remote.harness.compaction import SUMMARY_PREFIX
 
 Message = dict[str, Any]
+Revision = tuple[int, int, int, int, int]
+
+
+@contextmanager
+def _locked(path: Path) -> Iterator[None]:
+    try:
+        # One stable lock for the store. Sessions can be replaced or deleted.
+        with FileLock(path.parent / ".sessions.lock", timeout=2, preserve_lock_file=True):
+            yield
+    except Timeout as exc:
+        raise XlrError("Session store is busy. Try again.") from exc
+    except OSError as exc:
+        raise XlrError(f"Cannot access session {path.stem}: {exc}") from exc
+
+
+def _revision(stat: os.stat_result) -> Revision:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _read_revision(path: Path) -> Revision | None:
+    try:
+        return _revision(path.stat())
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise XlrError(f"Cannot read session {path.stem}: {exc}") from exc
+
+
+class SessionNotFound(XlrError):
+    def __init__(self, session_id: str) -> None:
+        super().__init__(f"No session {session_id!r}. Run `xlr sessions ls`.")
+
+
+def display_question(message: Message) -> str | None:
+    content = message.get("content")
+    if (
+        message.get("role") != "user"
+        or not isinstance(content, str)
+        or environment.is_block(message)
+    ):
+        return None
+    if content.startswith(SUMMARY_PREFIX):
+        # This format joins generated context and the original prompt with
+        # blank lines, which can also occur inside either part.
+        return "[compacted question]"
+    return content
 
 
 def default_root() -> Path:
@@ -44,35 +97,93 @@ class Session:
     model: str | None = None
     created: float = field(default_factory=time.time)
     messages: list[Message] = field(default_factory=list)
+    _revision: Revision | None = field(default=None, init=False, repr=False)
+    _truncate_at: int | None = field(default=None, init=False, repr=False)
+
+    def check_current(self) -> None:
+        self._check_revision(self._revision)
+
+    def _check_revision(self, expected: Revision | None) -> None:
+        if _read_revision(self.path) != expected:
+            raise XlrError(f"Session {self.id} changed on disk. Exit and reopen the session.")
 
     def append(self, message: Message) -> None:
-        self.messages.append(message)
-        with self.path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"type": "message", "message": message}, ensure_ascii=False))
-            fh.write("\n")
+        self.extend([message])
 
-    def extend(self, messages: list[Message]) -> None:
-        for message in messages:
-            self.append(message)
+    def extend(self, messages: list[Message], *, model: str | None = None) -> None:
+        """Append a whole batch as one record. Its newline marks completion."""
+        expected = self._revision
+        batch = list(messages)
+        record = {"type": "turn", "messages": batch, "model": model}
+        data = (json.dumps(record, ensure_ascii=False) + "\n").encode()
+        with _locked(self.path):
+            self._check_revision(expected)
+            with self.path.open("r+b", buffering=0) as fh:
+                end = fh.seek(0, os.SEEK_END)
+                start = self._truncate_at if self._truncate_at is not None else end
+                if start:
+                    fh.seek(start - 1)
+                    if fh.read(1) != b"\n":
+                        data = b"\n" + data  # a valid legacy record can lack a final newline
+                fh.seek(start)
+                try:
+                    if start != end:
+                        fh.truncate()
+                    if fh.write(data) != len(data):
+                        raise OSError("short session write")
+                    os.fsync(fh.fileno())
+                    revision = _revision(os.fstat(fh.fileno()))
+                except (OSError, KeyboardInterrupt):
+                    # Restore the previous committed prefix. A torn tail can be discarded.
+                    with suppress(OSError):
+                        fh.truncate(start)
+                        self._truncate_at = None
+                        self._revision = _revision(os.fstat(fh.fileno()))
+                        os.fsync(fh.fileno())
+                    raise
+                self.messages.extend(batch)
+                if model is not None:
+                    self.model = model
+                self._truncate_at, self._revision = None, revision
 
     def rewrite(self, messages: list[Message]) -> None:
-        """Replace the stored history (``/compact``, ``/clear``)."""
-        self.messages = []
-        self._write_header()
-        self.extend(messages)
-
-    def _write_header(self) -> None:
-        header = {"type": "session", "id": self.id, "model": self.model, "created": self.created}
-        self.path.write_text(json.dumps(header) + "\n", encoding="utf-8")
+        """Replace the stored history (`/compact`, `/clear`)."""
+        expected = self._revision
+        records: list[dict[str, Any]] = [
+            {"type": "session", "id": self.id, "model": self.model, "created": self.created}
+        ]
+        records.extend({"type": "message", "message": message} for message in messages)
+        data = (
+            "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n"
+        ).encode()
+        with _locked(self.path):
+            self._check_revision(expected)
+            temp_path: Path | None = None
+            try:
+                with NamedTemporaryFile(dir=self.path.parent, delete=False) as fh:
+                    temp_path = Path(fh.name)
+                    fh.write(data)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                try:
+                    os.replace(temp_path, self.path)
+                except KeyboardInterrupt:
+                    # If rename already completed, publish the new snapshot in memory.
+                    if temp_path.exists():
+                        raise
+                revision = _revision(self.path.stat())
+            finally:
+                if temp_path is not None:
+                    temp_path.unlink(missing_ok=True)
+            self.messages = list(messages)
+            self._truncate_at, self._revision = None, revision
 
     @property
     def title(self) -> str:
         for message in self.messages:
-            if environment.is_block(message):
-                continue
-            if message.get("role") == "user" and isinstance(message.get("content"), str):
-                text: str = " ".join(message["content"].split())
-                return text[:60]
+            question = display_question(message)
+            if question is not None:
+                return " ".join(question.split())[:60]
         return "(empty)"
 
 
@@ -81,56 +192,92 @@ class SessionStore:
         self.root = root or default_root()
 
     def _path(self, session_id: str) -> Path:
-        if not session_id or any(c in session_id for c in "/\\.") or len(session_id) > 64:
+        if not session_id or any(c in session_id for c in "/\\.\0") or len(session_id) > 64:
             raise XlrError(f"Invalid session id {session_id!r}.")
         return self.root / f"{session_id}.jsonl"
 
     def create(self, model: str | None = None) -> Session:
-        self.root.mkdir(parents=True, exist_ok=True)
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise XlrError(f"Cannot create session directory: {exc}") from exc
         session_id = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3)
         session = Session(session_id, self._path(session_id), model=model)
-        session._write_header()
+        session.rewrite([])
         return session
 
     def load(self, session_id: str) -> Session:
         path = self._path(session_id)
         if not path.is_file():
-            raise XlrError(f"No session {session_id!r}. Run `xlr sessions ls`.")
+            raise SessionNotFound(session_id)
         session = Session(session_id, path)
-        for line in path.read_text(encoding="utf-8").splitlines():
+        with _locked(path):
+            try:
+                with path.open("rb") as fh:
+                    data = fh.read()
+                    session._revision = _revision(os.fstat(fh.fileno()))
+            except FileNotFoundError as exc:
+                raise SessionNotFound(session_id) from exc
+        lines = data.split(b"\n")
+        for index, line in enumerate(lines):
             if not line.strip():
                 continue
             try:
                 record = json.loads(line)
-            except json.JSONDecodeError:
-                continue  # a torn last line after a crash
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                if index == len(lines) - 1:
+                    session._truncate_at = len(data) - len(line)
+                continue
+            if not isinstance(record, dict):
+                continue
             if record.get("type") == "session":
                 session.model = record.get("model")
                 session.created = float(record.get("created") or session.created)
             elif record.get("type") == "message" and isinstance(record.get("message"), dict):
                 session.messages.append(record["message"])
+            elif record.get("type") == "turn":
+                if index == len(lines) - 1:
+                    session._truncate_at = len(data) - len(line)
+                    continue
+                messages = record.get("messages")
+                if isinstance(messages, list) and all(isinstance(m, dict) for m in messages):
+                    session.messages.extend(messages)
+                    model = record.get("model")
+                    if isinstance(model, str):
+                        session.model = model
         return session
 
-    def _files(self) -> list[Path]:
-        if not self.root.is_dir():
-            return []
-        return sorted(self.root.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    def _files(self) -> list[tuple[float, Path]]:
+        files = []
+        for path in self.root.glob("*.jsonl"):
+            try:
+                files.append((path.stat().st_mtime, path))
+            except FileNotFoundError:
+                continue  # another process deleted the session
+        return sorted(files, reverse=True)
 
     def latest(self) -> Session | None:
-        files = self._files()
-        return self.load(files[0].stem) if files else None
+        for _, path in self._files():
+            try:
+                return self.load(path.stem)
+            except SessionNotFound:
+                continue
+        return None
 
     def list(self) -> list[SessionInfo]:
         out: list[SessionInfo] = []
-        for path in self._files():
-            session = self.load(path.stem)
+        for updated, path in self._files():
+            try:
+                session = self.load(path.stem)
+            except SessionNotFound:
+                continue
             out.append(
                 SessionInfo(
                     session.id,
                     session.model,
                     session.title,
                     session.created,
-                    path.stat().st_mtime,
+                    updated,
                     len(session.messages),
                 )
             )
@@ -139,5 +286,9 @@ class SessionStore:
     def delete(self, session_id: str) -> None:
         path = self._path(session_id)
         if not path.is_file():
-            raise XlrError(f"No session {session_id!r}.")
-        path.unlink()
+            raise SessionNotFound(session_id)
+        with _locked(path):
+            try:
+                path.unlink()
+            except FileNotFoundError as exc:
+                raise SessionNotFound(session_id) from exc

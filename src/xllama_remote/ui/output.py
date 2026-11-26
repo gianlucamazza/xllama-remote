@@ -10,6 +10,15 @@ from typing import Any, TextIO
 
 from rich.console import Console
 
+_TERMINAL_CONTROLS = dict.fromkeys(
+    code for code in (*range(32), *range(127, 160)) if code not in (9, 10)
+)
+
+
+def literal(text: str) -> str:
+    """Strip terminal control characters while retaining tabs and newlines."""
+    return text.translate(_TERMINAL_CONTROLS)
+
 
 def use_color(stream: TextIO | None = None) -> bool:
     stream = stream or sys.stdout

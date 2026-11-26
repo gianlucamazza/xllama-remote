@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: MIT
+"""Terminal editor for the interactive REPL."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable, Sequence
+
+from prompt_toolkit import PromptSession
+from prompt_toolkit.completion import CompleteEvent, Completer, Completion
+from prompt_toolkit.document import Document
+from prompt_toolkit.enums import DEFAULT_BUFFER
+from prompt_toolkit.filters import has_focus
+from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
+from prompt_toolkit.key_binding.bindings.completion import generate_completions
+from prompt_toolkit.output import ColorDepth
+
+from xllama_remote.harness.language import NAMES
+from xllama_remote.harness.tools.registry import ALIASES, PROFILES
+from xllama_remote.ui.repl import COMMANDS
+
+SLASH = re.compile(r"[ \t]*(/[a-z-]*)(?:[ \t]+(\S*))?")
+
+
+class SlashCompleter(Completer):
+    def __init__(self, models: Callable[[], Sequence[str]]) -> None:
+        self.models = models
+
+    def get_completions(
+        self, document: Document, complete_event: CompleteEvent
+    ) -> Iterable[Completion]:
+        if not document.is_cursor_at_the_end:
+            return
+        match = SLASH.fullmatch(document.text)
+        if not match:
+            return
+        command, argument = match.groups()
+        if argument is None:
+            for name, (_, description) in COMMANDS.items():
+                if name.startswith(command):
+                    yield Completion(name, start_position=-len(command), display_meta=description)
+            return
+        choices: Sequence[str]
+        if command == "/model":
+            choices = self.models()
+        else:
+            choices = {
+                "/tools": (*PROFILES, *ALIASES),
+                "/lang": (*NAMES, "auto", "system"),
+                "/compact": ("trim",),
+                "/thinking": ("on", "off"),
+            }.get(command, ())
+        for choice in choices:
+            if choice.startswith(argument) and choice.isprintable():
+                yield Completion(choice, start_position=-len(argument))
+
+
+def prompt_session(
+    *, models: Callable[[], Sequence[str]] = tuple, color: bool = True
+) -> PromptSession[str]:
+    keys = KeyBindings()
+    completer = SlashCompleter(models)
+
+    @keys.add("tab", filter=has_focus(DEFAULT_BUFFER), eager=True)
+    def complete(event: KeyPressEvent) -> None:
+        buffer = event.current_buffer
+        if buffer.complete_state is None:
+            matches = list(
+                completer.get_completions(buffer.document, CompleteEvent(completion_requested=True))
+            )
+            if len(matches) == 1:
+                buffer.apply_completion(matches[0])
+                return
+        generate_completions(event)
+
+    @keys.add("escape", "enter")
+    def insert_line(event: KeyPressEvent) -> None:
+        event.current_buffer.insert_text("\n")
+
+    @keys.add("c-c", filter=has_focus(DEFAULT_BUFFER), eager=True)
+    def discard_draft(event: KeyPressEvent) -> None:
+        if event.current_buffer.text:
+            event.current_buffer.reset()
+        else:
+            event.app.exit(exception=KeyboardInterrupt())
+
+    session: PromptSession[str] = PromptSession(
+        history=InMemoryHistory(),
+        completer=completer,
+        complete_while_typing=False,
+        enable_history_search=True,
+        key_bindings=keys,
+        color_depth=None if color else ColorDepth.DEPTH_1_BIT,
+    )
+    return session

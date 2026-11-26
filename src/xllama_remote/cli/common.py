@@ -8,10 +8,12 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from textwrap import indent
 from typing import Annotated, Any, NoReturn
 
 import httpx
 import typer
+from rich.text import Text
 
 from xllama_remote.api import backend as backend_mod
 from xllama_remote.api import catalog
@@ -28,7 +30,7 @@ from xllama_remote.harness.agent import Agent, AgentEvent
 from xllama_remote.harness.hooks import HookSpec
 from xllama_remote.harness.language import NAMES
 from xllama_remote.harness.models import ModelProfile
-from xllama_remote.harness.permissions import NO_READ_NAMES, Mode, Permissions
+from xllama_remote.harness.permissions import NO_READ_NAMES, ApprovalRequest, Mode, Permissions
 from xllama_remote.harness.sandbox import SandboxMode
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.tools import Tool, get_tools
@@ -112,6 +114,10 @@ class State:
             self._models = client.list_models()
         return self._models
 
+    def cached_model_ids(self) -> tuple[str, ...]:
+        """Chat models for /model completion (embedding and image models left out)."""
+        return tuple(m.id for m in self._models or () if catalog.is_chat(m.id, m.raw))
+
     def pick_model(self, client: XllamaClient, *candidates: str | None) -> str:
         """First explicit choice, else the active chat model, else the first chat model.
 
@@ -185,8 +191,29 @@ def tty_approver() -> Any:
         return None
 
     def ask(summary: str) -> bool:
-        output.err().print(f"\n[bold yellow]Allow?[/] {summary}", markup=True, highlight=False)
+        output.err().print(Text.assemble(("\nAllow? ", "bold yellow"), output.literal(summary)))
         return typer.confirm("Run it", default=False, err=True)
+
+    return ask
+
+
+def repl_approver() -> Callable[[ApprovalRequest], bool] | None:
+    if not (output.is_tty(sys.stdin) and output.is_tty(sys.stderr)):
+        return None
+
+    def ask(request: ApprovalRequest) -> bool:
+        details = indent(output.literal(request.summary), "  ")
+        output.err().print(
+            Text.assemble(
+                ("\nApproval required\n", "bold yellow"),
+                f"Tool: {request.tool!r}\nTarget: {request.target!r}\n{details}",
+            )
+        )
+        try:
+            return typer.confirm("Run it", default=False, err=True)
+        except typer.Abort as exc:
+            # Typer normalizes both Ctrl+C and EOF to Abort. The REPL owns the turn.
+            raise KeyboardInterrupt from exc
 
     return ask
 
@@ -218,7 +245,9 @@ def mcp_hub(tools: str, cwd: Path) -> Iterator[mcp_mod.McpHub]:
         specs,
         cwd=cwd.resolve(),
         reserved=reserved,
-        on_warning=lambda m: output.err().print(f"[yellow]warning:[/] {m}", highlight=False),
+        on_warning=lambda m: output.err().print(
+            Text.assemble(("warning: ", "yellow"), output.literal(m))
+        ),
     )
     try:
         with hub:
@@ -385,7 +414,9 @@ def make_agent(
     )
 
 
-def ensure_trust(cwd: Path, tools: str, *, assume: bool = False) -> str:
+def ensure_trust(
+    cwd: Path, tools: str, *, assume: bool = False, allow_chat_fallback: bool = False
+) -> str:
     """The tool profile to use in ``cwd``: unchanged if trusted, else ask or refuse."""
     import os
 
@@ -397,7 +428,11 @@ def ensure_trust(cwd: Path, tools: str, *, assume: bool = False) -> str:
     home = trust_mod.is_home(here)
     if not (output.is_tty(sys.stdin) and output.is_tty(sys.stderr)):
         hint = "pass --trust, or run `xlr trust` in that folder once"
-        fail(ConfigError(f"{here} is not a trusted folder for tools; {hint} (or use -t none)."))
+        error = ConfigError(f"{here} is not a trusted folder for tools; {hint} (or use -t none).")
+        if allow_chat_fallback:
+            output.err().print(str(error), markup=False)
+            return "none"
+        fail(error)
     con = output.err()
     if home:
         con.print(

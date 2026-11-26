@@ -20,8 +20,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from xllama_remote.api.client import Completion, ToolCall, XllamaClient
-from xllama_remote.api.errors import ContextLengthError
+from xllama_remote.api.client import (
+    Completion,
+    ProgressCallback,
+    StreamEvent,
+    ToolCall,
+    XllamaClient,
+)
+from xllama_remote.api.errors import ApiError, ContextLengthError
 from xllama_remote.harness import environment
 from xllama_remote.harness.context import (
     estimate_tokens,
@@ -98,6 +104,29 @@ class AgentResult:
     messages: list[Message]
     new_messages: list[Message] = field(default_factory=list)
     usage: dict[str, int] = field(default_factory=dict)
+    model: str | None = None
+
+
+def _stream_rejected(error: ApiError) -> bool:
+    if error.status_code not in (400, 422):
+        return False
+    message = str(error).casefold()
+    if error.param in {"stream", "stream_options"}:
+        return error.code in {
+            "unsupported_parameter",
+            "unsupported_value",
+            "not_supported",
+            "unknown_parameter",
+        } or any(word in message for word in ("not supported", "unsupported", "unknown parameter"))
+    return any(
+        phrase in message
+        for phrase in (
+            "streaming is not supported",
+            "streaming not supported",
+            "stream_options is not supported",
+            "tools are not supported with streaming",
+        )
+    )
 
 
 class Agent:
@@ -146,6 +175,9 @@ class Agent:
         self.last_budget = self.max_tokens  # max_tokens of the latest request
         self.n_ctx = n_ctx or (profile.n_ctx if profile else DEFAULT_N_CTX)
         self.on_event = on_event or (lambda _e: None)
+        self.on_progress: ProgressCallback | None = None
+        self.on_delta: Callable[[StreamEvent], None] | None = None
+        self.on_stream_rejected: Callable[[], None] | None = None
 
     def system_message(self, language: str | None, env: str) -> Message:
         text = self.system_prompt
@@ -172,15 +204,27 @@ class Agent:
             n_ctx=n_ctx,
             prompt_tokens=estimate_tokens(fitted, schemas or None),
         )
-        return self.client.complete(
-            fitted,
-            model=self.model,
-            max_tokens=self.last_budget,
-            temperature=self.temperature,
-            seed=self.seed,
-            tools=schemas or None,
-            tool_choice=tool_choice if schemas else None,
-        )
+        options: dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": self.last_budget,
+            "temperature": self.temperature,
+            "seed": self.seed,
+            "tools": schemas or None,
+            "tool_choice": tool_choice if schemas else None,
+        }
+        if self.on_delta is not None:
+            try:
+                return self.client.stream_completion(
+                    fitted, on_progress=self.on_progress, on_delta=self.on_delta, **options
+                )
+            except ApiError as exc:
+                if not _stream_rejected(exc):
+                    raise
+                self.on_delta = None
+                if self.on_stream_rejected:
+                    self.on_stream_rejected()
+                self._emit("info", "Backend rejected agent streaming. Switching to full replies.")
+        return self.client.complete(fitted, on_progress=self.on_progress, **options)
 
     def run(
         self, task: str, history: list[Message] | None = None, *, language: str | None = None
@@ -205,9 +249,10 @@ class Agent:
             added.append(message)
 
         usage: dict[str, int] = {}
+        model = self.model
 
         def result(final: str, step: int, stopped: Stopped) -> AgentResult:
-            return AgentResult(final, step, stopped, messages, added, usage)
+            return AgentResult(final, step, stopped, messages, added, usage, model)
 
         if self.web is not None:
             self.web.begin(task, base)
@@ -244,13 +289,14 @@ class Agent:
                 step -= 1
                 continue
 
+            model = done.model or model
             for name, value in done.usage.items():
                 usage[name] = usage.get(name, 0) + value
             message = done.as_message()
             if isinstance(message.get("content"), str) and not done.reasoning:
                 # Fallback for servers that do not separate reasoning yet.
                 message["content"] = strip_reasoning(message["content"]) or None
-            if done.reasoning:
+            if done.reasoning and self.on_delta is None:
                 self._emit("reasoning", done.reasoning)
             if done.reasoning and self.profile and self.profile.keep_reasoning:
                 # Some providers (DeepSeek with tools) require it back in history.

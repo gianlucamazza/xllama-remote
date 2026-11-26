@@ -16,9 +16,10 @@ from __future__ import annotations
 import json
 import random
 import time
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterator, Sequence
+from contextlib import closing
 from dataclasses import dataclass, field
-from typing import Any, Self
+from typing import Any, Literal, Self
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
@@ -100,6 +101,17 @@ class StreamEvent:
     usage: dict[str, int] = field(default_factory=dict)
     tool_calls: list[ToolCall] = field(default_factory=list)
     reasoning: str = ""
+    from_json: bool = False
+
+
+@dataclass(frozen=True)
+class RequestProgress:
+    phase: Literal["sending", "waiting", "retry", "receiving"]
+    status_code: int | None = None
+    delay: float = 0.0
+
+
+ProgressCallback = Callable[[RequestProgress], None]
 
 
 @dataclass(frozen=True)
@@ -358,11 +370,20 @@ class XllamaClient:
             headers["content-type"] = "application/json"
         return self._client.build_request(method, url, content=content, headers=headers)
 
-    def _send(self, method: str, url: str, body: object | None = None) -> httpx.Response:
+    def _send(
+        self,
+        method: str,
+        url: str,
+        body: object | None = None,
+        *,
+        on_progress: ProgressCallback | None = None,
+    ) -> httpx.Response:
         """Send with busy-retry; the response is opened in streaming mode."""
         delays = self.retry.delays()
         while True:
             request = self._build(method, url, body)
+            if on_progress:
+                on_progress(RequestProgress("sending"))
             try:
                 response = self._client.send(request, stream=True)
             except httpx.HTTPError as exc:
@@ -372,19 +393,33 @@ class XllamaClient:
                 raise ApiError(REDIRECT_REFUSED, status_code=response.status_code)
             if not response.is_error:
                 return response
-            response.read()
-            response.close()
+            try:
+                response.read()
+            finally:
+                response.close()
             error = map_response_error(response)
             if isinstance(error, ApiBusyError) or response.status_code == 429:
                 delay = next(delays, None)
                 if delay is not None:
-                    self.retry.sleep(max(delay, _retry_after(response)))
+                    delay = max(delay, _retry_after(response))
+                    if on_progress:
+                        on_progress(RequestProgress("retry", response.status_code, delay))
+                    self.retry.sleep(delay)
                     continue
             raise error
 
-    def _json(self, method: str, url: str, body: object | None = None) -> dict[str, Any]:
-        response = self._send(method, url, body)
+    def _json(
+        self,
+        method: str,
+        url: str,
+        body: object | None = None,
+        *,
+        on_progress: ProgressCallback | None = None,
+    ) -> dict[str, Any]:
+        response = self._send(method, url, body, on_progress=on_progress)
         try:
+            if on_progress:
+                on_progress(RequestProgress("waiting"))
             response.read()
         except httpx.HTTPError as exc:
             raise map_httpx_error(exc) from exc
@@ -451,20 +486,35 @@ class XllamaClient:
         body.update({k: v for k, v in optional.items() if v is not None})
         return body
 
-    def complete(self, messages: Sequence[Message], **options: Any) -> Completion:
+    def complete(
+        self,
+        messages: Sequence[Message],
+        *,
+        on_progress: ProgressCallback | None = None,
+        **options: Any,
+    ) -> Completion:
         """``POST /v1/chat/completions`` without streaming."""
         body = self.chat_body(messages, stream=False, **options)
-        return parse_completion(self._json("POST", self._url("chat/completions"), body))
+        payload = self._json("POST", self._url("chat/completions"), body, on_progress=on_progress)
+        return parse_completion(payload)
 
-    def stream(self, messages: Sequence[Message], **options: Any) -> Iterator[StreamEvent]:
+    def stream(
+        self,
+        messages: Sequence[Message],
+        *,
+        on_progress: ProgressCallback | None = None,
+        **options: Any,
+    ) -> Generator[StreamEvent, None, None]:
         """``POST /v1/chat/completions`` with ``stream: true``.
 
         The parser is chosen from Content-Type: xllama 1.7.0.0 answers a streamed
         tool proposal with one JSON completion; 1.8.0.0 with SSE after parsing.
         """
         body = self.chat_body(messages, stream=True, **options)
-        response = self._send("POST", self._url("chat/completions"), body)
+        response = self._send("POST", self._url("chat/completions"), body, on_progress=on_progress)
         try:
+            if on_progress:
+                on_progress(RequestProgress("waiting"))
             ctype = response.headers.get("content-type", "").split(";")[0].strip().lower()
             if ctype != "text/event-stream":
                 response.read()
@@ -475,15 +525,59 @@ class XllamaClient:
                     model=done.model,
                     usage=done.usage,
                     tool_calls=done.tool_calls,
+                    reasoning=done.reasoning or "",
+                    from_json=True,
                 )
                 return
-            yield from self._iter_sse(response)
+            yield from self._iter_sse(response, on_progress=on_progress)
         except httpx.HTTPError as exc:
             raise map_httpx_error(exc) from exc
         finally:
             response.close()
 
-    def _iter_sse(self, response: httpx.Response) -> Iterator[StreamEvent]:
+    def stream_completion(
+        self,
+        messages: Sequence[Message],
+        *,
+        on_delta: Callable[[StreamEvent], None],
+        on_progress: ProgressCallback | None = None,
+        **options: Any,
+    ) -> Completion:
+        """Return a complete result only after a successful stream or full JSON response."""
+        text: list[str] = []
+        reasoning: list[str] = []
+        model: str | None = None
+        last = StreamEvent()
+        with closing(self.stream(messages, on_progress=on_progress, **options)) as events:
+            for event in events:
+                if event.text:
+                    text.append(event.text)
+                if event.reasoning:
+                    reasoning.append(event.reasoning)
+                if event.text or event.reasoning:
+                    on_delta(event)
+                model = event.model or model
+                last = event
+        if last.tool_calls:
+            cutoff = last.finish_reason in {"length", "content_filter"}
+            valid_sse_finish = last.finish_reason in {"tool_calls", "function_call"}
+            if cutoff or not (last.from_json or valid_sse_finish):
+                raise ApiError("The reply ended before completing tool calls.")
+        return Completion(
+            content="".join(text) or None,
+            reasoning="".join(reasoning) or None,
+            model=model,
+            finish_reason=last.finish_reason,
+            usage=last.usage,
+            tool_calls=last.tool_calls,
+        )
+
+    def _iter_sse(
+        self,
+        response: httpx.Response,
+        *,
+        on_progress: ProgressCallback | None = None,
+    ) -> Iterator[StreamEvent]:
         reader = SseReader(response.iter_lines())
         calls = _ToolCallAssembler()
         partial: list[str] = []
@@ -503,9 +597,12 @@ class XllamaClient:
                 if isinstance(delta, dict):
                     calls.add(delta.get("tool_calls"))
                     thought = _reasoning(delta)
+                    text = delta.get("content")
+                    if on_progress and (thought or text or delta.get("tool_calls")):
+                        on_progress(RequestProgress("receiving"))
+                        on_progress = None  # only the first useful delta changes the phase
                     if thought:
                         yield StreamEvent(reasoning=thought, model=model)
-                    text = delta.get("content")
                     if isinstance(text, str) and text:
                         partial.append(text)
                         yield StreamEvent(text=text, model=model)
@@ -566,8 +663,9 @@ class XllamaClient:
         system: str | None = None,
     ) -> Iterator[ChatResult]:
         messages = self._prompt_messages(prompt, system)
-        opts = {"model": model, "max_tokens": max_tokens, "temperature": temperature}
-        for event in self.stream(messages, **opts):
+        for event in self.stream(
+            messages, model=model, max_tokens=max_tokens, temperature=temperature
+        ):
             if event.text or event.finish_reason:
                 yield ChatResult(event.text, event.model, event.finish_reason)
 

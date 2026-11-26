@@ -340,6 +340,65 @@ def test_usage_details_are_flattened() -> None:
         }
 
 
+@respx.mock
+def test_completion_reports_effective_retry_after_and_waiting() -> None:
+    from xllama_remote.api.client import RequestProgress
+
+    slept: list[float] = []
+    policy = _no_sleep_policy()
+    policy.sleep = slept.append
+    respx.post(CHAT_URL).mock(
+        side_effect=[
+            httpx.Response(503, json=BUSY),
+            httpx.Response(429, headers={"retry-after": "3"}, json=BUSY),
+            _sse(_chunk({"content": "ok"}), "data: [DONE]\n\n"),
+        ]
+    )
+    progress: list[RequestProgress] = []
+    with XllamaClient(BASE_URL, retry=policy) as client:
+        assert list(client.stream(USER, on_progress=progress.append))[0].text == "ok"
+    assert [item.phase for item in progress] == [
+        "sending",
+        "retry",
+        "sending",
+        "retry",
+        "sending",
+        "waiting",
+        "receiving",
+    ]
+    assert [item.status_code for item in progress if item.phase == "retry"] == [503, 429]
+    assert [item.delay for item in progress if item.phase == "retry"] == slept
+    assert slept[-1] == 3
+
+
+@respx.mock
+def test_stream_completion_accepts_json_with_reasoning_and_usage() -> None:
+    respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "model": "effective-model",
+                "choices": [
+                    {
+                        "message": {"content": "answer", "reasoning_content": "thought"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"completion_tokens": 3},
+            },
+        )
+    )
+    from xllama_remote.api.client import StreamEvent
+
+    deltas: list[StreamEvent] = []
+    with XllamaClient(BASE_URL) as client:
+        result = client.stream_completion(USER, on_delta=deltas.append)
+    assert result.content == "answer" and result.reasoning == "thought"
+    assert result.finish_reason == "stop" and result.usage == {"completion_tokens": 3}
+    assert result.model == "effective-model"
+    assert len(deltas) == 1 and deltas[0].reasoning == "thought"
+
+
 class _CutStream(httpx.SyncByteStream):
     """SSE bytes, then a read timeout (a server that stalls mid-reply)."""
 

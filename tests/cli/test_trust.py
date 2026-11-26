@@ -131,3 +131,51 @@ def test_trust_prompt_takes_keys_or_words_not_prefixes(
     assert ensure_trust(project, "read") == "none"
     _answers(monkeypatch, "")  # Enter: the default, no
     assert ensure_trust(project, "read") == "none"
+
+
+@pytest.mark.parametrize("answer", ["n", "o"])
+def test_repl_enabling_tools_checks_trust_before_starting_mcp(
+    runner: CliRunner,
+    configured_env: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
+) -> None:
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    import httpx
+    import respx
+
+    labels = _prompted(monkeypatch, [answer])
+    started: list[str] = []
+
+    @contextmanager
+    def fake_hub(tools: str, cwd: Path) -> Iterator[SimpleNamespace]:
+        assert labels and cwd == tmp_path
+        started.append(tools)
+        yield SimpleNamespace(tools=[])
+
+    monkeypatch.setattr("xllama_remote.cli.run.mcp_hub", fake_hub)
+    with respx.mock:
+        respx.get(f"{configured_env}/models").mock(
+            return_value=httpx.Response(200, json={"data": []})
+        )
+        respx.get("http://xbox.invalid:11434/health").mock(
+            return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+        )
+        result = runner.invoke(
+            app,
+            ["--plain-repl", "--no-save", "-t", "none", "--cwd", str(tmp_path)],
+            input="/tools read\n/tools none\n"
+            + ("/tools read\n" if answer == "o" else "")
+            + "/exit\n",
+        )
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert len(labels) == 1
+    assert started == (["read"] if answer == "o" else [])
+    assert "tools: none" in result.stderr
+    assert ("tools: read" in result.stderr) == (answer == "o")
+    assert not (tmp_path / "sessions").exists()
