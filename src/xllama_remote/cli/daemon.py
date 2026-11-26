@@ -24,6 +24,7 @@ from xllama_remote.cli.common import (
 )
 from xllama_remote.daemon import DEFAULT_PORT, auth
 from xllama_remote.daemon import state as state_mod
+from xllama_remote.daemon.gate import ConsoleGate
 from xllama_remote.daemon.service import OpenRuntime, Service
 from xllama_remote.harness import trust as trust_mod
 from xllama_remote.harness.agent import Agent
@@ -128,11 +129,14 @@ def start_cmd(
     try:
         loopback_address(host)  # before the config: a LAN bind is refused either way
         with st.client() as client:
+            gate = ConsoleGate()
+            client.compute_gate = gate.hold  # one console request at a time
             service = Service(
                 SessionStore(),
                 _open_runtime(st, client),
                 trusted=lambda path: trust_mod.is_trusted(path, cfgmod.trusted_dirs()),
                 approval_timeout_s=_approval_timeout(),
+                gate=gate,
             )
             serve(host, _port() if port is None else port, on_ready=ready, service=service)
     except XlrError as exc:

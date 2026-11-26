@@ -86,6 +86,7 @@ def _setup(
     published: list[list[str]] = []
     check = trusted if callable(trusted) else (lambda _p: trusted)
     service = Service(store, open_runtime, trusted=check, on_open=published.append)
+    client.compute_gate = service.gate.hold  # as `xlr daemon start` wires it
     asgi = app_mod.build(
         token=TOKEN,
         bind="127.0.0.1",
