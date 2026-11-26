@@ -281,3 +281,41 @@ def test_estimate_counts_kept_reasoning() -> None:
     plain = [{"role": "assistant", "content": "ok"}]
     kept = [{"role": "assistant", "content": "ok", "reasoning_content": "x" * 300}]
     assert estimate_tokens(kept) - estimate_tokens(plain) == 100
+
+
+def test_listing_does_not_wait_for_a_session_lock(tmp_path: Path) -> None:
+    """A writer in another process (any session) must not block `sessions ls`/--pick."""
+    import time
+
+    store = SessionStore(tmp_path)
+    busy = store.create("m")
+    busy.extend([{"role": "user", "content": "first"}, {"role": "assistant", "content": "ok"}])
+    lock = tmp_path / ".sessions.lock"  # one lock for the whole store
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys, time; from filelock import FileLock\n"
+            f"with FileLock({str(lock)!r}):\n    print('held', flush=True); time.sleep(5)",
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None and holder.stdout.readline().strip() == "held"
+        start = time.monotonic()
+        items = store.list()
+        assert time.monotonic() - start < 1.5  # the session lock times out after 2 s
+    finally:
+        holder.kill()
+        holder.wait()
+    assert [i.title for i in items] == ["first"] and items[0].messages == 2
+
+
+def test_listing_skips_a_turn_still_being_written(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path)
+    session = store.create("m")
+    session.extend([{"role": "user", "content": "first"}, {"role": "assistant", "content": "ok"}])
+    with session.path.open("a", encoding="utf-8") as fh:
+        fh.write('{"type": "turn", "messages": [{"role": "user", "content": "half')
+    assert store.list()[0].messages == 2
