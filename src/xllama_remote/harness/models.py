@@ -29,6 +29,7 @@ import httpx
 from xllama_remote.api import catalog
 from xllama_remote.api import config as cfgmod
 from xllama_remote.api.client import XllamaClient
+from xllama_remote.api.errors import ConfigError
 
 MODELS_DEV_URL = "https://models.dev/api.json"
 CACHE_TTL_S = 24 * 3600
@@ -239,6 +240,44 @@ def from_xllama_catalogue(model_id: str) -> dict[str, Any]:
 # -- resolution ----------------------------------------------------------------
 
 
+def _number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+_CHECKS: dict[str, tuple[str, Any]] = {
+    "n_ctx": (
+        "a whole number >= 256",
+        lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 256,
+    ),
+    "max_tools": (
+        "a whole number >= 1",
+        lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1,
+    ),
+    "tools": ("true or false", lambda v: isinstance(v, bool)),
+    "reasoning": ("true or false", lambda v: isinstance(v, bool)),
+    "keep_reasoning": ("true or false", lambda v: isinstance(v, bool)),
+    "languages": (
+        'a list of language codes, e.g. ["en", "it"]',
+        lambda v: isinstance(v, list) and all(isinstance(x, str) and x for x in v),
+    ),
+    "temperature": ("a number from 0 to 2", lambda v: _number(v) and 0 <= v <= 2),
+    "system_prompt": ("a non-empty string", lambda v: isinstance(v, str) and bool(v.strip())),
+}
+
+
+def check_overrides(model_id: str | None, raw: dict[str, Any]) -> dict[str, Any]:
+    """``[models."<id>"]`` values, type-checked: a typo or a wrong type is an
+    error, not a silent fallback (``tools = "false"`` used to mean true)."""
+    where = f'[models."{model_id}"]'
+    for key, value in raw.items():
+        if key not in _CHECKS:
+            raise ConfigError(f"{where} has no setting {key!r}; known: {', '.join(FIELDS)}.")
+        want, ok = _CHECKS[key]
+        if not ok(value):
+            raise ConfigError(f"{where} {key} must be {want}, not {value!r}.")
+    return dict(raw)
+
+
 def resolve(
     model_id: str | None,
     *,
@@ -250,9 +289,8 @@ def resolve(
 ) -> ModelProfile:
     """Build the profile for ``model_id`` from all layers (see module doc)."""
     layers: list[tuple[str, dict[str, Any]]] = []
-    layers.append(
-        ("override", dict(overrides if overrides is not None else cfgmod.model_overrides(model_id)))
-    )
+    raw = overrides if overrides is not None else cfgmod.model_overrides(model_id)
+    layers.append(("override", check_overrides(model_id, raw)))
     probed: dict[str, Any] = {}
     if entry:
         probed.update(from_models_entry(entry))

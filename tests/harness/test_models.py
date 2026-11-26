@@ -164,3 +164,28 @@ def test_request_budget_gives_reasoning_models_the_rest_of_n_ctx() -> None:
     assert "reasoning" in models.empty_reply_note(1360, reasoning=True)
     assert "1360" in models.empty_reply_note(1360, reasoning=True)
     assert "reasoning" not in models.empty_reply_note(256, reasoning=False)
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"tools": "false"}, "tools must be true or false"),
+        ({"languages": "en"}, "languages must be a list"),
+        ({"n_ctx": "4k"}, "n_ctx must be a whole number"),
+        ({"max_tools": 0}, "max_tools must be a whole number >= 1"),
+        ({"temperature": 3}, "temperature must be a number from 0 to 2"),
+        ({"ctx": 4096}, "has no setting 'ctx'"),
+    ],
+)
+def test_overrides_are_type_checked(raw: dict[str, object], message: str) -> None:
+    from xllama_remote.api.errors import ConfigError
+
+    with pytest.raises(ConfigError, match=message):
+        models.resolve("m", backend="openai", overrides=raw, database={})
+
+
+def test_valid_overrides_still_win() -> None:
+    raw = {"n_ctx": 16384, "tools": False, "languages": ["EN"], "temperature": 0.2}
+    prof = models.resolve("m", backend="openai", overrides=raw, database={})
+    assert prof.n_ctx == 16384 and prof.tools is False and prof.languages == ("en",)
+    assert prof.sources["n_ctx"] == "override"

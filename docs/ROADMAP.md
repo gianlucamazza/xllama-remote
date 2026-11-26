@@ -40,8 +40,7 @@
 
 ## Asks for the xllama server
 
-- A `version` on `/health`, so the client can stop detecting 1.7 vs 1.8 by behaviour. The capability list and `n_ctx` on `/v1/models` exist since xllama #572 and are used when reported.
-- `kind` and display name on `/v1/models`, so `catalog.py` does not have to mirror `manifest.json`.
+None open. Delivered and used when the server reports them: `/health` `version` and capabilities and `/v1/models` `n_ctx`/`kind`/`role`/display name (#572), `reasoning_content` (#574), `usage.completion_tokens_details.reasoning_tokens` (#585), `usage.prompt_tokens_details.cached_tokens` (#595). `api/catalog.py` stays as the fallback for servers before #572.
 
 ## Not planned
 

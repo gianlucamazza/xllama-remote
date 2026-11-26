@@ -378,3 +378,16 @@ def test_model_eval_repeat_prints_interval_and_noise_verdict(
     second = runner.invoke(app, [*args, "--compare", str(baseline)])
     assert second.exit_code == 0, cli_output(second)
     assert "95% CI" in second.stdout and "within noise" in second.stdout
+
+
+@respx.mock
+def test_a_bad_model_override_is_a_config_error(
+    runner: CliRunner, configured_env: str, isolated_config: Path
+) -> None:
+    respx.get(f"{BASE_URL}/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m", "active": True}]})
+    )
+    isolated_config.write_text('[models."lfm25-350m"]\ntools = "false"\n')
+    result = runner.invoke(app, ["model", "show", "lfm25-350m", "--json"])
+    assert result.exit_code == 2
+    assert "tools must be true or false" in cli_output(result)

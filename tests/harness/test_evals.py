@@ -341,3 +341,16 @@ def test_prompt_tokens_cached_is_na_when_not_reported() -> None:
     with XllamaClient(BASE_URL) as client:
         report = evals.run(client, "m", cases=[evals.Case("a", "irrelevance", "en", "hi", (None,))])
     assert report.summary()["prompt_tokens_cached"].startswith("n/a")
+
+
+@respx.mock
+def test_chat_cases_score_the_answer_not_inline_thinking() -> None:
+    case = evals.Case(
+        "t", "environment", "en", "which folder?", (None,), mode="chat", contains=("{cwd}",)
+    )
+    respx.post(f"{BASE_URL}/chat/completions").mock(
+        return_value=_text("<think>the cwd is xlr-eval-…</think>I don't know.")
+    )
+    with XllamaClient(BASE_URL) as client:
+        result = evals.run(client, "m", cases=[case]).results[0]
+    assert result.reply == "I don't know." and result.content_ok is False

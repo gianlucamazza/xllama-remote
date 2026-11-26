@@ -338,3 +338,46 @@ def test_usage_details_are_flattened() -> None:
             "cached_tokens": 69,
             "reasoning_tokens": 12,
         }
+
+
+class _CutStream(httpx.SyncByteStream):
+    """SSE bytes, then a read timeout (a server that stalls mid-reply)."""
+
+    def __init__(self, *frames: str) -> None:
+        self.frames = frames
+
+    def __iter__(self):  # type: ignore[no-untyped-def]
+        for frame in self.frames:
+            yield frame.encode()
+        raise httpx.ReadTimeout("stalled")
+
+
+def _stalled(*frames: str) -> httpx.Response:
+    return httpx.Response(
+        200, headers={"content-type": "text/event-stream"}, stream=_CutStream(*frames)
+    )
+
+
+@respx.mock
+def test_a_read_timeout_mid_stream_keeps_the_partial_reply() -> None:
+    respx.post(CHAT_URL).mock(return_value=_stalled(_chunk({"content": "Hel"})))
+    with XllamaClient(BASE_URL) as client, pytest.raises(StreamTruncatedError) as exc:
+        list(client.stream(USER))
+    assert exc.value.partial == "Hel"
+
+
+@respx.mock
+def test_a_read_timeout_before_any_text_is_a_timeout() -> None:
+    respx.post(CHAT_URL).mock(return_value=_stalled(": keepalive\n\n"))
+    with XllamaClient(BASE_URL) as client, pytest.raises(ApiError, match="timed out"):
+        list(client.stream(USER))
+
+
+@respx.mock
+def test_sse_keepalive_comments_are_ignored() -> None:
+    """xllama #588 sends ': keepalive' during a long prefill."""
+    respx.post(CHAT_URL).mock(
+        return_value=_sse(": keepalive\n\n", _chunk({"content": "ok"}), "data: [DONE]\n\n")
+    )
+    with XllamaClient(BASE_URL) as client:
+        assert "".join(e.text for e in client.stream(USER)) == "ok"
