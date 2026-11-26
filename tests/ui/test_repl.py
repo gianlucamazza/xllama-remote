@@ -89,7 +89,8 @@ def test_visible_reasoning_ends_its_line_before_the_reply(monkeypatch: pytest.Mo
             agent_factory=no_agent,
             enhanced=True,
         ).run()
-    assert err.getvalue().endswith("first second\n")
+    # the reply's reasoning ends its line, then the turn's footer (time, tokens)
+    assert "first second\n  " in err.getvalue() and err.getvalue().endswith(" s\n")
     assert out.getvalue() == "answer\n"
 
 

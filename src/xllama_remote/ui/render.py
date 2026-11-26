@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import time
 from collections.abc import Callable, Iterable
+from pathlib import Path
 from typing import Any, Literal, TextIO
 
 from rich.console import Console
@@ -22,27 +24,66 @@ from xllama_remote.ui import output
 OutputFormat = Literal["text", "json", "stream-json"]
 
 STYLE = {
-    "tool_call": ("cyan", "→"),
-    "tool_result": ("dim", " "),
-    "denied": ("red", "✗"),
-    "retry": ("yellow", "↻"),
+    "tool_call": ("cyan", "●"),
+    "tool_result": ("dim", "  ⎿"),
+    "denied": ("red", "  ✗"),
+    "retry": ("yellow", "  ↻"),
     "warning": ("yellow", "!"),
     "info": ("dim", "·"),
 }
+RESULT_LINES = 4  # a result's first lines; the model sees all of it
 
 
-def print_event(event: AgentEvent, *, literal: bool = False) -> None:
-    """Human view of an agent event, on stderr (stdout stays the answer)."""
+def short_paths(text: str, cwd: Path | None) -> str:
+    """Paths under the working folder as relative ones, the home folder as ``~``."""
+    if cwd is not None:
+        root = str(cwd.resolve())
+        text = text.replace(root + "/", "").replace(root, ".")
+    home = str(Path.home())
+    return text.replace(home + "/", "~/") if home != "/" else text
+
+
+def _call_line(event: AgentEvent, cwd: Path | None) -> str:
+    """``read_file path=notes.txt offset=3`` from the call's arguments."""
+    args = event.data.get("args")
+    name = event.data.get("tool") or event.message.split(" ", 1)[0]
+    if not isinstance(args, dict) or not args:
+        return str(name) if isinstance(args, dict) else event.message
+    parts = []
+    for key, value in args.items():
+        # Shorten paths before cutting long values, or the cut hides the prefix.
+        shown = short_paths(
+            value if isinstance(value, str) else json.dumps(value, ensure_ascii=False), cwd
+        )
+        if isinstance(value, str) and (not value or any(c.isspace() for c in value)):
+            shown = json.dumps(value, ensure_ascii=False)
+        if len(shown) > 80:
+            shown = shown[:77] + "…"
+        parts.append(f"{key}={shown}")
+    return f"{name} " + " ".join(parts)
+
+
+def print_event(event: AgentEvent, *, literal: bool = False, cwd: Path | None = None) -> None:
+    """Human view of an agent event, on stderr (stdout stays the answer).
+
+    One line per call, then its result indented and dimmed (first lines only)
+    or its refusal in red; paths shown relative to ``cwd``."""
     found = STYLE.get(event.kind)
     if found is None:
         return
     style, prefix = found
-    text = output.literal(event.message) if literal else event.message
+    text = _call_line(event, cwd) if event.kind == "tool_call" else event.message
+    text = short_paths(text, cwd)
     if event.kind == "tool_result":
-        lines = text.splitlines()
-        more = f"\n… ({len(lines) - 6} more lines)" if len(lines) > 6 else ""
-        text = "\n".join(lines[:6]) + more
-    output.err().print(f"{prefix} {text}", style=style, markup=False, highlight=False)
+        lines = text.splitlines() or [""]
+        more = len(lines) - RESULT_LINES
+        lines = lines[:RESULT_LINES] + ([f"… {more} more lines"] if more > 0 else [])
+        text = "\n     ".join(lines)
+    text = output.literal(text) if literal else text
+    # soft_wrap: the terminal wraps long lines; Rich would cut them with newlines.
+    output.err().print(
+        f"{prefix} {text}", style=style, markup=False, highlight=False, soft_wrap=True
+    )
 
 
 def jsonl_event(event: AgentEvent) -> None:
@@ -50,12 +91,14 @@ def jsonl_event(event: AgentEvent) -> None:
     output.emit_jsonl({"type": event.kind, "message": event.message, **event.data})
 
 
-def event_printer(fmt: OutputFormat, quiet: bool = False) -> Callable[[AgentEvent], None] | None:
+def event_printer(
+    fmt: OutputFormat, quiet: bool = False, *, cwd: Path | None = None
+) -> Callable[[AgentEvent], None] | None:
     if fmt == "stream-json":
         return jsonl_event
     if fmt == "json" or quiet:
         return None
-    return print_event
+    return lambda event: print_event(event, cwd=cwd)
 
 
 def stream_text(

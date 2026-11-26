@@ -374,7 +374,10 @@ class Agent:
             return f"error: {exc}", False
 
         self._emit(
-            "tool_call", f"{tool.name} {json.dumps(args, ensure_ascii=False)}", tool=tool.name
+            "tool_call",
+            f"{tool.name} {json.dumps(args, ensure_ascii=False)}",
+            tool=tool.name,
+            args=args,
         )
         summary = tool.summarize(args) if tool.summarize else ""
         urls = self.web.urls if self.web is not None else None

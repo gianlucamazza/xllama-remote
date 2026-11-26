@@ -8,6 +8,7 @@ server is stateless. Slash commands are handled locally.
 
 from __future__ import annotations
 
+import time
 from collections import deque
 from collections.abc import Callable
 from contextlib import closing
@@ -89,6 +90,7 @@ class Repl:
         self.session = session if save else None
         self.resumed = session if resumed else None
         self.last_usage: tuple[str | None, dict[str, int]] | None = None
+        self.last_seconds: float | None = None
         self.agent_factory = agent_factory
         self.input_fn = input_fn
         self.out = out
@@ -233,15 +235,58 @@ class Repl:
             self._say(f"User: {question}")
             self._say("Assistant: " + ("\n".join(answers) if answers else "[no saved reply]"))
 
+    def context_tokens(self) -> tuple[int, bool]:
+        """Tokens the conversation takes, and whether the backend reported them.
+
+        After a turn: that turn's prompt plus reply, as the backend counted them
+        (system prompt, tool definitions and environment blocks included). Before
+        the first one: the client-side estimate of the history, which leaves
+        those out."""
+        st = self.state
+        usage = self.last_usage[1] if self.last_usage else {}
+        if usage.get("prompt_tokens"):
+            return usage["prompt_tokens"] + usage.get("completion_tokens", 0), True
+        return (estimate_tokens(st.history) if st.history else 0), False
+
+    def status_line(self) -> str:
+        """The editor's bottom bar: model, tools, context, cache, saving."""
+        st = self.state
+        model = st.model or "console default"
+        model = model if len(model) <= 32 else model[:31] + "…"
+        used, reported = self.context_tokens()
+        parts = [model, f"tools {st.tools}", f"ctx {'' if reported else '~'}{used}/{st.n_ctx}"]
+        usage = self.last_usage[1] if self.last_usage else {}
+        if usage.get("prompt_tokens") and "cached_tokens" in usage:
+            parts.append(f"cache {usage['cached_tokens'] * 100 // usage['prompt_tokens']}%")
+        parts.append("saved" if self.session else "not saved")
+        return " · ".join(parts)
+
+    def _footer(self, usage: dict[str, int]) -> None:
+        """One dim line after a reply: time, generated tokens, prompt reuse."""
+        if not self.enhanced or self.last_seconds is None:
+            return
+        parts = [f"{self.last_seconds:.1f} s"]
+        if usage.get("completion_tokens"):
+            parts.append(f"{usage['completion_tokens']} tokens")
+        if usage.get("prompt_tokens") and "cached_tokens" in usage:
+            share = usage["cached_tokens"] * 100 // usage["prompt_tokens"]
+            parts.append(f"prompt {usage['prompt_tokens']} ({share}% reused)")
+        self._say("  " + " · ".join(parts), to_err=True)
+
     def _show_status(self) -> None:
         st = self.state
         language = NAMES.get(st.language or "", st.language) or "auto"
         saving = f"saved session {self.session.id}" if self.session else "in memory"
-        estimate = estimate_tokens(st.history) if st.history else 0
+        used, reported = self.context_tokens()
+        context = (
+            f"Context: {used}/{st.n_ctx} tokens (backend count of the last turn)"
+            if reported
+            else f"Context estimate: {used}/{st.n_ctx} tokens (history only)"
+        )
         self._say(
             f"Model: {st.model or 'console default'} · Tools: {st.tools} · Language: {language}"
         )
-        self._say(f"Session: {saving} · Context estimate: {estimate}/{st.n_ctx} tokens")
+        self._say(f"Session: {saving} · {context}")
         if self.last_usage is None:
             self._say("No completed turn in this run.")
             return
@@ -301,10 +346,13 @@ class Repl:
     def _turn(self, line: str) -> None:
         if self.session:
             self.session.check_current()
+        start = time.monotonic()
         try:
-            self._answer(line)
+            usage = self._answer(line)
         finally:
             self._close_progress()
+        self.last_seconds = time.monotonic() - start
+        self._footer(usage)
         self._note_if_full()
 
     def _close_progress(self) -> None:
@@ -350,9 +398,9 @@ class Repl:
             if self.state.show_thinking:
                 self._say(event.message, to_err=True)
         else:
-            render.print_event(event, literal=True)
+            render.print_event(event, literal=True, cwd=self.state.cwd)
 
-    def _answer_agent(self, line: str) -> None:
+    def _answer_agent(self, line: str) -> dict[str, int]:
         st = self.state
         agent = self.agent_factory(st)
         if self.stream_agent or self.progress:
@@ -380,12 +428,13 @@ class Repl:
         st.history = result.messages
         if result.stopped == "done":
             self.last_usage = model, result.usage
+        return result.usage
 
-    def _answer(self, line: str) -> None:
+    def _answer(self, line: str) -> dict[str, int]:
+        """Answer one line; returns the backend's usage for the turn."""
         st = self.state
         if st.agent:
-            self._answer_agent(line)
-            return
+            return self._answer_agent(line)
         built, added = chat_turn(st.history, line, language=st.language, cwd=st.cwd)
         messages, budget = fit_chat(
             built,
@@ -431,3 +480,4 @@ class Repl:
                 else empty_reply_note(budget, reasoning=st.reasoning)
             )
             self._say(note, to_err=True)
+        return usage
