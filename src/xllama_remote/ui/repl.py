@@ -23,7 +23,7 @@ from xllama_remote.harness.models import empty_reply_note, reply_budget
 from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.sessions import Session
 from xllama_remote.harness.tools.registry import known_profile
-from xllama_remote.harness.turn import chat_messages, fit_chat, offered_tools
+from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
 
 Message = dict[str, Any]
 
@@ -207,9 +207,9 @@ class Repl:
             self._persist(result.new_messages)
             self._say(result.final)
             return
-        user = {"role": "user", "content": line}
+        built, added = chat_turn(st.history, line, language=st.language, cwd=st.cwd)
         messages, budget = fit_chat(
-            chat_messages(st.history, line, language=st.language, cwd=st.cwd),
+            built,
             n_ctx=st.n_ctx,
             max_tokens=st.max_tokens,
             reasoning=st.reasoning,
@@ -243,8 +243,8 @@ class Repl:
         show(splitter.flush())
         self.out.write("\n")
         reply = {"role": "assistant", "content": "".join(pieces).strip()}
-        st.history += [user, reply]
-        self._persist([user, reply])
+        st.history += [*added, reply]
+        self._persist([*added, reply])
         if finish == "length":
             text = reply["content"]
             note = (

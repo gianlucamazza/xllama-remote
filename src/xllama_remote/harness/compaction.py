@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from xllama_remote.api.client import XllamaClient
+from xllama_remote.harness import environment
 from xllama_remote.harness.context import estimate_tokens, reply_reserve, truncate_text
 from xllama_remote.harness.language import instruction
 from xllama_remote.harness.reasoning import strip as strip_reasoning
@@ -56,9 +57,12 @@ def _latest_exchange(history: list[Message]) -> int:
 
 
 def transcript(messages: list[Message]) -> str:
-    """Text rendering of a conversation, tool turns included."""
+    """Text rendering of a conversation, tool turns included (environment
+    blocks left out: they are stale, and each new turn brings a fresh one)."""
     lines: list[str] = []
     for m in messages:
+        if environment.is_block(m):
+            continue
         role, content = m.get("role"), m.get("content")
         text = content if isinstance(content, str) else ""
         if role == "user":

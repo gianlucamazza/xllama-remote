@@ -8,7 +8,8 @@ run. Policy (standard, no heuristics):
   BM25 retrieval trims it only when it exceeds the model's ``max_tools``;
 * ``-t none`` is plain chat;
 * the reply language is the user's setting (None = the model mirrors);
-* the environment block is added at request time, never stored.
+* the environment block goes before each turn and is stored with it, so the
+  conversation is append-only and the server's cached prefix stays valid.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ def offered_tools(profile: list[Tool], text: str, *, max_tools: int) -> list[Too
     return select(profile, text, max_tools)
 
 
-def chat_messages(
+def chat_turn(
     history: list[Message],
     text: str,
     *,
@@ -42,14 +43,16 @@ def chat_messages(
     placement: Placement = environment.DEFAULT_PLACEMENT,
     style: Style | None = None,
     mirror: bool | None = None,
-) -> list[Message]:
-    """Messages for the plain chat path: a fresh system message, no tool turns."""
+) -> tuple[list[Message], list[Message]]:
+    """A plain-chat request (fresh system message, no tool turns) and the
+    messages it adds to the history (the environment block, then ``text``)."""
     prior = [m for m in plain_messages(history) if m["role"] != "system"]
     system = chat_system(
         language, cwd if placement == "system" else None, placement, style=style, mirror=mirror
     )
-    env = [{"role": "user", "content": environment.block(cwd)}] if placement == "user" else []
-    return [system, *prior, *env, {"role": "user", "content": text}]
+    added = [environment.message(cwd)] if placement == "user" else []
+    added.append({"role": "user", "content": text})
+    return [system, *prior, *added], added
 
 
 def fit_chat(

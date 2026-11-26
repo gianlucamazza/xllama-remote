@@ -127,3 +127,10 @@ def test_repl_compact_summarizes_and_notes_a_full_history() -> None:
         repl._note_if_full()
         repl._note_if_full()
     assert err.getvalue().count("no longer fits") == 1
+
+
+def test_transcript_leaves_environment_blocks_out() -> None:
+    from xllama_remote.harness import compaction, environment
+
+    text = compaction.transcript([environment.message(None), {"role": "user", "content": "hi"}])
+    assert text == "User: hi"

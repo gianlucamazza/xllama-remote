@@ -40,9 +40,14 @@ def rank(tools: list[Tool], query: str) -> list[Tool]:
 
 
 def select(tools: list[Tool], query: str, limit: int) -> list[Tool]:
-    """Core tools (in profile order) plus the best-ranked others, ``limit`` total."""
+    """Core tools plus the best-ranked others, ``limit`` total, in profile order.
+
+    Profile order, not rank order: the same set then gives the same request
+    bytes, so a server that reuses the cached prompt prefix (llama.cpp,
+    xllama) does not re-evaluate it because two tools swapped places."""
     if len(tools) <= limit:
         return list(tools)
     core = [t for t in tools if t.name in CORE][:limit]
     rest = [t for t in rank(tools, query) if t not in core]
-    return core + rest[: limit - len(core)]
+    chosen = {t.name for t in core + rest[: limit - len(core)]}  # names are unique per request
+    return [t for t in tools if t.name in chosen]

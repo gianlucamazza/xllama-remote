@@ -35,7 +35,7 @@ from xllama_remote.harness.models import (
     reply_budget,
 )
 from xllama_remote.harness.sessions import Session, SessionStore
-from xllama_remote.harness.turn import chat_messages, fit_chat, offered_tools
+from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
 from xllama_remote.ui import output, render
 from xllama_remote.ui.render import OutputFormat
 from xllama_remote.ui.repl import Repl, ReplState
@@ -188,8 +188,9 @@ def _chat(
     cwd: Path,
     reasoning: bool = False,
 ) -> None:
-    # The system message and environment are rebuilt per request, never stored.
-    built = chat_messages(
+    # The system message is rebuilt per request; the environment block is
+    # stored with the turn (append-only history, see harness/environment.py).
+    built, added = chat_turn(
         session.messages if session else [],
         text,
         language=language,
@@ -198,8 +199,6 @@ def _chat(
     )
     if system:
         built[0] = {"role": "system", "content": system}
-    user = built[-1]
-    added: list[dict[str, Any]] = [user]
     # max_tokens already went through reply_budget() in run().
     messages, max_tokens = fit_chat(built, n_ctx=n_ctx, max_tokens=max_tokens, reasoning=reasoning)
     opts: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "temperature": temperature}
@@ -350,6 +349,8 @@ def sessions_show(session_id: str, as_json: JsonOpt = False) -> None:
         return
     con = output.out()
     for m in session.messages:
+        if environment.is_block(m):
+            continue  # --json keeps them
         body = m.get("content") or ""
         if m.get("tool_calls"):
             names = ", ".join(c["function"]["name"] for c in m["tool_calls"])

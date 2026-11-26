@@ -147,33 +147,25 @@ class Agent:
         self.n_ctx = n_ctx or (profile.n_ctx if profile else DEFAULT_N_CTX)
         self.on_event = on_event or (lambda _e: None)
 
-    def system_message(self, language: str | None = None) -> Message:
+    def system_message(self, language: str | None, env: str) -> Message:
         text = self.system_prompt
         if self.environment == "system":
-            text += "\n\n" + environment.block(self.permissions.cwd)
+            text += "\n\n" + env
         line = instruction(language, self.language_style, mirror=self.language_mirror)
         return {"role": "system", "content": text + line}
-
-    def _with_environment(self, messages: list[Message]) -> list[Message]:
-        """Add the environment block before the latest user turn (request only)."""
-        if self.environment != "user":
-            return messages
-        last_user = max(
-            (i for i, m in enumerate(messages) if m.get("role") == "user"), default=None
-        )
-        if last_user is None:
-            return messages
-        env = {"role": "user", "content": environment.block(self.permissions.cwd)}
-        return [*messages[:last_user], env, *messages[last_user:]]
 
     def _emit(self, kind: EventKind, message: str, **data: Any) -> None:
         self.on_event(AgentEvent(kind, message, data))
 
     def _turn(
-        self, messages: list[Message], tools: list[Tool], n_ctx: int, tool_choice: str = "auto"
+        self,
+        messages: list[Message],
+        tools: list[Tool],
+        n_ctx: int,
+        tool_choice: str = "auto",
     ) -> Completion:
         schemas = [t.schema() for t in tools]
-        fitted = self._with_environment(self._fitted(messages, tools, n_ctx))
+        fitted = self._fitted(messages, tools, n_ctx)
         self.last_budget = request_budget(
             self.max_tokens,
             reasoning=self.reasoning,
@@ -198,7 +190,9 @@ class Agent:
         persist), so a failure mid-run leaves the caller's history intact."""
         base = list(history or [])
         added: list[Message] = []
-        system = self.system_message(language)
+        # One block per task, stored with it (see harness/environment.py).
+        env = environment.block(self.permissions.cwd)
+        system = self.system_message(language, env)
         if base and base[0].get("role") == "system":
             base[0] = system  # refreshed each run: cwd and language may change
         else:
@@ -217,6 +211,8 @@ class Agent:
 
         if self.web is not None:
             self.web.begin(task, base)
+        if self.environment == "user":
+            push({"role": "user", "content": env})
         push({"role": "user", "content": task})
         tools = list(self.tools)
         n_ctx = self.n_ctx

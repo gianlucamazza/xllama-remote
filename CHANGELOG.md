@@ -35,7 +35,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 - **Reply language:** an explicit setting (`language`, `XLR_LANG`, `--lang`, `/lang`, and the opt-in `"system"` for the OS locale), with warnings when the model card does not cover it. `config show` prints the backend and the reply language.
 - **Agent harness:**
   - `xlr run` and the REPL, with tool profiles (`none`, `read`, `edit`, `shell`, `web`, `all`), a permission engine, `[[hooks]]` and loop guards;
-  - a `<environment_context>` block per request;
+  - an `<environment_context>` block per turn, stored with it so the history is append-only and the backend's cached prompt prefix stays valid (local LFM2.5-1.2B: ~113 instead of 592–912 tokens re-evaluated per turn);
   - `get_current_time` in every profile (the MCP `time` server pattern). Eval on the local lfm25-1.2b: date, time and cwd questions with tools went from 6/18 to 15/18.
 - **Workspace trust:** `xlr trust`, `run --trust`, and a first-run question (always / once / no). Home is never trusted as a whole.
 - **OS sandbox for `run_shell` on Linux** (`[agent] sandbox = "auto"|"bwrap"|"off"`, `sandbox_read = [...]`), with bubblewrap:
@@ -71,7 +71,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 - **Breaking:** exit codes are now config/usage errors 2, unreachable 3, busy 4 and truncated stream 5 (they were all 1).
 - The code is split into `api/`, `harness/`, `ui/` and `cli/`.
 - `503 busy` is retried for up to `--wait` seconds before a reply starts.
-- When a profile has more tools than the model's `max_tools`, BM25 retrieval picks the ones each turn offers. It indexes names, descriptions and parameters (as Anthropic's tool search does), and ties keep profile order.
+- When a profile has more tools than the model's `max_tools`, BM25 retrieval picks the ones each turn offers, kept in profile order so an unchanged set sends the same bytes. It indexes names, descriptions and parameters (as Anthropic's tool search does), and ties keep profile order.
 - `list_dir` behaves like `ls`: dotfiles only with `all=true`, and secret stores are never listed.
 - Tool errors say what to do: a missing argument asks the model not to guess and to ask the user; a `read_file`/`edit_file` path that is a directory or does not exist points to `list_dir` or asking. Unknown arguments list the valid ones. The eval records `asked_after_error` for `missing_param` (a second step after a tool error).
 - Tool descriptions say paths are relative, with an example. `read_file` success on lfm25-1.2b went from 0/8 to 4/8 with that change alone.

@@ -164,7 +164,7 @@ def test_context_errors_shrink_tools_then_history(tmp_path: Path) -> None:
     assert len(sent[0]["tools"]) == 4 and len(sent[1]["tools"]) == 3
     assert len(sent[2]["messages"]) < len(sent[1]["messages"])  # history really shrank
     assert len(old) == 6  # caller's history untouched
-    assert [m["role"] for m in result.new_messages] == ["system", "user", "assistant"]
+    assert [m["role"] for m in result.new_messages] == ["system", "user", "user", "assistant"]
 
 
 @respx.mock
@@ -185,7 +185,8 @@ def test_resumed_history_is_not_duplicated(tmp_path: Path) -> None:
     respx.post(CHAT_URL).mock(return_value=_text("answer"))
     history = [{"role": "user", "content": "old q"}, {"role": "assistant", "content": "old a"}]
     result = _agent(tmp_path).run("new q", history=history)
-    assert [m.get("content") for m in result.new_messages][1:] == ["new q", "answer"]
+    assert [m.get("content") for m in result.new_messages][2:] == ["new q", "answer"]
+    assert result.new_messages[1]["content"].startswith("<environment_context>")
     assert result.new_messages[0]["role"] == "system"
 
 
@@ -238,7 +239,8 @@ def test_text_reply_is_final_no_hidden_retry(tmp_path: Path) -> None:
 
 
 @respx.mock
-def test_environment_block_is_sent_but_not_stored(tmp_path: Path) -> None:
+def test_environment_block_is_stored_and_history_is_append_only(tmp_path: Path) -> None:
+    """Each request starts with the previous one, so the server reuses its prefix."""
     sent: list[dict[str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -246,10 +248,44 @@ def test_environment_block_is_sent_but_not_stored(tmp_path: Path) -> None:
         return _text("ok")
 
     respx.post(CHAT_URL).mock(side_effect=handler)
-    result = _agent(tmp_path).run("che ore sono?")
+    agent = _agent(tmp_path)
+    first = agent.run("che ore sono?")
     msgs = sent[0]["messages"]
     assert msgs[-2]["role"] == "user" and msgs[-2]["content"].startswith("<environment_context>")
     assert (
         "<current_date>" in msgs[-2]["content"] and str(tmp_path.resolve()) in msgs[-2]["content"]
     )
-    assert not any("<environment_context>" in (m.get("content") or "") for m in result.messages)
+    assert first.messages[-3]["content"] == msgs[-2]["content"]  # stored with the turn
+    agent.run("e che giorno è?", history=first.messages)
+    assert sent[1]["messages"][: len(msgs)] == msgs
+    assert sent[1]["messages"][len(msgs)]["role"] == "assistant"
+
+
+@respx.mock
+def test_every_step_of_a_run_sends_the_same_environment_block(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """A block rebuilt per step changes each minute and breaks server prompt reuse."""
+    from xllama_remote.harness import environment
+
+    ticks = iter(range(100))
+    monkeypatch.setattr(
+        environment, "block", lambda cwd, **kw: f"<environment_context>{next(ticks)}"
+    )
+    sent: list[dict[str, Any]] = []
+    replies = iter([_call("list_dir", {}), _text("done")])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return next(replies)
+
+    respx.post(CHAT_URL).mock(side_effect=handler)
+    _agent(tmp_path).run("which files are here?")
+    blocks = [
+        m["content"]
+        for body in sent
+        for m in body["messages"]
+        if str(m.get("content") or "").startswith("<environment_context>")
+    ]
+    assert len(blocks) == 2 and blocks[0] == blocks[1]
+    assert sent[0]["tools"] == sent[1]["tools"]

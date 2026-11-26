@@ -177,3 +177,15 @@ def test_reasoning_model_gets_the_room_and_an_empty_cutoff_is_explained(tmp_path
     kinds = {e.kind: e.message for e in events}
     assert kinds["reasoning"] == "Let me recall the hymn"  # shown with /thinking on
     assert "spent all" in kinds["warning"] and str(sent["max_tokens"]) in kinds["warning"]
+
+
+def test_selected_tools_keep_profile_order_for_a_stable_prefix() -> None:
+    tools = [
+        *get_tools("read"),
+        _tool("alpha", "Weather."),
+        _tool("beta", "Weather weather forecast for a city."),
+    ]
+    ranked = [t.name for t in tool_retrieval.rank(tools, "weather forecast")]
+    assert ranked.index("beta") < ranked.index("alpha")  # beta scores higher...
+    picked = [t.name for t in tool_retrieval.select(tools, "weather forecast", 4)]
+    assert picked == ["list_dir", "read_file", "alpha", "beta"]  # ...but order is the profile's
