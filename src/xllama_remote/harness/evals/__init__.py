@@ -135,6 +135,8 @@ class CaseResult:
     # prompt cache; xllama #595, llama.cpp, vLLM, OpenRouter).
     prompt_tokens: int | None = None
     cached_tokens: int | None = None
+    completion_tokens: int | None = None
+    reasoning_tokens: int | None = None  # inside completion_tokens (xllama #585)
 
     @property
     def ok(self) -> bool:
@@ -171,6 +173,9 @@ class EvalReport:
         retrieved = [r for r in self.results if r.offered_ok is not None]
         repaired = [r for r in self.results if r.asked_after_error is not None]
         cached = [r for r in self.results if r.cached_tokens is not None and r.prompt_tokens]
+        thought = [
+            r for r in self.results if r.reasoning_tokens is not None and r.completion_tokens
+        ]
         return {
             "content_match": f"{sum(bool(r.content_ok) for r in content)}/{len(content)}",
             "passed": sum(r.ok for r in self.results),
@@ -183,6 +188,10 @@ class EvalReport:
             f"/{sum(r.prompt_tokens or 0 for r in cached)}"
             if cached
             else "n/a (the backend does not report cached_tokens)",
+            "completion_tokens_reasoning": f"{sum(r.reasoning_tokens or 0 for r in thought)}"
+            f"/{sum(r.completion_tokens or 0 for r in thought)}"
+            if thought
+            else "n/a (the backend does not report reasoning_tokens)",
             "text_instead_of_call": f"{sum(r.text_instead_of_call for r in self.results)}"
             f"/{len(expected_calls)}",
             "language_match": f"{sum(bool(r.lang_ok) for r in langs)}/{len(langs)}"
@@ -450,6 +459,8 @@ def _one(
         asked_after_error=asked,
         prompt_tokens=usage.get("prompt_tokens"),
         cached_tokens=usage.get("cached_tokens"),
+        completion_tokens=usage.get("completion_tokens"),
+        reasoning_tokens=usage.get("reasoning_tokens"),
     )
 
 

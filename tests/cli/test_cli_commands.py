@@ -380,6 +380,43 @@ def test_model_eval_repeat_prints_interval_and_noise_verdict(
     assert "95% CI" in second.stdout and "within noise" in second.stdout
 
 
+def test_doctor_health_line_names_version_and_capabilities() -> None:
+    health = {
+        "status": "ok",
+        "service": "xllama",
+        "version": "1.8.1.1908",
+        "api": 1,
+        "capabilities": {"tools": True, "cached_tokens": True, "images": False},
+    }
+    assert doctor.describe_health(health) == "xllama 1.8.1.1908 (api 1): cached_tokens, tools"
+    assert doctor.describe_health({"status": "ok", "service": "xllama"}).startswith("xllama: ")
+
+
+@respx.mock
+def test_doctor_and_model_pick_skip_an_active_embedding_model(
+    isolated_config: Path, monkeypatch: pytest.MonkeyPatch, runner: CliRunner
+) -> None:
+    """After `xlr embed` the console's resident model is the embedder."""
+    monkeypatch.setenv("XLR_BASE_URL", BASE_URL)
+    monkeypatch.delenv("XLR_MODEL", raising=False)
+    respx.get(f"{ORIGIN}/health").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+    listed = [{"id": "embed-bge-m3", "active": True}, {"id": "lfm25-350m"}]
+    respx.get(f"{BASE_URL}/models").mock(return_value=httpx.Response(200, json={"data": listed}))
+    chat = respx.post(CHAT_URL).mock(return_value=httpx.Response(200, json=_completion(".")))
+    cfg = resolve(config_path=isolated_config)
+    checks = doctor.run(
+        cfg, lambda: XllamaClient(BASE_URL), probe=lambda h, p, t: doctor.Check("tcp", True, "ok")
+    )
+    assert checks[-1].name == "chat" and checks[-1].detail.startswith("lfm25-350m")
+    result = runner.invoke(app, ["run", "-t", "none", "ping"])
+    assert result.exit_code == 0, cli_output(result)
+    assert json.loads(chat.calls.last.request.content)["model"] == "lfm25-350m"
+    shown = runner.invoke(app, ["model", "ls"])
+    assert "embed-bge-m3  [active, embedding]" in shown.stdout
+
+
 @respx.mock
 def test_a_bad_model_override_is_a_config_error(
     runner: CliRunner, configured_env: str, isolated_config: Path

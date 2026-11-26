@@ -10,9 +10,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
+import httpx
 import typer
 
 from xllama_remote.api import backend as backend_mod
+from xllama_remote.api import catalog
 from xllama_remote.api import config as cfgmod
 from xllama_remote.api.backend import Capability
 from xllama_remote.api.client import ModelInfo, RetryPolicy, XllamaClient
@@ -64,7 +66,8 @@ class State:
 
         cfg = self.cfg()
         retry = RetryPolicy(enabled=self.wait_s > 0, budget_s=self.wait_s, on_retry=notice)
-        return XllamaClient(cfg.base_url, retry=retry, api_key=cfg.api_key)
+        timeout = httpx.Timeout(cfg.timeout_s, connect=5.0, write=30.0, pool=5.0)
+        return XllamaClient(cfg.base_url, retry=retry, api_key=cfg.api_key, timeout=timeout)
 
     def model(self, explicit: str | None) -> str | None:
         return explicit or self.cfg().model
@@ -110,11 +113,13 @@ class State:
         return self._models
 
     def pick_model(self, client: XllamaClient, *candidates: str | None) -> str:
-        """First explicit choice, else the backend's active model, else its first."""
+        """First explicit choice, else the active chat model, else the first chat model.
+
+        Embedding and image models are skipped (``catalog.is_chat``)."""
         for candidate in (*candidates, self.cfg().model):
             if candidate:
                 return candidate
-        listed = self.models(client)
+        listed = [m for m in self.models(client) if catalog.is_chat(m.id, m.raw)]
         chosen = next((m.id for m in listed if m.active), None) or (
             listed[0].id if listed else None
         )

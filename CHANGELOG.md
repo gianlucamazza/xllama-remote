@@ -66,6 +66,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 
 ### Changed
 
+- `timeout_s` (config, per profile) and `XLR_TIMEOUT` set how long a reply may stay silent (default 300 s); the timeout error says how to raise it. `xlr doctor` prints the server's version, API contract and capabilities instead of the raw `/health` body. `xlr model eval` also records `completion_tokens`/`reasoning_tokens` and reports `completion_tokens_reasoning`.
 - Streamed requests ask for usage (`stream_options.include_usage`): OpenAI and vLLM send it in a stream only when asked; xllama and llama.cpp ignore the field and send it anyway.
 - `usage` keeps the OpenAI-style details as flat keys: `cached_tokens` (prompt tokens the backend reused; xllama #595) and `reasoning_tokens` (xllama #585); they were dropped before. `xlr model eval` reports `prompt_tokens_cached`.
 - **Breaking:** `xlr` alone opens the REPL. `xlr run` replaces `chat` and `agent` (`-t none` is plain chat; `-o text|json|stream-json`).
@@ -110,6 +111,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
   - stdin is read only for `-` or an empty prompt, so idle stdin never hangs;
   - `config set` keeps the other keys in the config file;
   - the trust prompt in the home directory offers only once/no (it used to accept "always" and silently not save it);
+  - the default model is a chat model: after `xlr embed` the console's resident model is the embedder, and `xlr`, `run` and `doctor` would have sent chat to it; `model ls` marks embedding and image models (from `/v1/models` `kind`/`role`/`capabilities`, xllama #572, or the catalogue);
   - `[models."<id>"]` overrides are type-checked: `tools = "false"` meant true, `languages = "en"` became `('e','n')`, `n_ctx = "4k"` crashed, `max_tools = 0` silently removed every tool, and unknown keys were ignored; each is now a config error (exit 2) naming the setting;
   - a read timeout in the middle of a streamed reply keeps the text that arrived (exit 5), like a dropped connection;
   - the token estimate counts `reasoning_content` kept in history (`keep_reasoning`);

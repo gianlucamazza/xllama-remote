@@ -13,7 +13,7 @@ return only ids). Context sizes and display names come from xllama's
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Any, Literal
 
 DEFAULT_N_CTX = 2048
 
@@ -105,3 +105,31 @@ def suggest(model_id: str) -> list[str]:
     import difflib
 
     return difflib.get_close_matches(model_id.lower(), list(CATALOG), n=3, cutoff=0.6)
+
+
+def facts(model_id: str, reported: dict[str, Any] | None = None) -> dict[str, str | None]:
+    """Display name, kind and role: what ``/v1/models`` reports (xllama #572)
+    first, this table for servers that report only ids."""
+    raw = reported or {}
+    known = entry(model_id)
+
+    def pick(key: str, fallback: str | None) -> str | None:
+        value = raw.get(key)
+        return value if isinstance(value, str) and value else fallback
+
+    return {
+        "display": pick("display", known.display if known else None),
+        "kind": pick("kind", known.kind if known else None),
+        "role": pick("role", (known.role or None) if known else None),
+    }
+
+
+def is_chat(model_id: str, reported: dict[str, Any] | None = None) -> bool:
+    """False for embedding and image models, which must not be picked for chat:
+    on xllama they share the single resident session, so after ``xlr embed`` the
+    active model is the embedder."""
+    caps = (reported or {}).get("capabilities")
+    if isinstance(caps, dict) and caps.get("embedding") is True:
+        return False
+    found = facts(model_id, reported)
+    return found["role"] != "embedding" and found["kind"] != "diffusion"
