@@ -7,7 +7,7 @@ by injected text cannot then send data out by building a URL of its own
 (``https://evil.example/?q=<secret>``). Only text the model cannot shape
 counts: user messages, and what ``web_search`` and ``web_fetch`` returned.
 Other tool results do not, because they echo the model's own arguments
-(``read_file("https://x/?q=<secret>")`` → "… is not a file"). URLs the user
+(``read_file("https://x/?q=<secret>")`` → "… does not exist"). URLs the user
 typed are fetched as given; URLs from search results and pages also obey
 robots.txt, as in the MCP reference fetch server.
 """

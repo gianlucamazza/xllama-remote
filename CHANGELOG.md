@@ -73,6 +73,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 - `503 busy` is retried for up to `--wait` seconds before a reply starts.
 - When a profile has more tools than the model's `max_tools`, BM25 retrieval picks the ones each turn offers. It indexes names, descriptions and parameters (as Anthropic's tool search does), and ties keep profile order.
 - `list_dir` behaves like `ls`: dotfiles only with `all=true`, and secret stores are never listed.
+- Tool errors say what to do: a missing argument asks the model not to guess and to ask the user; a `read_file`/`edit_file` path that is a directory or does not exist points to `list_dir` or asking. Unknown arguments list the valid ones. The eval records `asked_after_error` for `missing_param` (a second step after a tool error).
 - Tool descriptions say paths are relative, with an example. `read_file` success on lfm25-1.2b went from 0/8 to 4/8 with that change alone.
 - `-t auto` is an alias of `all`, which `/tools auto` in the REPL now accepts too.
 

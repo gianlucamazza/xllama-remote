@@ -67,19 +67,25 @@ class Tool:
         props: dict[str, Any] = self.parameters.get("properties", {})
         for key in self.parameters.get("required", []):
             if key not in args:
-                raise ToolError(f"missing required argument {key!r}")
+                raise ToolError(f"missing required argument {key!r}: {MISSING_HINT}")
         types = {"string": str, "integer": int, "boolean": bool}
         # No declared properties, or additionalProperties allowed: any key is valid.
         closed = bool(props) and self.parameters.get("additionalProperties") is not True
         for key, value in args.items():
             if key not in props:
                 if closed:
-                    raise ToolError(f"unknown argument {key!r}")
+                    valid = ", ".join(props)
+                    raise ToolError(f"unknown argument {key!r}; valid arguments: {valid}")
                 continue
             want = types.get(props[key].get("type", ""))
             if want and (not isinstance(value, want) or (want is int and isinstance(value, bool))):
                 raise ToolError(f"argument {key!r} must be {props[key]['type']}")
         return args
+
+
+# Actionable, as tool errors should be: a small model that is told only
+# "missing argument" tends to retry with an invented value.
+MISSING_HINT = "do not guess a value; if the user did not give it, ask them for it"
 
 
 def _builtin() -> dict[str, Tool]:

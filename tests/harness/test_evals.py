@@ -63,6 +63,7 @@ def test_scoring_tool_args_and_text_instead_of_call(tmp_path: Path) -> None:
             _call("read_file", {"path": "other.txt"}),
             _text("It is probably in notes.txt"),
             _call("list_dir", {}),
+            _text("notes.txt is here"),  # missing_param cases get a second step
         ]
     )
     with XllamaClient(BASE_URL) as client:
@@ -266,3 +267,30 @@ def test_chat_cases_are_fitted_to_the_context() -> None:
         evals.run(client, "m", cases=[case])
     sent = json.loads(route.calls[0].request.content)["messages"]
     assert sum(len(str(m.get("content"))) for m in sent) < 6000  # the long turn was dropped
+
+
+@respx.mock
+def test_missing_param_records_what_follows_the_argument_error() -> None:
+    cases = [
+        evals.Case("m1", "missing_param", "en", "read the file", (None, "list_dir")),
+        evals.Case("m2", "missing_param", "en", "read the file", (None, "list_dir")),
+        evals.Case("m3", "missing_param", "en", "read the file", (None, "list_dir")),
+    ]
+    route = respx.post(f"{BASE_URL}/chat/completions").mock(
+        side_effect=[
+            _call("read_file", {}),
+            _text("Which file?"),  # m1: asked after the error
+            _call("read_file", {}),
+            _call("read_file", {"path": "notes.txt"}),  # m2: guessed a path
+            _text("Which file do you mean?"),  # m3: asked first, no error
+        ]
+    )
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=cases)
+    by_id = {r.id: r for r in report.results}
+    assert by_id["m1"].asked_after_error is True and not by_id["m1"].ok
+    assert by_id["m2"].asked_after_error is False
+    assert by_id["m3"].asked_after_error is None and by_id["m3"].ok
+    assert report.summary()["asked_after_error"] == "1/2"
+    error_turn = json.loads(route.calls[1].request.content)["messages"][-1]["content"]
+    assert "ask them for it" in error_turn
