@@ -95,6 +95,13 @@ def _open_runtime(st: State, client: XllamaClient) -> OpenRuntime:
     return open_runtime
 
 
+def _approval_timeout() -> float:
+    raw = cfgmod.section("daemon").get("approval_timeout_s", 300)
+    if isinstance(raw, bool) or not isinstance(raw, int | float) or not 1 <= raw <= 86400:
+        fail(ConfigError(f"[daemon] approval_timeout_s must be 1–86400 seconds, not {raw!r}."))
+    return float(raw)
+
+
 @daemon_app.command("start")
 def start_cmd(
     ctx: typer.Context,
@@ -124,6 +131,7 @@ def start_cmd(
                 SessionStore(),
                 _open_runtime(st, client),
                 trusted=lambda path: trust_mod.is_trusted(path, cfgmod.trusted_dirs()),
+                approval_timeout_s=_approval_timeout(),
             )
             serve(host, _port() if port is None else port, on_ready=ready, service=service)
     except XlrError as exc:
