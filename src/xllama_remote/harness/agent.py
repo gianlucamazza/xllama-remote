@@ -103,8 +103,11 @@ class AgentResult:
     stopped: Stopped
     messages: list[Message]
     new_messages: list[Message] = field(default_factory=list)
-    usage: dict[str, int] = field(default_factory=dict)
+    usage: dict[str, int] = field(default_factory=dict)  # summed over the run's requests
     model: str | None = None
+    # The last request's usage alone: its prompt is the conversation as sent,
+    # so prompt + completion is the context the run leaves behind.
+    last_usage: dict[str, int] = field(default_factory=dict)
 
 
 def _stream_rejected(error: ApiError) -> bool:
@@ -251,8 +254,10 @@ class Agent:
         usage: dict[str, int] = {}
         model = self.model
 
+        last_usage: dict[str, int] = {}
+
         def result(final: str, step: int, stopped: Stopped) -> AgentResult:
-            return AgentResult(final, step, stopped, messages, added, usage, model)
+            return AgentResult(final, step, stopped, messages, added, usage, model, last_usage)
 
         if self.web is not None:
             self.web.begin(task, base)
@@ -292,6 +297,7 @@ class Agent:
             model = done.model or model
             for name, value in done.usage.items():
                 usage[name] = usage.get(name, 0) + value
+            last_usage = dict(done.usage)
             message = done.as_message()
             if isinstance(message.get("content"), str) and not done.reasoning:
                 # Fallback for servers that do not separate reasoning yet.
@@ -374,7 +380,10 @@ class Agent:
             return f"error: {exc}", False
 
         self._emit(
-            "tool_call", f"{tool.name} {json.dumps(args, ensure_ascii=False)}", tool=tool.name
+            "tool_call",
+            f"{tool.name} {json.dumps(args, ensure_ascii=False)}",
+            tool=tool.name,
+            args=args,
         )
         summary = tool.summarize(args) if tool.summarize else ""
         urls = self.web.urls if self.web is not None else None

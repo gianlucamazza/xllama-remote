@@ -154,7 +154,7 @@ def run(
                 profile=prof,
                 max_steps=max_steps,
                 max_tokens=max_tokens,
-                on_event=render.event_printer(fmt),
+                on_event=render.event_printer(fmt, cwd=cwd),
                 extra_tools=hub.tools,
             )
             agent.tools = offered_tools(agent.tools, text, max_tools=prof.max_tools)
@@ -356,7 +356,11 @@ def launch_repl(
                 current = (rs.model,) if rs.model else ()
                 return tuple(dict.fromkeys((*current, *st.cached_model_ids())))
 
-            editor = prompt_session(models=model_ids, color=output.use_color(sys.stdout))
+            editor = prompt_session(
+                models=model_ids,
+                color=output.use_color(sys.stdout),
+                toolbar=lambda: repl.status_line(),  # repl is built just below
+            )
             input_fn = editor.prompt
 
         repl = Repl(

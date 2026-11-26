@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, NoReturn
@@ -89,7 +90,9 @@ def test_visible_reasoning_ends_its_line_before_the_reply(monkeypatch: pytest.Mo
             agent_factory=no_agent,
             enhanced=True,
         ).run()
-    assert err.getvalue().endswith("first second\n")
+    # the reply's reasoning ends its line, then the turn's footer (time, tokens)
+    lines = err.getvalue().splitlines()
+    assert lines[-2] == "first second" and re.fullmatch(r"  \d+\.\d s", lines[-1])
     assert out.getvalue() == "answer\n"
 
 
