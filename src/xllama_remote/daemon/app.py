@@ -18,20 +18,28 @@ Errors are ``{"error": {"code": ..., "message": ...}}`` (ADR 0001).
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import asyncio
+import json
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
+from typing import Any
 from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from xllama_remote import __version__
+from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.daemon import auth
+from xllama_remote.daemon.service import BadRequest, Busy, Service, ServiceError
 
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
 SINGLE = ("host", "origin", "authorization")
+MAX_BODY = 1_000_000
+KEEPALIVE_S = 15.0  # comment lines while a turn is quiet (ADR 0001: lease renewal)
 
 
 def loopback_hosts(port: int) -> frozenset[str]:
@@ -87,11 +95,144 @@ class EndpointGuard:
         await self.app(scope, receive, send)
 
 
-def build(*, token: str, bind: str, port: int, allowed_hosts: Iterable[str]) -> ASGIApp:
+async def _json_body(request: Request) -> dict[str, Any]:
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_BODY:
+        raise BadRequest(f"The request body is limited to {MAX_BODY} bytes.")
+    body = b""
+    async for chunk in request.stream():  # stop at the cap, whatever was declared
+        body += chunk
+        if len(body) > MAX_BODY:
+            raise BadRequest(f"The request body is limited to {MAX_BODY} bytes.")
+    if not body:
+        return {}
+    try:
+        data = json.loads(body)
+    except ValueError as exc:
+        raise BadRequest("The request body is not valid JSON.") from exc
+    if not isinstance(data, dict):
+        raise BadRequest("The request body must be a JSON object.")
+    return data
+
+
+def _service_routes(service: Service) -> list[Route]:
+    """``/v1/sessions…``: list, create, read, delete, post a turn, its events, cancel."""
+
+    async def sessions(request: Request) -> Response:
+        if request.method == "GET":
+            return JSONResponse({"sessions": service.list_sessions()})
+        body = await _json_body(request)
+        model, tools, cwd = body.get("model"), body.get("tools", "read"), body.get("cwd")
+        for name, value in (("model", model), ("cwd", cwd)):
+            if value is not None and not isinstance(value, str):
+                raise BadRequest(f"{name} must be a string.")
+        if not isinstance(tools, str):
+            raise BadRequest("tools must be a string.")
+        created = await asyncio.to_thread(service.create, model=model, tools=tools, cwd=cwd)
+        return JSONResponse(created, status_code=201)
+
+    async def one(request: Request) -> Response:
+        session_id = request.path_params["session_id"]
+        if request.method == "DELETE":
+            await asyncio.to_thread(service.delete, session_id)
+            return Response(status_code=204)
+        return JSONResponse(await asyncio.to_thread(service.get, session_id))
+
+    async def messages(request: Request) -> Response:
+        session_id = request.path_params["session_id"]
+        body = await _json_body(request)
+        turn = await asyncio.to_thread(service.post, session_id, body.get("content"))
+        events = f"/v1/sessions/{session_id}/events"
+        return JSONResponse({"turn": turn, "events": events}, status_code=202)
+
+    async def cancel(request: Request) -> Response:
+        await asyncio.to_thread(service.cancel, request.path_params["session_id"])
+        return Response(status_code=202)
+
+    async def close(request: Request) -> Response:
+        await asyncio.to_thread(service.close_session, request.path_params["session_id"])
+        return Response(status_code=204)
+
+    async def events(request: Request) -> Response:
+        session_id = request.path_params["session_id"]
+        turn_log = await asyncio.to_thread(service.log_of, session_id)
+
+        async def stream() -> AsyncIterator[str]:
+            if turn_log is None:
+                return
+            index = turn_log.start_after(request.headers.get("last-event-id"))
+            while True:
+                fresh, done = await turn_log.next(index, KEEPALIVE_S)
+                for event in fresh:
+                    body = {k: v for k, v in event.items() if k != "id"}
+                    data = json.dumps(body, ensure_ascii=False)
+                    yield f"id: {event['id']}\nevent: {event['type']}\ndata: {data}\n\n"
+                index += len(fresh)
+                if (done and not fresh) or service.closing:
+                    return
+                if not fresh:
+                    yield ": keepalive\n\n"  # also tells a dead client from a quiet turn
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    sid = "/v1/sessions/{session_id}"
+    return [
+        Route("/v1/sessions", sessions, methods=["GET", "POST"]),
+        Route(sid, one, methods=["GET", "DELETE"]),
+        Route(sid + "/messages", messages, methods=["POST"]),
+        Route(sid + "/events", events, methods=["GET"]),
+        Route(sid + "/cancel", cancel, methods=["POST"]),
+        Route(sid + "/close", close, methods=["POST"]),
+    ]
+
+
+async def _service_error(_request: Request, exc: Exception) -> Response:
+    """Every error in one shape. Not only the API's own: a bad config or an
+    unreachable console while opening a session is a JSON error too."""
+    if isinstance(exc, ServiceError):
+        status, code, fields = exc.status, exc.code, exc.fields
+    elif isinstance(exc, ConfigError):
+        status, code, fields = 500, "config_error", {}
+    elif isinstance(exc, XlrError):
+        status, code, fields = 502, "backend_error", {}
+    else:
+        raise exc
+    headers = {"Retry-After": "2"} if isinstance(exc, Busy) else None
+    body = {"error": {"code": code, "message": str(exc), **fields}}
+    return JSONResponse(body, status_code=status, headers=headers)
+
+
+def build(
+    *,
+    token: str,
+    bind: str,
+    port: int,
+    allowed_hosts: Iterable[str],
+    service: Service | None = None,
+) -> ASGIApp:
     async def health(_request: Request) -> JSONResponse:
         # No console URL: what the daemon talks to is not the caller's business.
         return JSONResponse({"service": "xlr-daemon", "version": __version__, "bind": bind})
 
     routes = [Route("/health", health, methods=["GET"])]
-    inner = Starlette(routes=routes)
+    lifespan = None
+    if service is not None:
+        routes += _service_routes(service)
+
+        @asynccontextmanager
+        async def lifespan(_app: Starlette) -> AsyncIterator[None]:
+            try:
+                yield
+            finally:  # stop turn workers, close every session's MCP hub
+                await asyncio.to_thread(service.shutdown)
+
+    inner = Starlette(
+        routes=routes,
+        lifespan=lifespan,
+        exception_handlers={XlrError: _service_error},
+    )
     return EndpointGuard(inner, token=token, allowed_hosts=allowed_hosts)

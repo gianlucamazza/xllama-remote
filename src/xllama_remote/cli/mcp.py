@@ -7,7 +7,8 @@ from pathlib import Path
 
 import typer
 
-from xllama_remote.cli.common import CwdOpt, JsonOpt, mcp_hub, mcp_servers
+from xllama_remote.api.errors import XlrError
+from xllama_remote.cli.common import CwdOpt, JsonOpt, fail, mcp_hub, mcp_servers
 from xllama_remote.ui import output
 
 mcp_app = typer.Typer(help="MCP servers (tools from other programs).", no_args_is_help=True)
@@ -20,7 +21,10 @@ def register(app: typer.Typer) -> None:
 @mcp_app.command("ls")
 def ls_cmd(cwd: CwdOpt = Path("."), as_json: JsonOpt = False) -> None:
     """Connect to the enabled servers and list their tools (disabled ones are shown)."""
-    specs = mcp_servers()
+    try:
+        specs = mcp_servers()
+    except XlrError as exc:
+        fail(exc)
     with mcp_hub("read", cwd) as hub:
         live = {s["name"]: s for s in hub.status()}
     rows = []

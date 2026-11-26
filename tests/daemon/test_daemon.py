@@ -336,6 +336,7 @@ def test_a_real_daemon_serves_and_cleans_up_on_every_stop_signal(tmp_path: Path,
         **os.environ,
         "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
         "XDG_RUNTIME_DIR": str(tmp_path / "run"),
+        "XLR_BASE_URL": "http://xbox.invalid:11434/v1",  # never contacted: no turn runs
     }
     (tmp_path / "run").mkdir(mode=0o700)
     proc = subprocess.Popen(

@@ -140,7 +140,11 @@ def profile_ls(as_json: JsonOpt = False) -> None:
 def doctor_cmd(ctx: typer.Context, as_json: JsonOpt = False) -> None:
     """Check config, TCP, /health, /v1/models and a one-token chat, in order."""
     st = state(ctx)
-    checks = doctor.run(st.cfg(), st.client, sandbox_mode=sandbox_mode(), web=web_settings())
+    try:
+        mode, web = sandbox_mode(), web_settings()
+    except XlrError as exc:
+        fail(exc)
+    checks = doctor.run(st.cfg(), st.client, sandbox_mode=mode, web=web)
     if as_json:
         output.emit_json([c.as_dict() for c in checks])
     else:

@@ -150,10 +150,10 @@ class State:
                     highlight=False,
                 )
                 continue
-            fail(ConfigError(f"{verdict.note}."))
+            raise ConfigError(f"{verdict.note}.")
         chosen = model_choice.default_model(listed)
         if chosen is None:
-            fail(ConfigError("No model to use: pass -m ID (see `xlr model ls`)."))
+            raise ConfigError("No model to use: pass -m ID (see `xlr model ls`).")
         return chosen
 
     def model_profile(self, client: XllamaClient, model_id: str | None) -> ModelProfile:
@@ -261,37 +261,47 @@ def repl_approver(cwd: Path | None = None) -> Callable[[ApprovalRequest], bool] 
     return ask
 
 
+# The config readers below raise ConfigError/XlrError instead of exiting, so
+# the REPL and the daemon can report a bad table and carry on; the commands
+# that call them turn the error into ``fail``.
+
+
 def sandbox_mode() -> SandboxMode:
     """``[agent] sandbox`` from the config file (default ``auto``)."""
     raw = cfgmod.section("agent").get("sandbox", "auto")
     if raw not in sandbox.MODES:
-        fail(XlrError(f"[agent] sandbox must be one of {', '.join(sandbox.MODES)}, not {raw!r}."))
+        raise ConfigError(
+            f"[agent] sandbox must be one of {', '.join(sandbox.MODES)}, not {raw!r}."
+        )
     return raw  # type: ignore[no-any-return]
 
 
 def mcp_servers() -> list[mcp_mod.ServerSpec]:
     """``[mcp.servers.*]`` from the config file, validated."""
-    try:
-        return mcp_mod.parse_servers(cfgmod.section("mcp"))
-    except XlrError as exc:
-        fail(exc)
+    return mcp_mod.parse_servers(cfgmod.section("mcp"))
 
 
-@contextmanager
-def mcp_hub(tools: str, cwd: Path) -> Iterator[mcp_mod.McpHub]:
-    """Connections to the enabled MCP servers, for one run or REPL session.
-
-    Nothing starts with ``-t none`` or when no server is enabled."""
-    specs = mcp_servers() if tools != "none" else []
-    reserved = {t.name for t in get_tools("all")}
-    hub = mcp_mod.McpHub(
+def new_mcp_hub(tools: str, cwd: Path) -> mcp_mod.McpHub:
+    """The (not yet started) hub for the enabled MCP servers; raises XlrError
+    on a bad ``[mcp]`` table. Nothing starts with ``-t none`` or no server."""
+    specs = mcp_mod.parse_servers(cfgmod.section("mcp")) if tools != "none" else []
+    return mcp_mod.McpHub(
         specs,
         cwd=cwd.resolve(),
-        reserved=reserved,
+        reserved={t.name for t in get_tools("all")},
         on_warning=lambda m: output.err().print(
             Text.assemble(("warning: ", "yellow"), output.literal(m))
         ),
     )
+
+
+@contextmanager
+def mcp_hub(tools: str, cwd: Path) -> Iterator[mcp_mod.McpHub]:
+    """Connections to the enabled MCP servers, for one run or REPL session."""
+    try:
+        hub = new_mcp_hub(tools, cwd)
+    except XlrError as exc:
+        fail(exc)
     try:
         with hub:
             yield hub
@@ -301,10 +311,7 @@ def mcp_hub(tools: str, cwd: Path) -> Iterator[mcp_mod.McpHub]:
 
 def web_settings() -> web_settings_mod.WebSettings:
     """``[web]`` from the config file, validated."""
-    try:
-        return web_settings_mod.parse(cfgmod.table("web"))
-    except XlrError as exc:
-        fail(exc)
+    return web_settings_mod.parse(cfgmod.table("web"))
 
 
 def permissions(cwd: Path, mode: Mode) -> Permissions:
@@ -329,11 +336,11 @@ def permissions(cwd: Path, mode: Mode) -> Permissions:
 def sandbox_read(raw: object) -> list[Path]:
     """``[agent] sandbox_read``, checked now so a bad path fails before any command."""
     if not isinstance(raw, list) or not all(isinstance(p, str) for p in raw):
-        fail(XlrError("[agent] sandbox_read must be a list of paths (strings)."))
+        raise ConfigError("[agent] sandbox_read must be a list of paths (strings).")
     try:
         return sandbox.check_read_paths([Path(p) for p in raw], no_read=NO_READ_NAMES)
     except sandbox.SandboxRefused as exc:
-        fail(XlrError(f"[agent] {exc}"))
+        raise ConfigError(f"[agent] {exc}") from exc
 
 
 def note_sandbox(perms: Permissions, tool_list: list[Tool]) -> None:
@@ -430,7 +437,7 @@ def make_agent(
     try:
         tool_list = get_tools(tools, web=web.in_profiles)
     except ValueError as exc:
-        fail(XlrError(str(exc)))
+        raise ConfigError(str(exc)) from exc
     if web.provider is None:  # never offer a tool that cannot work
         tool_list = [t for t in tool_list if t.name != "web_search"]
     if tools != "none":

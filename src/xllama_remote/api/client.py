@@ -503,12 +503,15 @@ class XllamaClient:
         messages: Sequence[Message],
         *,
         on_progress: ProgressCallback | None = None,
+        check: Callable[[], None] | None = None,
         **options: Any,
     ) -> Generator[StreamEvent, None, None]:
         """``POST /v1/chat/completions`` with ``stream: true``.
 
         The parser is chosen from Content-Type: xllama 1.7.0.0 answers a streamed
         tool proposal with one JSON completion; 1.8.0.0 with SSE after parsing.
+        ``check`` runs on every line received (keepalives too) and may raise to
+        stop reading, e.g. a cancelled turn (``harness/cancel``).
         """
         body = self.chat_body(messages, stream=True, **options)
         response = self._send("POST", self._url("chat/completions"), body, on_progress=on_progress)
@@ -529,7 +532,7 @@ class XllamaClient:
                     from_json=True,
                 )
                 return
-            yield from self._iter_sse(response, on_progress=on_progress)
+            yield from self._iter_sse(response, on_progress=on_progress, check=check)
         except httpx.HTTPError as exc:
             raise map_httpx_error(exc) from exc
         finally:
@@ -541,6 +544,7 @@ class XllamaClient:
         *,
         on_delta: Callable[[StreamEvent], None],
         on_progress: ProgressCallback | None = None,
+        check: Callable[[], None] | None = None,
         **options: Any,
     ) -> Completion:
         """Return a complete result only after a successful stream or full JSON response."""
@@ -548,7 +552,8 @@ class XllamaClient:
         reasoning: list[str] = []
         model: str | None = None
         last = StreamEvent()
-        with closing(self.stream(messages, on_progress=on_progress, **options)) as events:
+        stream = self.stream(messages, on_progress=on_progress, check=check, **options)
+        with closing(stream) as events:
             for event in events:
                 if event.text:
                     text.append(event.text)
@@ -577,8 +582,15 @@ class XllamaClient:
         response: httpx.Response,
         *,
         on_progress: ProgressCallback | None = None,
+        check: Callable[[], None] | None = None,
     ) -> Iterator[StreamEvent]:
-        reader = SseReader(response.iter_lines())
+        def lines() -> Iterator[str]:
+            for line in response.iter_lines():
+                if check is not None:
+                    check()
+                yield line
+
+        reader = SseReader(lines())
         calls = _ToolCallAssembler()
         partial: list[str] = []
         finish: str | None = None

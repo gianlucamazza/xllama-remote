@@ -227,3 +227,21 @@ def test_rewrite_keeps_header_fields_it_does_not_know(tmp_path: Path) -> None:
     loaded = store.load(session.id)
     loaded.rewrite([])  # what /clear or /compact does
     assert json.loads(loaded.path.read_text().splitlines()[0])["cwd"] == "/work/project"
+
+
+@respx.mock
+def test_a_cancelled_agent_turn_stops_before_acting_and_saves_nothing(tmp_path: Path) -> None:
+    from xllama_remote.harness.cancel import CancelToken, TurnCancelled
+
+    cancel = CancelToken()
+
+    def propose(_request: httpx.Request) -> httpx.Response:
+        cancel.cancel()  # the user cancels while the model is proposing a write
+        return _call("write_file", {"path": "a.txt", "content": "x"})
+
+    respx.post(CHAT_URL).mock(side_effect=propose)
+    rt, store = _runtime(tmp_path, tools="edit", approve=lambda _r: True)
+    with pytest.raises(TurnCancelled):
+        rt.agent_turn("write a.txt", cancel=cancel)
+    assert not (tmp_path / "work" / "a.txt").exists()
+    assert rt.state.history == [] and store.load(rt.session.id if rt.session else "").messages == []
