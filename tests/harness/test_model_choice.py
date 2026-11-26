@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from xllama_remote.api.client import ModelInfo
+from xllama_remote.api.wire import ModelInfo
 from xllama_remote.harness import model_choice as mc
 
 LISTED = [

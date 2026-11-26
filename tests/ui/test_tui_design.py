@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 
-from xllama_remote.api.client import StreamEvent
+from xllama_remote.api.wire import StreamEvent
 from xllama_remote.ui import render
 from xllama_remote.ui.repl import COMMANDS, Repl, ReplState, help_text
 
@@ -102,12 +102,12 @@ def test_approval_shows_the_command_exactly_and_no_target_for_cwd(
 ) -> None:
     import typer
 
-    from xllama_remote.cli import common
+    from xllama_remote.cli import agent, state
     from xllama_remote.harness.permissions import ApprovalRequest
 
-    monkeypatch.setattr(common.output, "is_tty", lambda _s: True)
+    monkeypatch.setattr(state.output, "is_tty", lambda _s: True)
     monkeypatch.setattr(typer, "confirm", lambda *a, **k: False)
-    ask = common.repl_approver(tmp_path)
+    ask = agent.repl_approver(tmp_path)
     assert ask is not None
     command = f"cd /tmp && rm -rf {tmp_path}/src"
     request = ApprovalRequest(tool="run_shell", target=str(tmp_path), summary=command)
@@ -123,12 +123,12 @@ def test_trust_prompt_survives_brackets_in_the_folder_name(
 ) -> None:
     import typer
 
-    from xllama_remote.cli import common
+    from xllama_remote.cli import state, trust
 
     folder = tmp_path / "proj[dev] [bold]"
     folder.mkdir()
     monkeypatch.delenv("XLR_TRUST", raising=False)
-    monkeypatch.setattr(common.output, "is_tty", lambda _s: True)
+    monkeypatch.setattr(state.output, "is_tty", lambda _s: True)
     monkeypatch.setattr(typer, "prompt", lambda *a, **k: "no")
-    assert common.ensure_trust(folder, "read") == "none"
+    assert trust.ensure_trust(folder, "read") == "none"
     assert "proj[dev] [bold]" in capsys.readouterr().err

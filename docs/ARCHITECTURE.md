@@ -22,7 +22,7 @@ flowchart TB
   Client --> LAN["backend: xllama LAN API or OpenAI-compatible"]
 ```
 
-Code is split by layer under `src/xllama_remote/`; lower layers never import upper ones (`api` ← `harness` ← `ui` ← `cli`).
+Code is split by layer under `src/xllama_remote/`; lower layers never import upper ones: `api` ← `harness` ← {`ui`, `daemon`} ← `cli`, with `ui` and `daemon` unaware of each other. `tests/test_layers.py` checks every import, lazy ones included ([ADR 0002](adr/0002-scalable-structure.md)); a new package has to be given its layer there.
 
 | Package / module | Role |
 | --- | --- |
@@ -32,7 +32,8 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `api/discovery` | `xlr discover`: TCP connect + `/health` over a private range (this network via the Linux netmask when it has ≤1024 addresses, else the /24 around this machine), xllama replies only |
 | `api/errors` | Typed errors, each with a stable exit code |
 | `api/sse` | `data:` frames with `[DONE]` tracking; NDJSON for `/api/pull` |
-| `api/client` | Every LAN API endpoint; 503 retry; truncation detection; tool-call parsing |
+| `api/wire` | The chat wire format, no I/O: `Completion`, `ToolCall`, `StreamEvent`, `ModelInfo` and their parsers (replies, tool calls, usage, reasoning fields) |
+| `api/client` | Transport and every LAN API endpoint; 503 retry; truncation detection; stream assembly |
 | `harness/turn` | Builds every request (profile, tools, system prompt, environment) for the REPL, `xlr run` and the evals |
 | `harness/models` | `ModelProfile`: per-field resolution (override → backend → models.dev → catalogue → default); reply and request budgets |
 | `harness/environment` | The `<environment_context>` block, built once per turn and stored with it |
@@ -59,9 +60,12 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `ui/output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |
 | `daemon/` | `xlr daemon` (optional `[daemon]` extra, [ADR 0001](adr/0001-local-daemon.md)): loopback-only Starlette app behind a Host/Origin allowlist and a bearer token (`0600` file), single instance by a lock held for its lifetime, state file for other processes; `service` runs sessions and turns (see [Local daemon](#local-daemon)) |
 | `harness/cancel` | Cooperative cancel of a turn on another thread: checked between steps, before each tool call and on every streamed line |
-| `cli/` | Thin typer layer: argument parsing and wiring only |
+| `cli/state` | What every command shares: `State` (config, client, model profiles), the common options, `fail` |
+| `cli/agent` | The agent a command runs: approvals, sandbox, permissions, hooks, MCP hub, web settings, `make_agent` |
+| `cli/trust` | `ensure_trust`: tools in a folder only if trusted, asked once, or refused |
+| `cli/` (commands) | Thin typer layer: argument parsing and wiring only |
 
-Tests mirror the layers: `tests/api`, `tests/harness`, `tests/cli`, plus `tests/live` against a console.
+Tests mirror the layers: `tests/api`, `tests/harness`, `tests/ui`, `tests/daemon`, `tests/cli`, plus `tests/live` against a console and `tests/test_layers.py` for the import rule.
 
 ## Wire contract (xllama `docs/api-endpoint.md`)
 
@@ -161,13 +165,14 @@ What a fetch can reach is enforced in `harness/web/fetch.py` in every mode: publ
 | `POST /v1/sessions/{id}/approvals/{approval}` | `{"allow": true\|false}` answers an `approval` event (204; 400 not a boolean; 404 unknown; 409 `approval_resolved`) |
 | `POST /v1/sessions/{id}/cancel` · `…/close` | cooperative cancel (202; 409 `no_turn`) · forget the open session and stop its MCP servers; the file stays (204) |
 
-- **One turn at a time in the process.** The console has one compute slot (xllama `docs/api-endpoint.md`, «Concurrency»), so a turn on another session gets `503` `busy` with `busy_session` and `Retry-After`, and a second turn on the same session `409` `turn_running`. The daemon talks to the console only while a turn runs. (#44 refines this: the lock per console request, running turns waiting in order.)
+- **One console request at a time** (#44). The console has one compute slot (xllama `docs/api-endpoint.md`, «Concurrency»), so every compute request (chat, embeddings, images) passes `daemon/gate.ConsoleGate` (the client's `compute_gate`). The gate is held per request, not per turn: a turn waiting on an approval or running a tool holds nothing, and another session's turn can run meanwhile. A running turn that needs the console while it is held waits in arrival order (a cancel stops the wait); only a new turn arriving while it is held gets `503` `busy` with `busy_session` and `Retry-After`. A second turn on the same session is `409` `turn_running`. The daemon talks to the console only while a turn runs.
+- **One controller per session** (#44). Clients send `X-Xlr-Client` (1–64 of `[A-Za-z0-9_-]`, a random id per CLI process or browser tab; without it a client is `anonymous`). The client whose event stream is open on a session is its controller for as long as the stream lives; another client gets `409` `controller_attached` on its events, messages, approvals, cancel, close and delete, while reads (`GET`) stay open. The same client may open a second stream (a reconnect overlapping a dying one). When the last stream closes (or a keepalive write fails) the session is free again.
 - **A turn** runs on a worker thread through the session's `SessionRuntime`, built with the REPL's model and profile rules, the session's folder and tool profile, and its own MCP hub. Nothing of a failed or cancelled turn is saved. The slot is freed before the last event, so a client may post as soon as it reads `done`.
 - **Opening** a session (model list, MCP servers) happens outside the service lock; a session deleted meanwhile is closed again, not left open. The folder's trust, and that it still resolves to itself, are checked when a session opens and before every turn (409 `untrusted_cwd`, `cwd_moved`). A session another process wrote is dropped after the failed turn (`session_changed`) and reopened from disk by the next message.
 - **Errors** are JSON on every path: a bad config while opening is 500 `config_error`, an unreachable console 502 `backend_error`, an invalid id 404.
 - **Stopping** (SIGTERM, Ctrl+C) refuses new turns, cancels running ones and ends every event stream at once, then gives connections 5 s.
 - **Cancel** takes effect at the next line from the server: xllama sends an SSE keepalive every few seconds, also during a prefill, and closing the reply tells it the client left. A streamed tool proposal sends nothing until it is generated, so the console stays busy until then (xllama#594). Not interrupted: a busy retry's wait (at most `--wait`, 30 s) and the non-streamed fallback; both are checked when they return.
-- **Approvals** (#42): when the permission engine would ask, the turn emits `approval` (`approval`, `tool`, `target`, `summary`, `timeout_s`) and waits. The client answers with `POST …/approvals/{approval}`; the first answer wins and `approval_resolved` (`allow`, `reason`) follows. Without an answer it is a deny: after `[daemon] approval_timeout_s` (default 300; `expires_at` gives the wall-clock end, and later approvals of that turn are then denied at once), when no client has been reading the turn for 30 s (counted from when the last reader left; a reconnect in time is shown the question again, even past its `Last-Event-ID`), on cancel, or when the daemon stops. A cancel also wins over an allow that has not run yet, so a cancelled turn never acts. Any token holder can read the turn and answer (no client ids yet: #44). Never an automatic allow; `deny` rules, protected paths and the sandbox apply first, so a call they refuse is never asked. The daemon never asks on its own terminal, and never asks for workspace trust (`xlr trust` decides it, checked before every turn).
+- **Approvals** (#42): when the permission engine would ask, the turn emits `approval` (`approval`, `tool`, `target`, `summary`, `timeout_s`) and waits. The client answers with `POST …/approvals/{approval}`; the first answer wins and `approval_resolved` (`allow`, `reason`) follows. Without an answer it is a deny: after `[daemon] approval_timeout_s` (default 300; `expires_at` gives the wall-clock end, and later approvals of that turn are then denied at once), when no client has been reading the turn for 30 s (counted from when the last reader left; a reconnect in time is shown the question again, even past its `Last-Event-ID`), on cancel, or when the daemon stops. A cancel also wins over an allow that has not run yet, so a cancelled turn never acts. Only the session's controller can answer while it is attached. Never an automatic allow; `deny` rules, protected paths and the sandbox apply first, so a call they refuse is never asked. The daemon never asks on its own terminal, and never asks for workspace trust (`xlr trust` decides it, checked before every turn).
 - The state file lists the open sessions (for #43). Shutdown cancels running turns, waits for them and closes every hub.
 
 ## Exit codes

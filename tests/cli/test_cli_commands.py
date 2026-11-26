@@ -15,8 +15,9 @@ import respx
 from typer.testing import CliRunner
 
 from tests.conftest import BASE_URL, cli_output
-from xllama_remote.api.client import ModelInfo, XllamaClient
+from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.config import resolve
+from xllama_remote.api.wire import ModelInfo
 from xllama_remote.cli import app
 from xllama_remote.ui import doctor
 from xllama_remote.ui.repl import Repl, ReplState
@@ -292,7 +293,7 @@ def test_repl_chat_and_slash_commands() -> None:
 
 
 def test_read_prompt_does_not_touch_stdin_when_words_given(monkeypatch: pytest.MonkeyPatch) -> None:
-    from xllama_remote.cli.common import read_prompt
+    from xllama_remote.cli.state import read_prompt
 
     class Exploding(io.StringIO):
         def read(self, *a: object) -> str:  # type: ignore[override]
@@ -489,9 +490,9 @@ def test_repl_cancel_confirmation_stops_turn_and_returns_to_prompt(
 ) -> None:
     import typer
 
-    from xllama_remote.cli import common
+    from xllama_remote.cli import state
 
-    monkeypatch.setattr(common.output, "is_tty", lambda _stream: True)
+    monkeypatch.setattr(state.output, "is_tty", lambda _stream: True)
 
     def cancel(_label: str, **options: Any) -> bool:
         assert options["default"] is False
@@ -581,8 +582,8 @@ def test_a_bad_model_override_is_a_config_error(
 
 
 def test_model_completion_offers_chat_models_only() -> None:
-    from xllama_remote.api.client import ModelInfo
-    from xllama_remote.cli.common import State
+    from xllama_remote.api.wire import ModelInfo
+    from xllama_remote.cli.state import State
 
     st = State()
     st._models = [ModelInfo("lfm25-350m"), ModelInfo("embed-bge-m3"), ModelInfo("sd-turbo-fp16")]
@@ -610,7 +611,7 @@ def test_startup_model_is_checked_against_the_backend(
 def test_a_resumed_sessions_missing_model_falls_back_with_a_note(
     configured_env: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from xllama_remote.cli.common import State
+    from xllama_remote.cli.state import State
 
     st = State()
     st._models = [ModelInfo("lfm25-350m", active=True)]
