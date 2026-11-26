@@ -310,3 +310,34 @@ def test_env_history_variant_stores_a_block_before_every_past_turn() -> None:
     ]
     blocks = [i for i, c in enumerate(contents) if c.startswith("<environment_context>")]
     assert len(blocks) == 2 and contents[blocks[0] + 1] == "ciao"
+
+
+@respx.mock
+def test_reports_prompt_tokens_the_backend_reused() -> None:
+    cases = [
+        evals.Case("a", "irrelevance", "en", "hi", (None,)),
+        evals.Case("b", "irrelevance", "en", "ok", (None,)),
+    ]
+    msg = {"role": "assistant", "content": "Hello!"}
+    usage = {
+        "prompt_tokens": 500,
+        "completion_tokens": 3,
+        "prompt_tokens_details": {"cached_tokens": 480},
+    }
+    respx.post(f"{BASE_URL}/chat/completions").mock(
+        return_value=httpx.Response(
+            200, json={"choices": [{"message": msg, "finish_reason": "stop"}], "usage": usage}
+        )
+    )
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=cases)
+    assert [r.cached_tokens for r in report.results] == [480, 480]
+    assert report.summary()["prompt_tokens_cached"] == "960/1000"
+
+
+@respx.mock
+def test_prompt_tokens_cached_is_na_when_not_reported() -> None:
+    respx.post(f"{BASE_URL}/chat/completions").mock(return_value=_text("Hello!"))
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=[evals.Case("a", "irrelevance", "en", "hi", (None,))])
+    assert report.summary()["prompt_tokens_cached"].startswith("n/a")
