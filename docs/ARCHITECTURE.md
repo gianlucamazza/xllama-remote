@@ -57,7 +57,8 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `ui/doctor` | Config → TCP → `/health` → `/v1/models` → one-token chat |
 | `ui/render` | Streamed replies and agent events for humans and scripts (`-o`) |
 | `ui/output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |
-| `daemon/` | `xlr daemon` (optional `[daemon]` extra, ADR 0001 / #38): loopback-only Starlette app behind a Host/Origin allowlist and a bearer token (`0600` file), single instance by a lock held for its lifetime, state file for other processes |
+| `daemon/` | `xlr daemon` (optional `[daemon]` extra, [ADR 0001](adr/0001-local-daemon.md)): loopback-only Starlette app behind a Host/Origin allowlist and a bearer token (`0600` file), single instance by a lock held for its lifetime, state file for other processes; `service` runs sessions and turns (see [Local daemon](#local-daemon)) |
+| `harness/cancel` | Cooperative cancel of a turn on another thread: checked between steps, before each tool call and on every streamed line |
 | `cli/` | Thin typer layer: argument parsing and wiring only |
 
 Tests mirror the layers: `tests/api`, `tests/harness`, `tests/cli`, plus `tests/live` against a console.
@@ -145,6 +146,28 @@ MCP tools (risk `mcp`) skip the path rules, because their server decides what th
 Web tools (risk `web`) are offered by `get_tools(profile, web=True)`, which adds them to the `WEB_JOINS` profiles (`read`, `edit`, `shell`) when `[web]` is configured and `in_profiles` is not false; `web` and `all` always list them, and `web_search` is dropped without a provider. They skip the path rules too. `web_search` asks unless `allow_search` (or `--yolo`). `web_fetch` runs without asking when the URL is in the session's `UrlLedger` (URLs from user messages and from `web_search`/`web_fetch` results; the model's own text, `/compact` summaries and other tool results, which echo the model's arguments, never count) and its host matches `allow_domains`; otherwise it asks, noting a URL the conversation never showed. `deny` matches `web_fetch:<host>` and `web_search:<query>`.
 
 What a fetch can reach is enforced in `harness/web/fetch.py` in every mode: public addresses only, the connection pinned to the checked address (name in `Host` and SNI), redirects re-checked (address, `deny`, and `Permissions.check_redirect`: a hop to another host outside `allow_domains` asks), a 45 s total deadline, no brotli/zstd, text types, `max_bytes`, robots.txt for URLs the model found. The page becomes markdown (trafilatura), is split into ~400-character passages and ranked with the BM25 scorer shared with tool retrieval (`harness/bm25.py`), and the best ones go back in page order within `TOOL_OUTPUT_LIMIT`. There is deliberately no summarising model call: on LFM2.5-1.2B summaries invented details, and the console has one inference slot.
+
+## Local daemon
+
+`xlr daemon start` ([ADR 0001](adr/0001-local-daemon.md)) is the writer of the session store while it runs. Every request carries `Authorization: Bearer <token>`; errors are `{"error": {"code", "message"}}`.
+
+| Endpoint | |
+| --- | --- |
+| `GET /health` | service, version, bind |
+| `GET /v1/sessions` · `POST /v1/sessions` | list (as `xlr sessions ls --json`) · create `{"model"?, "tools"?, "cwd"?}` (201). A tool profile needs an absolute, trusted `cwd`, stored in the session header |
+| `GET /v1/sessions/{id}` · `DELETE …` | header, messages and the current turn · delete (409 while a turn runs) |
+| `POST /v1/sessions/{id}/messages` | `{"content": "…"}` starts a turn (202 `{"turn": n}`) |
+| `GET /v1/sessions/{id}/events` | SSE of the current (or last) turn: `turn`, `text`, `reasoning`, the agent's `tool_call`/`tool_result`/`denied`/…, then `done`, `error` or `cancelled`. Ids are `<epoch>.<turn>-<seq>`: the epoch is random per daemon start and turns count across the daemon, so an id never names two events. `Last-Event-ID` of the same turn replays what came after it; any other id replays the whole current turn. A comment line every 15 s while the turn is quiet. Readers wait on the server's loop, not on threads |
+| `POST /v1/sessions/{id}/cancel` · `…/close` | cooperative cancel (202; 409 `no_turn`) · forget the open session and stop its MCP servers; the file stays (204) |
+
+- **One turn at a time in the process.** The console has one compute slot (xllama `docs/api-endpoint.md`, «Concurrency»), so a turn on another session gets `503` `busy` with `busy_session` and `Retry-After`, and a second turn on the same session `409` `turn_running`. The daemon talks to the console only while a turn runs. (#44 refines this: the lock per console request, running turns waiting in order.)
+- **A turn** runs on a worker thread through the session's `SessionRuntime`, built with the REPL's model and profile rules, the session's folder and tool profile, and its own MCP hub. Nothing of a failed or cancelled turn is saved. The slot is freed before the last event, so a client may post as soon as it reads `done`.
+- **Opening** a session (model list, MCP servers) happens outside the service lock; a session deleted meanwhile is closed again, not left open. The folder's trust, and that it still resolves to itself, are checked when a session opens and before every turn (409 `untrusted_cwd`, `cwd_moved`). A session another process wrote is dropped after the failed turn (`session_changed`) and reopened from disk by the next message.
+- **Errors** are JSON on every path: a bad config while opening is 500 `config_error`, an unreachable console 502 `backend_error`, an invalid id 404.
+- **Stopping** (SIGTERM, Ctrl+C) refuses new turns, cancels running ones and ends every event stream at once, then gives connections 5 s.
+- **Cancel** takes effect at the next line from the server: xllama sends an SSE keepalive every few seconds, also during a prefill, and closing the reply tells it the client left. A streamed tool proposal sends nothing until it is generated, so the console stays busy until then (xllama#594). Not interrupted: a busy retry's wait (at most `--wait`, 30 s) and the non-streamed fallback; both are checked when they return.
+- **Approvals** are not routed yet (#42): a tool that needs asking is denied, as without a terminal; the daemon never asks on its own terminal.
+- The state file lists the open sessions (for #43). Shutdown cancels running turns, waits for them and closes every hub.
 
 ## Exit codes
 

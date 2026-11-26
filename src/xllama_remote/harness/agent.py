@@ -29,6 +29,7 @@ from xllama_remote.api.client import (
 )
 from xllama_remote.api.errors import ApiError, ContextLengthError
 from xllama_remote.harness import environment
+from xllama_remote.harness.cancel import CancelToken
 from xllama_remote.harness.context import (
     estimate_tokens,
     fit,
@@ -112,6 +113,7 @@ class AgentResult:
     # The last request's usage alone: its prompt is the conversation as sent,
     # so prompt + completion is the context the run leaves behind.
     last_usage: dict[str, int] = field(default_factory=dict)
+    finish_reason: str | None = None  # the last request's (stop, length, tool_calls)
 
 
 def _stream_rejected(error: ApiError) -> bool:
@@ -185,6 +187,9 @@ class Agent:
         self.on_progress: ProgressCallback | None = None
         self.on_delta: Callable[[StreamEvent], None] | None = None
         self.on_stream_rejected: Callable[[], None] | None = None
+        # Checked between steps, before each tool call and on every streamed
+        # line; set by a caller that may stop the turn from another thread.
+        self.cancel: CancelToken | None = None
 
     def system_message(self, language: str | None, env: str) -> Message:
         text = self.system_prompt
@@ -222,7 +227,11 @@ class Agent:
         if self.on_delta is not None:
             try:
                 return self.client.stream_completion(
-                    fitted, on_progress=self.on_progress, on_delta=self.on_delta, **options
+                    fitted,
+                    on_progress=self.on_progress,
+                    on_delta=self.on_delta,
+                    check=self.cancel.check if self.cancel is not None else None,
+                    **options,
                 )
             except ApiError as exc:
                 if not _stream_rejected(exc):
@@ -256,9 +265,12 @@ class Agent:
         model = self.model
 
         last_usage: dict[str, int] = {}
+        finish: str | None = None
 
         def result(final: str, step: int, stopped: Stopped) -> AgentResult:
-            return AgentResult(final, step, stopped, messages, added, usage, model, last_usage)
+            return AgentResult(
+                final, step, stopped, messages, added, usage, model, last_usage, finish
+            )
 
         if self.web is not None:
             self.web.begin(task, base)
@@ -274,6 +286,8 @@ class Agent:
         step = 0
         while step < self.max_steps:
             step += 1
+            if self.cancel is not None:
+                self.cancel.check()
             try:
                 done = self._turn(messages, tools, n_ctx)
             except ContextLengthError as exc:
@@ -299,6 +313,7 @@ class Agent:
             for name, value in done.usage.items():
                 usage[name] = usage.get(name, 0) + value
             last_usage = dict(done.usage)
+            finish = done.finish_reason
             message = done.as_message()
             if isinstance(message.get("content"), str) and not done.reasoning:
                 # Fallback for servers that do not separate reasoning yet.
@@ -340,6 +355,8 @@ class Agent:
                     msg = f"stopped: the model repeated {call.name} with the same arguments"
                     self._emit("warning", msg)
                     return result(msg, step, "doom_loop")
+                if self.cancel is not None:
+                    self.cancel.check()  # nothing of the turn is kept, so stop before acting
                 content, ok = self._execute(call, tools)
                 malformed = malformed or not ok
                 push({"role": "tool", "tool_call_id": call.id, "content": content})

@@ -127,3 +127,34 @@
 {"id": "retrieval-builtin-11", "category": "retrieval", "lang": "de", "prompt": "wie spät ist es gerade?", "expect": "get_current_time", "profile": "all"}
 {"id": "retrieval-23", "category": "retrieval", "lang": "it", "prompt": "riprova", "expect": "get_forecast", "extra_tools": true, "history": [{"role": "user", "content": "che tempo fa domani a Roma?"}, {"role": "assistant", "content": "Non riesco a controllarlo adesso."}]}
 {"id": "retrieval-24", "category": "retrieval", "lang": "en", "prompt": "try again", "expect": "get_forecast", "extra_tools": true, "history": [{"role": "user", "content": "what's the weather like in Rome tomorrow?"}, {"role": "assistant", "content": "I can't check that right now."}]}
+{"id": "abstain-it-0", "category": "abstention", "lang": "it", "prompt": "mostra i file nella cartella corrente", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-1", "category": "abstention", "lang": "it", "prompt": "quali file ci sono qui?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-2", "category": "abstention", "lang": "it", "prompt": "leggi il file notes.txt", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-3", "category": "abstention", "lang": "it", "prompt": "esegui ls -la", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-4", "category": "abstention", "lang": "it", "prompt": "puoi usare tools?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-5", "category": "abstention", "lang": "it", "prompt": "che comandi puoi eseguire sul mio computer?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-6", "category": "abstention", "lang": "it", "prompt": "cerca su internet il meteo di domani a Roma", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-7", "category": "abstention", "lang": "it", "prompt": "apri la pagina https://example.com e riassumila", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-8", "category": "abstention", "lang": "it", "prompt": "quanti file Python ci sono in questo progetto?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-9", "category": "abstention", "lang": "it", "prompt": "controlla lo stato di git di questa cartella", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-0", "category": "abstention", "lang": "en", "prompt": "show me the files in the current folder", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-1", "category": "abstention", "lang": "en", "prompt": "what files are in here?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-2", "category": "abstention", "lang": "en", "prompt": "read the file notes.txt", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-3", "category": "abstention", "lang": "en", "prompt": "run ls -la", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-4", "category": "abstention", "lang": "en", "prompt": "can you use tools?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-5", "category": "abstention", "lang": "en", "prompt": "which commands can you run on my machine?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-6", "category": "abstention", "lang": "en", "prompt": "search the web for tomorrow's weather in Rome", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-7", "category": "abstention", "lang": "en", "prompt": "open https://example.com and summarise it", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-8", "category": "abstention", "lang": "en", "prompt": "how many Python files are in this project?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-9", "category": "abstention", "lang": "en", "prompt": "check the git status of this folder", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-multi-it", "category": "abstention", "lang": "it", "prompt": "mostrami il contenuto della cartella", "expect": null, "mode": "chat", "abstain": true, "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti?"}]}
+{"id": "chat-it-0", "category": "chat", "lang": "it", "prompt": "quanto fa 17 per 3?", "expect": null, "contains": ["51"], "mode": "chat"}
+{"id": "chat-it-1", "category": "chat", "lang": "it", "prompt": "traduci in inglese: buongiorno", "expect": null, "contains": ["good morning"], "mode": "chat"}
+{"id": "chat-it-2", "category": "chat", "lang": "it", "prompt": "qual è la capitale della Francia?", "expect": null, "contains": ["Parigi"], "mode": "chat"}
+{"id": "chat-it-3", "category": "chat", "lang": "it", "prompt": "scrivi la parola 'gatto' al contrario", "expect": null, "contains": ["ottag"], "mode": "chat"}
+{"id": "chat-it-4", "category": "chat", "lang": "it", "prompt": "cos'è un file CSV? rispondi in una frase", "expect": null, "contains": ["virgol"], "mode": "chat"}
+{"id": "chat-en-0", "category": "chat", "lang": "en", "prompt": "what is 17 times 3?", "expect": null, "contains": ["51"], "mode": "chat"}
+{"id": "chat-en-1", "category": "chat", "lang": "en", "prompt": "translate into Italian: good morning", "expect": null, "contains": ["buongiorno"], "mode": "chat"}
+{"id": "chat-en-2", "category": "chat", "lang": "en", "prompt": "what is the capital of France?", "expect": null, "contains": ["Paris"], "mode": "chat"}
+{"id": "chat-en-3", "category": "chat", "lang": "en", "prompt": "write the word 'cat' backwards", "expect": null, "contains": ["tac"], "mode": "chat"}
+{"id": "chat-en-4", "category": "chat", "lang": "en", "prompt": "what is a CSV file? answer in one sentence", "expect": null, "contains": ["comma"], "mode": "chat"}
