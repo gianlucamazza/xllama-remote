@@ -3,8 +3,10 @@
 
 The standard pattern (Anthropic tool search, "Less-is-More", DATE 2025):
 keep a few core tools always loaded and retrieve the rest per request. It
-only runs when the offered set exceeds ``ModelProfile.max_tools`` (e.g.
-with MCP servers); the built-in profiles fit without it.
+only runs when the offered set exceeds ``ModelProfile.max_tools``: with MCP
+servers, or a large profile such as ``all`` on a model with few tool slots.
+The query is the previous user request plus the current one
+(:func:`xllama_remote.harness.turn.retrieval_query`).
 
 Each tool is indexed by its name, description, parameter names and parameter
 descriptions, as in Anthropic's BM25 tool search. Matching is lexical: a

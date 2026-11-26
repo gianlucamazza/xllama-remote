@@ -234,6 +234,9 @@ class Repl:
             self.note(f"resumed “{self.resumed.title}” ({self.resumed.id}) · /history")
         for note in self.startup_notes:
             self.note(note)
+        if not self.state.agent:
+            # Plain chat cannot see files; say so, or a small model claims it can.
+            self.note("no tools: the model cannot see files here · /tools read to turn them on")
         while True:
             try:
                 line = self.input_fn("xlr> ")

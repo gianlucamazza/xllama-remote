@@ -153,6 +153,23 @@ def test_retrieval_recall_is_scored_apart_from_the_call() -> None:
 
 
 @respx.mock
+def test_retrieval_of_a_follow_up_uses_the_case_history() -> None:
+    history = (
+        {"role": "user", "content": "what's the weather in Rome?"},
+        {"role": "assistant", "content": "I can't check."},
+    )
+    case = evals.Case(
+        "f0", "retrieval", "en", "try again", ("get_forecast",), history=history, extra_tools=True
+    )
+    respx.post(f"{BASE_URL}/chat/completions").mock(
+        return_value=_call("get_forecast", {"location": "Rome"})
+    )
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=[case])
+    assert report.results[0].offered_ok and "get_forecast" in report.results[0].offered
+
+
+@respx.mock
 def test_extra_tools_variant_offers_them_on_every_agent_case() -> None:
     route = respx.post(f"{BASE_URL}/chat/completions").mock(return_value=_text("hi"))
     case = evals.Case("i0", "irrelevance", "en", "hello", (None,))

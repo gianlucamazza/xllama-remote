@@ -101,6 +101,24 @@ def test_bm25_keeps_core_and_ranks_the_rest() -> None:
     assert len(tool_retrieval.select(get_tools("read"), "anything", 6)) == 4
 
 
+def test_short_follow_up_retrieves_by_the_previous_request() -> None:
+    from xllama_remote.harness.turn import offered_tools, retrieval_query
+
+    history = [
+        {"role": "user", "content": "what's the weather in Rome?"},
+        {"role": "assistant", "content": "I can't check."},
+        {"role": "user", "content": environment.TAG + "\n</environment_context>"},
+    ]
+    # The previous request always comes first; environment blocks are skipped.
+    assert retrieval_query("try again", history) == "what's the weather in Rome?\ntry again"
+    assert retrieval_query("and in Milan next week", history).endswith("\nand in Milan next week")
+    assert retrieval_query("riprova", []) == "riprova"
+    assert retrieval_query("riprova", None) == "riprova"
+    tools = [*get_tools("read"), _tool("weather_now", "Current weather for a city.")]
+    picked = [t.name for t in offered_tools(tools, "riprova", max_tools=3, history=history)]
+    assert picked == ["list_dir", "read_file", "weather_now"]
+
+
 def test_bm25_indexes_parameter_names_and_descriptions() -> None:
     fetch = Tool(
         "fetch",
