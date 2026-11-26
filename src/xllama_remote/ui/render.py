@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from collections.abc import Callable, Iterable
@@ -36,9 +37,11 @@ RESULT_LINES = 4  # a result's first lines; the model sees all of it
 
 def short_paths(text: str, cwd: Path | None) -> str:
     """Paths under the working folder as relative ones, the home folder as ``~``."""
-    if cwd is not None:
-        root = str(cwd.resolve())
-        text = text.replace(root + "/", "").replace(root, ".")
+    if cwd is not None and (root := str(cwd.resolve())) != "/":
+        # Only whole path components: /tmp/a must not eat the start of /tmp/ab.
+        start = r"(?<![\w./~-])" + re.escape(root)
+        text = re.sub(start + "/", "", text)
+        text = re.sub(start + r"(?![^\s\"'),:;\]])", ".", text)
     home = str(Path.home())
     return text.replace(home + "/", "~/") if home != "/" else text
 

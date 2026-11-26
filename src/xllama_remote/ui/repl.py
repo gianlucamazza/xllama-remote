@@ -91,6 +91,10 @@ class Repl:
         self.resumed = session if resumed else None
         self.last_usage: tuple[str | None, dict[str, int]] | None = None
         self.last_seconds: float | None = None
+        # Context in use as the backend counted it: the last request's prompt +
+        # reply. None until a turn completes, and after /clear, /compact or a
+        # turn that stopped early (the history changed without a count).
+        self.context_reported: int | None = None
         self.agent_factory = agent_factory
         self.input_fn = input_fn
         self.out = out
@@ -200,6 +204,7 @@ class Repl:
             st.history = []
             st.full_noted = False
             self.last_usage = None
+            self.context_reported = None
             self._say("history cleared", to_err=True)
         elif cmd == "/compact" and arg in ("", "trim"):
             self._compact(trim=arg == "trim")
@@ -243,10 +248,15 @@ class Repl:
         the first one: the client-side estimate of the history, which leaves
         those out."""
         st = self.state
-        usage = self.last_usage[1] if self.last_usage else {}
-        if usage.get("prompt_tokens"):
-            return usage["prompt_tokens"] + usage.get("completion_tokens", 0), True
+        if self.context_reported is not None:
+            return self.context_reported, True
         return (estimate_tokens(st.history) if st.history else 0), False
+
+    def _note_context(self, usage: dict[str, int] | None) -> None:
+        prompt = (usage or {}).get("prompt_tokens")
+        self.context_reported = (
+            prompt + usage.get("completion_tokens", 0) if prompt and usage else None
+        )
 
     def status_line(self) -> str:
         """The editor's bottom bar: model, tools, context, cache, saving."""
@@ -328,6 +338,7 @@ class Repl:
         if not trim:
             self._say(done.summary, to_err=True)
         st.full_noted = False
+        self.context_reported = None  # until the next turn is counted
         self._say(f"history: {before} → {describe(st.history)}", to_err=True)
 
     def _note_if_full(self) -> None:
@@ -428,6 +439,7 @@ class Repl:
         st.history = result.messages
         if result.stopped == "done":
             self.last_usage = model, result.usage
+        self._note_context(result.last_usage if result.stopped == "done" else None)
         return result.usage
 
     def _answer(self, line: str) -> dict[str, int]:
@@ -472,6 +484,7 @@ class Repl:
         self._save_turn([*added, reply], model)
         st.history += [*added, reply]
         self.last_usage = model, usage
+        self._note_context(usage)
         if finish == "length":
             text = reply["content"]
             note = (

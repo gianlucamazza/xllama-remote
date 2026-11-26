@@ -57,6 +57,7 @@ def test_status_line_before_and_after_a_turn() -> None:
     assert repl.status_line().endswith("not saved")
     usage = {"prompt_tokens": 1676, "completion_tokens": 166, "cached_tokens": 778}
     repl.last_usage = ("lfm25-8b-a1b", usage)
+    repl._note_context(usage)  # what a completed turn does
     line = repl.status_line()
     assert "ctx 1842/8192" in line and "cache 46%" in line
 
@@ -105,3 +106,65 @@ def test_a_long_path_is_shortened_before_it_is_cut(
     )
     shown = capsys.readouterr().err.strip()
     assert shown.startswith("● read_file path=ddd") and str(tmp_path) not in shown
+
+
+def test_short_paths_only_replaces_whole_components(tmp_path: Path) -> None:
+    root = tmp_path / "a"
+    text = f"{root}b/x and {root}/y and /x{root}/z and {root}"
+    assert render.short_paths(text, root) == f"{root}b/x and y and /x{root}/z and ."
+    assert render.short_paths("/etc/hosts /usr/bin", Path("/")) == "/etc/hosts /usr/bin"
+
+
+def test_context_is_the_last_request_not_the_sum_of_steps() -> None:
+    from types import SimpleNamespace
+
+    repl = _repl(ReplState(model="m", n_ctx=8192), io.StringIO())
+    step_sum = {"prompt_tokens": 8000, "completion_tokens": 400}
+    last = {"prompt_tokens": 2100, "completion_tokens": 120}
+    result = SimpleNamespace(
+        stopped="done", usage=step_sum, last_usage=last, model="m", messages=[], new_messages=[]
+    )
+    repl._note_context(result.last_usage)
+    assert repl.context_tokens() == (2220, True)
+    repl.context_reported = None  # e.g. after /compact or a turn that stopped early
+    assert repl.context_tokens()[1] is False
+
+
+def test_agent_result_carries_the_last_request_usage(tmp_path: Path) -> None:
+    import json as _json
+
+    import httpx
+    import respx
+    from tests.conftest import BASE_URL
+
+    from xllama_remote.api.client import XllamaClient
+    from xllama_remote.harness.agent import Agent
+    from xllama_remote.harness.permissions import Permissions
+    from xllama_remote.harness.tools import get_tools
+
+    call = {"id": "c", "type": "function", "function": {"name": "list_dir", "arguments": "{}"}}
+    replies = [
+        {
+            "message": {"role": "assistant", "content": None, "tool_calls": [call]},
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 10},
+        },
+        {
+            "message": {"role": "assistant", "content": "done"},
+            "usage": {"prompt_tokens": 1100, "completion_tokens": 5},
+        },
+    ]
+    with respx.mock:
+        respx.post(f"{BASE_URL}/chat/completions").mock(
+            side_effect=[
+                httpx.Response(
+                    200, json={"choices": [{**r, "finish_reason": "stop"}], "usage": r["usage"]}
+                )
+                for r in replies
+            ]
+        )
+        with XllamaClient(BASE_URL) as client:
+            agent = Agent(client, tools=get_tools("read"), permissions=Permissions(cwd=tmp_path))
+            result = agent.run("files?")
+    assert result.usage["prompt_tokens"] == 2100  # summed: what the turn cost
+    assert result.last_usage == {"prompt_tokens": 1100, "completion_tokens": 5}
+    assert _json.dumps(result.last_usage)
