@@ -76,9 +76,9 @@ def test_home_offers_no_always_and_rejects_it(
 ) -> None:
     from xllama_remote.cli.common import ensure_trust
 
-    labels = _prompted(monkeypatch, ["a", "o"])
+    labels = _prompted(monkeypatch, ["a", "always", "o"])
     assert ensure_trust(Path.home(), "read") == "read"
-    assert "always" not in labels[0] and len(labels) == 2  # "a" was asked again
+    assert "always" not in labels[0] and len(labels) == 3  # "a" and "always" asked again
     assert trusted_dirs() == []
 
 
@@ -99,3 +99,35 @@ def test_project_always_saves_and_no_turns_tools_off(
     other.mkdir()
     monkeypatch.setattr("xllama_remote.cli.common.typer.prompt", lambda *a, **k: "n")
     assert ensure_trust(other, "read") == "none"
+
+
+def _answers(monkeypatch: pytest.MonkeyPatch, *typed: str) -> list[dict[str, object]]:
+    from xllama_remote.cli import common
+
+    asked: list[dict[str, object]] = []
+    replies = iter(typed)
+
+    def prompt(label: str, **kw: object) -> str:
+        asked.append({"label": label, **kw})
+        return next(replies) or str(kw["default"])  # typer returns the default on Enter
+
+    monkeypatch.delenv("XLR_TRUST", raising=False)
+    monkeypatch.setattr(common.output, "is_tty", lambda _stream: True)
+    monkeypatch.setattr(common.typer, "prompt", prompt)
+    return asked
+
+
+def test_trust_prompt_takes_keys_or_words_not_prefixes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xllama_remote.cli.common import ensure_trust
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    asked = _answers(monkeypatch, "oa", "once")
+    assert ensure_trust(project, "read") == "read"  # "oa" was rejected, then "once"
+    assert len(asked) == 2 and asked[0]["show_default"] is False
+    _answers(monkeypatch, "no")
+    assert ensure_trust(project, "read") == "none"
+    _answers(monkeypatch, "")  # Enter: the default, no
+    assert ensure_trust(project, "read") == "none"
