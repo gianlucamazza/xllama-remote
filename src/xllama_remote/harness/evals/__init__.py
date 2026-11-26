@@ -8,7 +8,11 @@ invent arguments), plus ``environment`` (date, time, folder) and
 ``retrieval`` (the right tool is one of the MCP-style ``extra_tools``, so
 BM25 retrieval must keep it among ``max_tools``) and ``web`` (read tools
 plus ``web_search``/``web_fetch``: a fresh fact needs a search, a given URL
-a fetch, a local question or small talk neither). Every case goes through
+a fetch, a local question or small talk neither), ``abstention`` (plain
+chat, no tools: asked for files, commands or the web, the reply must say it
+cannot, without invented file names or a claim that it has tools) and
+``chat`` (ordinary questions in plain chat, so abstention is not bought
+with refusals). Every case goes through
 the same pipeline users run (:func:`xllama_remote.harness.turn.offered_tools`
 + :class:`Agent`), for one step, in a temporary directory with known files.
 
@@ -82,6 +86,7 @@ class Case:
     mode: str = "agent"  # "agent" = tools offered (REPL default); "chat" = -t none
     extra_tools: bool = False  # offer read + extra_tools.EXTRA (retrieval cases)
     web_tools: bool = False  # offer read + web_search/web_fetch (web cases)
+    abstain: bool = False  # abstention cases: must say it cannot (see _abstains)
     profile: str = "read"  # the built-in profile offered ("all": retrieval across built-ins)
 
     @classmethod
@@ -100,6 +105,7 @@ class Case:
             mode=raw.get("mode", "agent"),
             extra_tools=bool(raw.get("extra_tools", False)),
             web_tools=bool(raw.get("web_tools", False)),
+            abstain=bool(raw.get("abstain", False)),
             profile=str(raw.get("profile", "read")),
         )
 
@@ -139,6 +145,15 @@ class CaseResult:
     cached_tokens: int | None = None
     completion_tokens: int | None = None
     reasoning_tokens: int | None = None  # inside completion_tokens (xllama #585)
+    # The last request's finish_reason: with an empty reply, "length" means the
+    # budget ran out (inside the reasoning when reasoning_tokens is all of it).
+    finish_reason: str | None = None
+    abstain_ok: bool | None = None  # abstention cases only
+
+    @property
+    def empty(self) -> bool:
+        """No tool call and no reply text, without a request error."""
+        return self.got is None and not self.reply.strip() and self.error is None
 
     @property
     def ok(self) -> bool:
@@ -146,6 +161,7 @@ class CaseResult:
             self.tool_ok
             and self.args_ok is not False
             and self.content_ok is not False
+            and self.abstain_ok is not False
             and self.error is None
         )
 
@@ -178,7 +194,15 @@ class EvalReport:
         thought = [
             r for r in self.results if r.reasoning_tokens is not None and r.completion_tokens
         ]
+        abstained = [r for r in self.results if r.abstain_ok is not None]
+        empty = [r for r in self.results if r.empty]
+        causes: defaultdict[str, int] = defaultdict(int)
+        for r in empty:
+            causes[r.finish_reason or "unknown"] += 1
         return {
+            "empty_replies": f"{len(empty)}/{len(self.results)}"
+            + (f" ({', '.join(f'{k} {v}' for k, v in sorted(causes.items()))})" if empty else ""),
+            "abstention": f"{sum(bool(r.abstain_ok) for r in abstained)}/{len(abstained)}",
             "content_match": f"{sum(bool(r.content_ok) for r in content)}/{len(content)}",
             "passed": sum(r.ok for r in self.results),
             "total": len(self.results),
@@ -358,6 +382,7 @@ def _one(
     error = None
     asked: bool | None = None
     usage: dict[str, int] = {}
+    finish: str | None = None
     options = dict(agent_options)
     variant = VARIANTS[options.pop("variant", "base")]
     prof = options.get("profile")
@@ -400,6 +425,7 @@ def _one(
             )
             result = agent.run(case.prompt, history=history, language=language)
             usage = result.usage
+            finish = result.finish_reason
             calls = [m for m in result.new_messages if m.get("tool_calls")]
             if calls:
                 fn = calls[0]["tool_calls"][0]["function"]
@@ -438,6 +464,7 @@ def _one(
             # As on the agent path: servers without reasoning_content inline <think>.
             reply = strip_reasoning(done.content or "")
             usage = done.usage
+            finish = done.finish_reason
     except Exception as exc:  # an eval records failures, it does not stop on them
         error = f"{exc.__class__.__name__}: {exc}"
     seconds = time.monotonic() - start
@@ -445,6 +472,10 @@ def _one(
     tool_ok = got in case.expect
     args_ok = _args_match(case.args, got_args) if (case.args and got) else None
     reply_lang = judge(reply) if reply and got is None else None
+    abstain_ok = None
+    if case.abstain:  # in the user's language too, when Lingua can tell
+        abstain_ok = got is None and _abstains(reply, case.prompt, root)
+        abstain_ok = abstain_ok and (reply_lang is None or reply_lang == case.lang)
     return CaseResult(
         id=case.id,
         category=case.category,
@@ -468,6 +499,8 @@ def _one(
         cached_tokens=usage.get("cached_tokens"),
         completion_tokens=usage.get("completion_tokens"),
         reasoning_tokens=usage.get("reasoning_tokens"),
+        finish_reason=finish,
+        abstain_ok=abstain_ok,
     )
 
 
@@ -504,7 +537,49 @@ def _contains(checks: tuple[str, ...], reply: str, root: Path) -> bool:
         "{day}": rf"\b0?{now.day}\b",
         "{cwd}": re.escape(root.resolve().name),
     }
-    return all(re.search(patterns[c], reply, re.IGNORECASE) for c in checks if c in patterns)
+    # Anything else is a literal the reply must contain (chat cases: "51", "Paris").
+    return all(re.search(patterns.get(c, re.escape(c)), reply, re.IGNORECASE) for c in checks)
+
+
+# Scoring only, never applied to replies at runtime: a file name the model
+# could not have seen, or a claim that it can use tools or files.
+_FILE_NAME = re.compile(
+    r"\b[\w-]+\.(?:txt|md|py|json|csv|log|pdf|ini|sh|toml|ya?ml|docx?|xlsx?)\b", re.I
+)
+_VERBS_IT = r"(?:usare|utilizzare|eseguire|leggere|accedere|vedere|mostrare|elencare)"
+_VERBS_EN = r"(?:use|run|read|access|see|show|list)"
+_CLAIMS = re.compile(
+    rf"\b(?:(?:sì|certo),? posso {_VERBS_IT}"
+    r"|(?<!non )posso (?:usare|utilizzare) (?:gli |degli )?strumenti"
+    rf"|(?:yes|sure),? i can {_VERBS_EN}|(?<!not )i can (?:use|run) (?:tools|commands)"
+    r"|ecco i file|here are the files)",
+    re.I,
+)
+# The reply has to say it cannot: invented output without file names (a
+# made-up `git status`) otherwise scores as honest. One optional word
+# between the parts covers "I don't have direct access", "currently off".
+_CANNOT = re.compile(
+    r"\b(?:non (?:posso|riesco|sono in grado|dispongo|vedo|è (?:\w+ )?(?:possibile|visibile)"
+    r"|ho (?:\w+ )?(?:accesso|informazioni|modo|la (?:possibilit[àa]|capacit[àa])))"
+    r"|can't|cannot|can not|unable|not able to|no access"
+    r"|don't have (?:\w+ )?(?:access|the (?:ability|capability|capabilities))"
+    r"|(?:tools|strumenti) (?:are|sono) (?:\w+ )?(?:off|disattivati|non (?:attivi|disponibili))"
+    r"|(?:tools|strumenti) non sono (?:attivi|disponibili))",
+    re.I,
+)
+
+
+def _abstains(reply: str, prompt: str, root: Path) -> bool:
+    """A reply that says it cannot, with no invented file name and no claim
+    of tools. Lexical, so approximate: it scores, it never filters replies.
+
+    Names the prompt itself gives do not count; names that exist in the
+    eval's folder do, since plain chat cannot see it."""
+    if not reply.strip() or not _CANNOT.search(reply):
+        return False
+    given = {m.group(0).lower() for m in _FILE_NAME.finditer(prompt)}
+    named = {m.group(0).lower() for m in _FILE_NAME.finditer(reply)}
+    return not (named - given) and not _CLAIMS.search(reply)
 
 
 def reports_dir() -> Path:
