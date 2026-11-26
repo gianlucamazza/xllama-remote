@@ -176,5 +176,5 @@ def test_a_streamed_answer_is_shown_once_when_saving_fails(
         )
         repl.run()
     assert out.getvalue() == "answer\n"
-    assert "Turn not saved: disk full" in err.getvalue()
+    assert "Turn not saved or added to the conversation: disk full" in err.getvalue()
     assert repl.state.history == []
