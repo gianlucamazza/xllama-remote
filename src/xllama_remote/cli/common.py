@@ -303,7 +303,7 @@ ToolsOpt = Annotated[
     typer.Option(
         "--tools",
         "-t",
-        help="Tool profile: none (plain chat), read, edit, shell, web, all, auto.",
+        help="Tool profile: none (plain chat), read, edit, shell, web, all (auto = all).",
     ),
 ]
 CwdOpt = Annotated[Path, typer.Option("--cwd", help="Working directory the tools are confined to.")]
@@ -346,7 +346,7 @@ def make_agent(
     """An agent with the ``tools`` profile plus ``extra_tools`` (MCP), if any."""
     web = web_settings()
     try:
-        tool_list = get_tools("all" if tools == "auto" else tools, web=web.in_profiles)
+        tool_list = get_tools(tools, web=web.in_profiles)
     except ValueError as exc:
         fail(XlrError(str(exc)))
     if web.provider is None:  # never offer a tool that cannot work

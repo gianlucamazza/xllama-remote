@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""``xlr model ls|pull|show``: models on the console."""
+"""``xlr model ls|pull|show|eval``: models on the backend and the tool-use suite."""
 
 from __future__ import annotations
 
@@ -139,13 +139,20 @@ def pull(
     output.out().print(f"{model_id}: {last}", markup=False)
 
 
+# Static (evals is imported lazily); tests check it names every evals.VARIANTS key.
+VARIANT_HELP = (
+    "Harness variant: base, extra-tools, web, lang, lang-full, mirror, "
+    "env-user, env-system, env-off."
+)
+
+
 @model_app.command("eval")
 def eval_cmd(
     ctx: typer.Context,
     model_id: Annotated[str | None, typer.Argument(metavar="[ID]", help="Default: active.")] = None,
     variant: Annotated[
         str,
-        typer.Option("--variant", help="Harness variant: base, extra-tools, lang, mirror, env-*."),
+        typer.Option("--variant", help=VARIANT_HELP),
     ] = ("base"),
     save: Annotated[bool, typer.Option("--save", help="Store the report for comparisons.")] = False,
     compare_to: Annotated[

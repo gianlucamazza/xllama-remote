@@ -10,11 +10,11 @@ The console app owns models, sampling, and process lifetime. A remote CLI should
 
 ## Principles
 
-1. **Thin client.** `xlr` sends HTTP and prints responses. It does not load GGUF or ONNX weights, does not sample tokens, and does not vendor xllama internals.
+1. **No inference here.** `xlr` does not load GGUF or ONNX weights, does not sample tokens, and does not vendor xllama internals. What it runs locally is the agent side: the model's tool calls, under a permission engine and a sandbox, with your consent. The same client also talks to any OpenAI-compatible server, so the harness can be measured and used beyond the console.
 2. **Follow the xllama API contract.** Endpoints, status codes, SSE framing, and version differences come from `docs/api-endpoint.md` in xllama. This client does not invent a parallel protocol.
 3. **Safe by default.** No console address is baked into the source. The API has no authentication, so `xlr` never pretends it does. The default posture is “you must point at a URL you control on a trusted network.”
 4. **Clear failure.** Connection refused means the app is not in the foreground or the LAN API is off. 503 means the single inference slot is busy. 404 means that model is not on the console.
 
 ## What this is not
 
-Not a hosted service. Not a public inbound proxy. Not a replacement for the on-console UI. Not an inference engine.
+Not a hosted service. Not a public inbound proxy. Not a replacement for the on-console UI. Not an inference engine. Not an autonomous agent: tools act only in folders you trust, and anything beyond reading asks first.

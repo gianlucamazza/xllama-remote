@@ -170,3 +170,11 @@ def test_web_cases_and_variant_offer_the_web_tools() -> None:
     assert {"web_search", "web_fetch"} <= set(web.results[0].offered)
     sent = json.loads(route.calls[-1].request.content)
     assert len(sent["tools"]) == 6  # read (4) + web (2): exactly max_tools
+
+
+def test_variant_help_names_every_variant() -> None:
+    from xllama_remote.cli.model import VARIANT_HELP
+    from xllama_remote.harness.evals import VARIANTS
+
+    listed = {v.strip(" .") for v in VARIANT_HELP.split(":", 1)[1].split(",")}
+    assert listed == set(VARIANTS)

@@ -1,45 +1,60 @@
 # Architecture
 
-`xllama-remote` is a Python package with a console script `xlr`. Inference stays on the console; this process is an HTTP client **and** a client-side agent harness. xllama proposes tool calls but never executes them (xllama ADR 0004/0005); `xlr` executes them on the PC, only after its permission engine allows them.
+`xllama-remote` is a Python package with a console script `xlr`. Inference stays on the backend (the xllama console, or any OpenAI-compatible server); this process is an HTTP client **and** a client-side agent harness. xllama proposes tool calls but never executes them (xllama ADR 0004/0005); `xlr` executes them on the PC, only after its permission engine allows them.
 
 ## Layers
 
 ```mermaid
 flowchart TB
-  CLI["cli/ (typer): one-shot commands, repl, doctor"] --> Agent["agent: tool loop + guards"]
+  CLI["cli/ (typer): commands, wiring"] --> UI["ui/: repl, doctor, render, output"]
+  CLI --> Turn["turn: one way to build a request"]
+  UI --> Turn
+  Turn --> Agent["agent: tool loop + guards"]
   CLI --> Sessions["sessions: JSONL store"]
-  Agent --> Tools["tools/: registry + builtins"]
+  CLI --> Trust["trust: folders tools may act in"]
+  Agent --> Tools["tools/ + web/: registry, builtins, web_search / web_fetch"]
+  Agent --> MCP["mcp: tools from MCP servers"]
   Agent --> Perm["permissions: deny > path > protected > ask/allow"]
+  Perm --> Sandbox["sandbox: bubblewrap for run_shell"]
   Agent --> Hooks["hooks: pre_tool / post_tool"]
   Agent --> Context["context: token budget + compaction"]
-  CLI --> Context
   Agent --> Client["client: typed HTTP, busy retry, stream integrity"]
-  CLI --> Client
-  Client --> LAN["xllama LAN API (console, foreground, opt-in)"]
+  Client --> LAN["backend: xllama LAN API or OpenAI-compatible"]
 ```
 
 Code is split by layer under `src/xllama_remote/`; lower layers never import upper ones (`api` ← `harness` ← `ui` ← `cli`).
 
 | Package / module | Role |
 | --- | --- |
-| `api/config` | Resolve base URL and profile; `[agent]` and `[[hooks]]` tables |
-| `api/catalog` | `n_ctx`, display name and tool capability per model id (the API exposes only ids) |
-| `api/discovery` | `xlr discover`: TCP connect + `/health` over a private range (this network via the Linux netmask, capped to a /24), xllama replies only |
+| `api/config` | Resolve base URL, profile, backend, API key and language; `[agent]`, `[trust]` and `[[hooks]]` tables |
+| `api/backend` | What the server can do: `/health` capabilities on xllama, a per-backend table otherwise |
+| `api/catalog` | xllama catalogue: `n_ctx`, display name and tool capability per model id, for servers that report less |
+| `api/discovery` | `xlr discover`: TCP connect + `/health` over a private range (this network via the Linux netmask when it has ≤1024 addresses, else the /24 around this machine), xllama replies only |
 | `api/errors` | Typed errors, each with a stable exit code |
 | `api/sse` | `data:` frames with `[DONE]` tracking; NDJSON for `/api/pull` |
 | `api/client` | Every LAN API endpoint; 503 retry; truncation detection; tool-call parsing |
+| `harness/turn` | Builds every request (profile, tools, system prompt, environment) for the REPL, `xlr run` and the evals |
+| `harness/models` | `ModelProfile`: per-field resolution (override → backend → models.dev → catalogue → default); reply and request budgets |
+| `harness/environment` | The `<environment_context>` block, built fresh each request |
+| `harness/language` | The configured reply language and its system-prompt line |
+| `harness/reasoning` | Inline `<think>` blocks from thinking models |
 | `harness/context` | Token estimate (chars/3) and the compaction ladder |
 | `harness/compaction` | `/compact`: the model summarizes older turns into one message |
 | `harness/sessions` | Append-only JSONL conversations under the platform data dir |
 | `harness/permissions` | Decides each tool call; enforced in code, never in the prompt |
-| `harness/tools/` | `read_file`, `list_dir`, `grep`, `write_file`, `edit_file`, `run_shell`; profiles |
+| `harness/tools/` | `read_file`, `list_dir`, `grep`, `write_file`, `edit_file`, `run_shell`, `get_current_time`; profiles |
+| `harness/tool_retrieval` | Trims a tool set larger than `max_tools` per turn (BM25) |
+| `harness/bm25` | The BM25 scorer shared by tool retrieval and web passages |
+| `harness/trust` | Workspace trust: which folders tools may act in |
 | `harness/sandbox` | bubblewrap confinement for `run_shell` (Linux): system dirs read-only, no sockets, no network, writes only in cwd |
 | `harness/hooks` | User shell commands around tool calls; exit 2 blocks |
 | `harness/web/` | `web_search` (SearXNG / Brave providers) and `web_fetch`: pinned public-only GET, trafilatura extraction, BM25 passages, URL provenance |
 | `harness/mcp` | MCP client (official SDK, optional extra): servers from `[mcp.servers.*]`, tools in the same registry |
 | `harness/agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |
+| `harness/evals/` | `xlr model eval`: the case suite, variants, reports and comparisons |
 | `ui/repl` | Multi-turn chat with slash commands and an agent mode |
 | `ui/doctor` | Config → TCP → `/health` → `/v1/models` → one-token chat |
+| `ui/render` | Streamed replies and agent events for humans and scripts (`-o`) |
 | `ui/output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |
 | `cli/` | Thin typer layer: argument parsing and wiring only |
 
@@ -53,7 +68,7 @@ Tests mirror the layers: `tests/api`, `tests/harness`, `tests/cli`, plus `tests/
 - Streams: `chat.completion.chunk` events, a final chunk with `finish_reason` and `usage`, then `data: [DONE]`. No `[DONE]` → `StreamTruncatedError` (exit 5) with the partial text kept. A mid-stream `{"error":…}` event raises.
 - The parser is chosen by Content-Type: 1.7.0.0 answers a streamed tool proposal with one JSON completion; 1.8.0.0 with SSE after parsing, including indexed `delta.tool_calls[]`.
 - Errors: OpenAI routes `{"error":{"message","type","code"?,"param"?}}`, Ollama routes `{"error":"…"}`. `404 is not on this console` → missing model; any other 404 → wrong base URL or older server. `context_length_exceeded` → `ContextLengthError(param)`.
-- No version endpoint exists, so capabilities are detected by behaviour.
+- Capabilities come from `/health` `capabilities` and `/v1/models` metadata (`n_ctx`) when the server reports them (xllama #572), otherwise from the per-backend table and the catalogue. There is no version field yet.
 
 ## Agent loop
 
@@ -91,13 +106,19 @@ The ladder loses whatever it drops. `/compact` in the REPL (`harness/compaction.
 
 ## Permission model
 
-MCP tools (risk `mcp`) skip the path rules, because their server decides what they touch. `deny` patterns match `server.tool`; a call runs without asking only when its server lists it in `allow` (or with `--yolo`), otherwise it asks, and without a terminal it is denied.
-
-Web tools (risk `web`) are offered by `get_tools(profile, web=True)`, which adds them to the `WEB_JOINS` profiles (`read`, `edit`, `shell`) when `[web]` is configured and `in_profiles` is not false; `web` and `all` always list them, and `web_search` is dropped without a provider. They skip the path rules too. `web_search` asks unless `allow_search` (or `--yolo`). `web_fetch` runs without asking when the URL is in the session's `UrlLedger` (URLs from user messages and from `web_search`/`web_fetch` results; the model's own text, `/compact` summaries and other tool results, which echo the model's arguments, never count) and its host matches `allow_domains`; otherwise it asks, noting a URL the conversation never showed. `deny` matches `web_fetch:<host>` and `web_search:<query>`. What a fetch can reach is enforced in `harness/web/fetch.py` in every mode: public addresses only, the connection pinned to the checked address (name in `Host` and SNI), redirects re-checked (address, `deny`, and `Permissions.check_redirect`: a hop to another host outside `allow_domains` asks), a 45 s total deadline, no brotli/zstd, text types, `max_bytes`, robots.txt for URLs the model found. The page becomes markdown (trafilatura), is split into ~400-character passages and ranked with the BM25 scorer shared with tool retrieval (`harness/bm25.py`), and the best ones go back in page order within `TOOL_OUTPUT_LIMIT`. There is deliberately no summarising model call: on LFM2.5-1.2B summaries invented details, and the console has one inference slot.
-
-Order for built-in tools: `deny` patterns (any mode) → path must resolve inside `--cwd` (symlinks resolved) → protected paths (`.git`, `.ssh`, `.aws`, `.gnupg`, `.env`, `.netrc`) never written; secret stores never read → reads allowed → writes ask (or `--accept-edits`) → shell asks unless it matches `allow_shell` without shell metacharacters (or `--yolo`). Without an interactive terminal, anything that would ask is denied.
+Order for built-in tools: `deny` patterns (any mode) → path must resolve inside `--cwd` (symlinks resolved) → xlr's own config and data directories never read or written → protected paths (`.git`, `.ssh`, `.aws`, `.gnupg`, `.env*`, `.netrc`, `.xlr`, `.direnv`) never written; secret stores (`.ssh`, `.aws`, `.gnupg`, `.env*`, `.netrc`) never read → reads allowed → writes ask (or `--accept-edits`) → shell asks unless it matches `allow_shell` without shell metacharacters (or `--yolo`). Without an interactive terminal, anything that would ask is denied.
 
 The permission engine decides whether a command runs; the sandbox (`harness/sandbox.py`, `[agent] sandbox = auto|bwrap|off`) limits what it reaches once it does. On Linux, `run_shell` runs under bubblewrap with a Flatpak-style allowlist. The system directories (`SYSTEM_DIRS`) are read-only binds, and `/bin`-style symlinks are recreated. `/tmp`, `/var/tmp`, `/run` and home are tmpfs, because a read-only bind does not stop `connect()` on a Unix socket and Docker's socket means root. cwd is bound read-write, `sandbox_read` paths read-only. Protected entries in cwd are read-only and secret stores masked; for a symlink, the mask goes on its target, because bwrap cannot mount onto a symlink. The process runs with `--unshare-all` (no network), `--die-with-parent`, `--new-session`, and `--clearenv` with a short allowlist. A cwd that is `/` or contains home is refused, and so is one past `WALK_LIMIT` entries: cwd is searched before every command, because a command can add entries there, while `sandbox_read` paths (read-only inside, checked against home and secret-store names at config load) are searched once per process. `auto` probes once per process and falls back with a notice; `bwrap` makes `run_shell` fail instead.
+
+### MCP tools
+
+MCP tools (risk `mcp`) skip the path rules, because their server decides what they touch. `deny` patterns match `server.tool`; a call runs without asking only when its server lists it in `allow` (or with `--yolo`), otherwise it asks, and without a terminal it is denied.
+
+### Web tools
+
+Web tools (risk `web`) are offered by `get_tools(profile, web=True)`, which adds them to the `WEB_JOINS` profiles (`read`, `edit`, `shell`) when `[web]` is configured and `in_profiles` is not false; `web` and `all` always list them, and `web_search` is dropped without a provider. They skip the path rules too. `web_search` asks unless `allow_search` (or `--yolo`). `web_fetch` runs without asking when the URL is in the session's `UrlLedger` (URLs from user messages and from `web_search`/`web_fetch` results; the model's own text, `/compact` summaries and other tool results, which echo the model's arguments, never count) and its host matches `allow_domains`; otherwise it asks, noting a URL the conversation never showed. `deny` matches `web_fetch:<host>` and `web_search:<query>`.
+
+What a fetch can reach is enforced in `harness/web/fetch.py` in every mode: public addresses only, the connection pinned to the checked address (name in `Host` and SNI), redirects re-checked (address, `deny`, and `Permissions.check_redirect`: a hop to another host outside `allow_domains` asks), a 45 s total deadline, no brotli/zstd, text types, `max_bytes`, robots.txt for URLs the model found. The page becomes markdown (trafilatura), is split into ~400-character passages and ranked with the BM25 scorer shared with tool retrieval (`harness/bm25.py`), and the best ones go back in page order within `TOOL_OUTPUT_LIMIT`. There is deliberately no summarising model call: on LFM2.5-1.2B summaries invented details, and the console has one inference slot.
 
 ## Exit codes
 
@@ -106,3 +127,5 @@ The permission engine decides whether a command runs; the sandbox (`harness/sand
 ## Out of scope
 
 Inference, model conversion, MSIX packaging, the on-console UI, Ollama `/api/chat` (xllama does not implement it), exposing the console port publicly, and a baked-in console address.
+
+What is done and what comes next: [`ROADMAP.md`](ROADMAP.md). Threat model: [`SECURITY.md`](../SECURITY.md).

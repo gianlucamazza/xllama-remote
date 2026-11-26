@@ -331,3 +331,20 @@ def test_pull_fixes_case_and_reports_catalogue_404(runner: CliRunner, configured
     assert "bundled catalogue" in text and "base URL" not in text
     r = runner.invoke(app, ["model", "pull", "lfm25-35m"])
     assert "Did you mean: lfm25-350m" in cli_output(r)
+
+
+def test_every_command_help_renders(runner: CliRunner) -> None:
+    """Rich markup in a help string (e.g. ``[/v1]``) crashes --help."""
+    import click
+    import typer.main
+
+    def walk(cmd: click.Command, path: list[str]) -> list[list[str]]:
+        found = [path]
+        if isinstance(cmd, click.Group):
+            for name, sub in cmd.commands.items():
+                found += walk(sub, [*path, name])
+        return found
+
+    for path in walk(typer.main.get_command(app), []):
+        result = runner.invoke(app, [*path, "--help"])
+        assert result.exit_code == 0, (path, result.output)

@@ -20,9 +20,13 @@ body:
     attributes:
       label: Command
       options:
+        - xlr (REPL)
+        - xlr run
+        - xlr model (ls / show / pull / eval)
         - xlr config
-        - xlr models
-        - xlr chat
+        - xlr doctor
+        - xlr discover
+        - xlr mcp ls
         - other / install / CI
     validations:
       required: true

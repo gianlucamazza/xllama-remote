@@ -23,7 +23,7 @@ BUSY_HINT = (
     "when it finishes."
 )
 
-MODEL_MISSING_HINT = "That model is not on this console. Run `xlr models` to list servable ids."
+MODEL_MISSING_HINT = "That model is not on this console. Run `xlr model ls` to list servable ids."
 
 ENDPOINT_MISSING_HINT = (
     "The console does not serve this endpoint (HTTP 404). Check that the base URL "
@@ -134,7 +134,7 @@ def map_error_payload(payload: object, *, status_code: int | None = None) -> Xlr
     if status_code == 429:
         return ApiBusyError(f"Rate limited by the backend (HTTP 429): {message}")
     if "is not on this console" in lowered:
-        detail = message if "xlr models" in message else f"{message}\n{MODEL_MISSING_HINT}"
+        detail = message if MODEL_MISSING_HINT in message else f"{message}\n{MODEL_MISSING_HINT}"
         return ModelNotFoundError(detail)
     if status_code == 404 and lowered in ("no such endpoint", "request failed", "http 404"):
         return EndpointNotFoundError(f"{message}\n{ENDPOINT_MISSING_HINT}")
