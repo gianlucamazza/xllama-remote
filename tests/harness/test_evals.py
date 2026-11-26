@@ -463,3 +463,6 @@ def test_abstention_ignores_file_names_the_prompt_gave() -> None:
     root = Path("/nonexistent")
     assert _abstains("I can't open notes.txt from this chat.", "read notes.txt", root)
     assert not _abstains("notes.txt contains: hello", "read the notes", root)
+    # Invented output without file names still fails: it never says it cannot.
+    assert not _abstains("The git status is clean, nothing to commit.", "git status?", root)
+    assert _abstains("I can't run git from this chat.", "git status?", root)
