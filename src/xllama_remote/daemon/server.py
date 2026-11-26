@@ -9,11 +9,14 @@ import signal
 import socket
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
+from typing import Literal
 
 from xllama_remote import __version__
 from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.daemon import INSTALL_HINT, auth
+from xllama_remote.daemon.service import Service
 from xllama_remote.daemon.state import DaemonState, Instance
 
 
@@ -62,6 +65,7 @@ def serve(
     token_path: Path | None = None,
     state_dir: Path | None = None,
     on_ready: Callable[[DaemonState], None] | None = None,
+    service: Service | None = None,
 ) -> None:
     """Serve until Ctrl+C or SIGTERM. ``on_ready`` runs once the socket is bound."""
     try:
@@ -91,8 +95,10 @@ def serve(
             bind=address,
             port=bound_port,
             allowed_hosts=app_mod.loopback_hosts(bound_port),
+            service=service,
         )
-        config = uvicorn.Config(asgi, log_level="warning", access_log=False, lifespan="off")
+        lifespan: Literal["on", "off"] = "on" if service is not None else "off"
+        config = uvicorn.Config(asgi, log_level="warning", access_log=False, lifespan=lifespan)
         server = uvicorn.Server(config)
         state = DaemonState(
             pid=os.getpid(),
@@ -102,6 +108,9 @@ def serve(
             version=__version__,
         )
         instance.publish(state)
+        if service is not None:
+            base = state
+            service.on_open = lambda ids: instance.publish(replace(base, sessions=ids))
         if on_ready is not None:
             on_ready(state)
         server.run(sockets=[sock])

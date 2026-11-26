@@ -3,15 +3,32 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import ExitStack
+from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from xllama_remote.api import config as cfgmod
+from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import ConfigError, XlrError
-from xllama_remote.cli.common import JsonOpt, fail
+from xllama_remote.cli.common import (
+    JsonOpt,
+    State,
+    fail,
+    make_agent,
+    mode_for,
+    new_mcp_hub,
+    state,
+)
 from xllama_remote.daemon import DEFAULT_PORT, auth
 from xllama_remote.daemon import state as state_mod
+from xllama_remote.daemon.service import OpenRuntime, Service
+from xllama_remote.harness import trust as trust_mod
+from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.runtime import ConversationState, SessionRuntime
+from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.ui import output
 
 daemon_app = typer.Typer(
@@ -30,8 +47,57 @@ def _port() -> int:
     return raw
 
 
+def _open_runtime(st: State, client: XllamaClient) -> OpenRuntime:
+    """How the daemon opens a saved session: the REPL's model and profile
+    rules, the session's own folder and tool profile, its own MCP hub, and no
+    approver (a tool that needs asking is denied until #42 routes the prompt)."""
+
+    def open_runtime(
+        session: Session,
+    ) -> tuple[SessionRuntime[ConversationState], Callable[[], None]]:
+        tools = session.tools or "none"
+        cwd = Path(session.cwd) if session.cwd else None
+        model = st.pick_model(client, None, session_model=session.model)
+        prof = st.model_profile(client, model)
+        stack = ExitStack()
+        hub = None
+        if tools != "none" and cwd is not None:
+            hub = stack.enter_context(new_mcp_hub(tools, cwd))
+
+        def factory(s: ConversationState) -> Agent:
+            assert cwd is not None  # tool sessions always have one (Service.create)
+            agent = make_agent(
+                client,
+                model=s.model,
+                tools=s.tools,
+                cwd=cwd,
+                mode=mode_for(False, False),
+                profile=st.model_profile(client, s.model),
+                max_tokens=s.max_tokens,
+                extra_tools=hub.tools if hub is not None else [],
+            )
+            agent.permissions.ask = None  # never the daemon's own terminal
+            return agent
+
+        state = ConversationState(model=model, tools=tools, cwd=cwd, language=st.cfg().language)
+        runtime = SessionRuntime(client, state, session=session, agent_factory=factory)
+        runtime.apply_profile(prof)
+        runtime.profile_for = lambda m: st.model_profile(client, m)
+        runtime.list_models = lambda: st.models_or_empty(client, refresh=True)
+        runtime.backend_kind = st.backend(client)
+        try:
+            session.set_model(model)  # the header holds the model actually used
+        except XlrError:
+            stack.close()
+            raise
+        return runtime, stack.close
+
+    return open_runtime
+
+
 @daemon_app.command("start")
 def start_cmd(
+    ctx: typer.Context,
     host: Annotated[
         str, typer.Option("--host", help="Loopback address to bind (127.0.0.1 or ::1).")
     ] = "127.0.0.1",
@@ -41,7 +107,7 @@ def start_cmd(
     ] = None,
 ) -> None:
     """Run the daemon in the foreground until Ctrl+C."""
-    from xllama_remote.daemon.server import serve
+    from xllama_remote.daemon.server import loopback_address, serve
 
     def ready(state: state_mod.DaemonState) -> None:
         output.err().print(
@@ -50,8 +116,16 @@ def start_cmd(
             highlight=False,
         )
 
+    st = state(ctx)
     try:
-        serve(host, _port() if port is None else port, on_ready=ready)
+        loopback_address(host)  # before the config: a LAN bind is refused either way
+        with st.client() as client:
+            service = Service(
+                SessionStore(),
+                _open_runtime(st, client),
+                trusted=lambda path: trust_mod.is_trusted(path, cfgmod.trusted_dirs()),
+            )
+            serve(host, _port() if port is None else port, on_ready=ready, service=service)
     except XlrError as exc:
         fail(exc)
     except KeyboardInterrupt:

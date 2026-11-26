@@ -97,6 +97,10 @@ class Session:
     model: str | None = None
     created: float = field(default_factory=time.time)
     messages: list[Message] = field(default_factory=list)
+    # Where the conversation's tools run and with which profile (ADR 0001).
+    # Written by the daemon; None in sessions the REPL created.
+    cwd: str | None = None
+    tools: str | None = None
     # Header keys this version does not use, kept on rewrite so a newer
     # version's fields (e.g. a session's working directory) survive.
     extra: dict[str, Any] = field(default_factory=dict)
@@ -170,6 +174,10 @@ class Session:
             "model": self.model,
             "created": self.created,
         }
+        if self.cwd is not None:
+            header["cwd"] = self.cwd
+        if self.tools is not None:
+            header["tools"] = self.tools
         records: list[dict[str, Any]] = [header]
         records.extend({"type": "message", "message": message} for message in messages)
         data = (
@@ -215,13 +223,15 @@ class SessionStore:
             raise XlrError(f"Invalid session id {session_id!r}.")
         return self.root / f"{session_id}.jsonl"
 
-    def create(self, model: str | None = None) -> Session:
+    def create(
+        self, model: str | None = None, *, cwd: str | None = None, tools: str | None = None
+    ) -> Session:
         try:
             self.root.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise XlrError(f"Cannot create session directory: {exc}") from exc
         session_id = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3)
-        session = Session(session_id, self._path(session_id), model=model)
+        session = Session(session_id, self._path(session_id), model=model, cwd=cwd, tools=tools)
         session.rewrite([])
         return session
 
@@ -256,7 +266,10 @@ class SessionStore:
             if record.get("type") == "session":
                 session.model = record.get("model")
                 session.created = float(record.get("created") or session.created)
-                known = ("type", "id", "model", "created")
+                cwd, tools = record.get("cwd"), record.get("tools")
+                session.cwd = cwd if isinstance(cwd, str) else None
+                session.tools = tools if isinstance(tools, str) else None
+                known = ("type", "id", "model", "created", "cwd", "tools")
                 session.extra = {k: v for k, v in record.items() if k not in known}
             elif record.get("type") == "message" and isinstance(record.get("message"), dict):
                 session.messages.append(record["message"])

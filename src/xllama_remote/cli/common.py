@@ -150,10 +150,10 @@ class State:
                     highlight=False,
                 )
                 continue
-            fail(ConfigError(f"{verdict.note}."))
+            raise ConfigError(f"{verdict.note}.")
         chosen = model_choice.default_model(listed)
         if chosen is None:
-            fail(ConfigError("No model to use: pass -m ID (see `xlr model ls`)."))
+            raise ConfigError("No model to use: pass -m ID (see `xlr model ls`).")
         return chosen
 
     def model_profile(self, client: XllamaClient, model_id: str | None) -> ModelProfile:
@@ -277,21 +277,27 @@ def mcp_servers() -> list[mcp_mod.ServerSpec]:
         fail(exc)
 
 
-@contextmanager
-def mcp_hub(tools: str, cwd: Path) -> Iterator[mcp_mod.McpHub]:
-    """Connections to the enabled MCP servers, for one run or REPL session.
-
-    Nothing starts with ``-t none`` or when no server is enabled."""
-    specs = mcp_servers() if tools != "none" else []
-    reserved = {t.name for t in get_tools("all")}
-    hub = mcp_mod.McpHub(
+def new_mcp_hub(tools: str, cwd: Path) -> mcp_mod.McpHub:
+    """The (not yet started) hub for the enabled MCP servers; raises XlrError
+    on a bad ``[mcp]`` table. Nothing starts with ``-t none`` or no server."""
+    specs = mcp_mod.parse_servers(cfgmod.section("mcp")) if tools != "none" else []
+    return mcp_mod.McpHub(
         specs,
         cwd=cwd.resolve(),
-        reserved=reserved,
+        reserved={t.name for t in get_tools("all")},
         on_warning=lambda m: output.err().print(
             Text.assemble(("warning: ", "yellow"), output.literal(m))
         ),
     )
+
+
+@contextmanager
+def mcp_hub(tools: str, cwd: Path) -> Iterator[mcp_mod.McpHub]:
+    """Connections to the enabled MCP servers, for one run or REPL session."""
+    try:
+        hub = new_mcp_hub(tools, cwd)
+    except XlrError as exc:
+        fail(exc)
     try:
         with hub:
             yield hub

@@ -18,7 +18,8 @@ from typing import Any, Generic, TypeVar
 from xllama_remote.api.client import ModelInfo, RequestProgress, StreamEvent, XllamaClient
 from xllama_remote.api.errors import XlrError
 from xllama_remote.harness import model_choice
-from xllama_remote.harness.agent import Agent, AgentResult
+from xllama_remote.harness.agent import Agent, AgentEvent, AgentResult
+from xllama_remote.harness.cancel import CancelToken
 from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
 from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
 from xllama_remote.harness.model_choice import ModelChoice
@@ -285,12 +286,18 @@ class SessionRuntime(Generic[S]):
         on_delta: Callable[[StreamEvent], None] | None = None,
         on_stream_rejected: Callable[[], None] | None = None,
         on_answer: Callable[[str], None] | None = None,
+        on_event: Callable[[AgentEvent], None] | None = None,
+        cancel: CancelToken | None = None,
     ) -> AgentResult:
         """One agent turn. ``on_answer`` sees the final text before it is saved,
-        so it is shown even if saving fails."""
+        so it is shown even if saving fails. A ``cancel`` raises TurnCancelled
+        and saves nothing."""
         st = self.state
         self.check_current()
         agent = self.agent_factory(st)
+        agent.cancel = cancel
+        if on_event is not None:
+            agent.on_event = on_event
         if self.approve is not None:
             agent.permissions.approve = self.approve
         if on_progress is not None:
@@ -301,6 +308,8 @@ class SessionRuntime(Generic[S]):
             agent.on_stream_rejected = on_stream_rejected
         agent.tools = offered_tools(agent.tools, line, max_tools=st.max_tools)
         result = agent.run(line, history=st.history, language=st.language)
+        if cancel is not None:
+            cancel.check()  # the answer arrived, but the caller no longer wants it
         if on_answer is not None:
             on_answer(result.final)
         model = result.model or st.model
@@ -318,6 +327,7 @@ class SessionRuntime(Generic[S]):
         on_event: Callable[[StreamEvent], None] | None = None,
         on_progress: Callable[[RequestProgress], None] | None = None,
         on_end: Callable[[bool], None] | None = None,
+        cancel: CancelToken | None = None,
     ) -> ChatReply:
         """One plain-chat turn, streamed. ``on_event`` gets each piece with text
         or reasoning; ``on_end(complete)`` runs when the stream ends, also on an
@@ -341,6 +351,7 @@ class SessionRuntime(Generic[S]):
                 max_tokens=budget,
                 temperature=st.temperature,
                 on_progress=on_progress,
+                check=cancel.check if cancel is not None else None,
             )
             with closing(stream) as events:
                 for event in events:
@@ -356,6 +367,8 @@ class SessionRuntime(Generic[S]):
             pieces += [t for thinking, t in splitter.flush() if not thinking]
             if on_end is not None:
                 on_end(complete)
+        if cancel is not None:
+            cancel.check()
         text = "".join(pieces).strip()
         reply = {"role": "assistant", "content": text}
         self._save([*added, reply], model)
