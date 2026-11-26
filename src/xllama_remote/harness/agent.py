@@ -67,7 +67,11 @@ SYSTEM_PROMPT = (
     "commands; otherwise just answer. Never claim you looked at files unless a tool "
     "returned them."
 )
-CHAT_PROMPT = "You are xlr, a helpful assistant."
+CHAT_PROMPT = (
+    "You are xlr, a helpful assistant. No tools are available in this chat: you cannot "
+    "read files, list folders, browse the web or run commands. If asked to, say that tools "
+    "are off here and never invent their output."
+)
 
 
 def chat_system(
@@ -243,17 +247,14 @@ class Agent:
         """Run one task. ``history`` is not modified; ``result.messages`` is the
         full transcript and ``result.new_messages`` what this run added (to
         persist), so a failure mid-run leaves the caller's history intact."""
-        base = list(history or [])
+        # The system message is rebuilt each run (cwd, language and tools may
+        # change) and never persisted: one saved mid-history by an older
+        # version, or after plain-chat turns, would sit between user turns.
+        base = [m for m in history or [] if m.get("role") != "system"]
         added: list[Message] = []
         # One block per task, stored with it (see harness/environment.py).
         env = environment.block(self.permissions.cwd)
-        system = self.system_message(language, env)
-        if base and base[0].get("role") == "system":
-            base[0] = system  # refreshed each run: cwd and language may change
-        else:
-            added.append(system)
-            base.insert(0, system)
-        messages = base
+        messages = [self.system_message(language, env), *base]
 
         def push(message: Message) -> None:
             messages.append(message)

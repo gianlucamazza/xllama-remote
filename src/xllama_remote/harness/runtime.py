@@ -306,7 +306,7 @@ class SessionRuntime(Generic[S]):
             agent.on_delta = on_delta
         if on_stream_rejected is not None:
             agent.on_stream_rejected = on_stream_rejected
-        agent.tools = offered_tools(agent.tools, line, max_tools=st.max_tools)
+        agent.tools = offered_tools(agent.tools, line, max_tools=st.max_tools, history=st.history)
         result = agent.run(line, history=st.history, language=st.language)
         if cancel is not None:
             cancel.check()  # the answer arrived, but the caller no longer wants it
@@ -314,7 +314,7 @@ class SessionRuntime(Generic[S]):
             on_answer(result.final)
         model = result.model or st.model
         self._save(result.new_messages, model)
-        st.history = result.messages
+        st.history = [*st.history, *result.new_messages]  # as saved: no system message
         if result.stopped == "done":
             self.last_usage = model, result.usage
         self.note_context(result.last_usage if result.stopped == "done" else None)

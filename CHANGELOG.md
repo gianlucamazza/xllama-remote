@@ -100,6 +100,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 
 ### Fixed
 
+- Plain chat (`-t none`, or an untrusted folder such as home) tells the model that no tools are available, so it no longer claims it can read files or invents a folder listing; the REPL says so at startup too. The agent's system message is rebuilt every run and no longer saved in the session (a first agent turn after chat turns used to store it mid-history). Tool retrieval also uses the previous user request, so a follow-up such as "riprova" finds the tools the request before it needed; the evals do the same and gain follow-up cases.
 - **Reasoning models:**
   - they could spend the whole reply on thinking and answer nothing (lfm25-8b-a1b on the console: 656 prompt tokens, 512 generated inside `<think>`, n_ctx 2048). Their reply budget (`reply_budget`/`request_budget`) is now what the fitted prompt leaves in `n_ctx`, on the agent, chat, REPL and eval paths. Live, the replies used 751 and 767 tokens, and both answered;
   - an empty reply cut at `max_tokens` now says so;

@@ -367,16 +367,21 @@ def _one(
     pool = get_tools(case.profile, web=bool(case.web_tools or variant.get("web")))
     if case.extra_tools or variant.get("extra"):
         pool += EXTRA
+    history = _history(case, root, stored_env=bool(variant.get("history_env")))
     tools = (
         []
         if case.mode == "chat"
-        else offered_tools(pool, case.prompt, max_tools=prof.max_tools if prof is not None else 6)
+        else offered_tools(
+            pool,
+            case.prompt,
+            max_tools=prof.max_tools if prof is not None else 6,
+            history=history,
+        )
     )
     offered = [t.name for t in tools]
     wanted = [name for name in case.expect if name]
     language = case.lang if variant["explicit_language"] else None
     placement = variant["environment"]
-    history = _history(case, root, stored_env=bool(variant.get("history_env")))
     try:
         if tools:
             agent = Agent(

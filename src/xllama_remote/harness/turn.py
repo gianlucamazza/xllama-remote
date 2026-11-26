@@ -29,9 +29,24 @@ from xllama_remote.harness.tools import Tool
 Message = dict[str, Any]
 
 
-def offered_tools(profile: list[Tool], text: str, *, max_tools: int) -> list[Tool]:
+def retrieval_query(text: str, history: list[Message] | None = None) -> str:
+    """What tools are retrieved by: the previous user request, then ``text``.
+
+    The conversational-search baseline (current utterance plus the one before):
+    a follow-up such as "riprova" or "now for Milan" names no task of its own."""
+    for message in reversed(history or []):
+        content = message.get("content")
+        if message.get("role") == "user" and isinstance(content, str):
+            if not environment.is_block(message):
+                return f"{content}\n{text}"
+    return text
+
+
+def offered_tools(
+    profile: list[Tool], text: str, *, max_tools: int, history: list[Message] | None = None
+) -> list[Tool]:
     """The tools sent with this turn."""
-    return select(profile, text, max_tools)
+    return select(profile, retrieval_query(text, history), max_tools)
 
 
 def chat_turn(

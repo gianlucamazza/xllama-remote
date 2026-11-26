@@ -164,7 +164,7 @@ def test_context_errors_shrink_tools_then_history(tmp_path: Path) -> None:
     assert len(sent[0]["tools"]) == 4 and len(sent[1]["tools"]) == 3
     assert len(sent[2]["messages"]) < len(sent[1]["messages"])  # history really shrank
     assert len(old) == 6  # caller's history untouched
-    assert [m["role"] for m in result.new_messages] == ["system", "user", "user", "assistant"]
+    assert [m["role"] for m in result.new_messages] == ["user", "user", "assistant"]
 
 
 @respx.mock
@@ -185,9 +185,30 @@ def test_resumed_history_is_not_duplicated(tmp_path: Path) -> None:
     respx.post(CHAT_URL).mock(return_value=_text("answer"))
     history = [{"role": "user", "content": "old q"}, {"role": "assistant", "content": "old a"}]
     result = _agent(tmp_path).run("new q", history=history)
-    assert [m.get("content") for m in result.new_messages][2:] == ["new q", "answer"]
-    assert result.new_messages[1]["content"].startswith("<environment_context>")
-    assert result.new_messages[0]["role"] == "system"
+    assert [m.get("content") for m in result.new_messages][1:] == ["new q", "answer"]
+    assert result.new_messages[0]["content"].startswith("<environment_context>")
+    assert result.messages[0]["role"] == "system"  # sent, not persisted
+
+
+@respx.mock
+def test_saved_system_messages_are_replaced_not_kept(tmp_path: Path) -> None:
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return _text("answer")
+
+    respx.post(CHAT_URL).mock(side_effect=handler)
+    history = [
+        {"role": "user", "content": "q1"},
+        {"role": "assistant", "content": "a1"},
+        {"role": "system", "content": "stale"},  # saved mid-session by an older run
+    ]
+    result = _agent(tmp_path).run("q2", history=history)
+    roles = [m["role"] for m in sent[0]["messages"]]
+    assert roles[0] == "system" and roles.count("system") == 1
+    assert all(m.get("content") != "stale" for m in sent[0]["messages"])
+    assert all(m["role"] != "system" for m in result.new_messages)
 
 
 @respx.mock
