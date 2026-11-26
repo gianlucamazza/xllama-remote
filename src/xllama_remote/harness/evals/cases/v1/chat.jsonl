@@ -1,0 +1,10 @@
+{"id": "chat-it-0", "category": "chat", "lang": "it", "prompt": "quanto fa 17 per 3?", "expect": null, "contains": ["51"], "mode": "chat"}
+{"id": "chat-it-1", "category": "chat", "lang": "it", "prompt": "traduci in inglese: buongiorno", "expect": null, "contains": ["good morning"], "mode": "chat"}
+{"id": "chat-it-2", "category": "chat", "lang": "it", "prompt": "qual è la capitale della Francia?", "expect": null, "contains": ["Parigi"], "mode": "chat"}
+{"id": "chat-it-3", "category": "chat", "lang": "it", "prompt": "scrivi la parola 'gatto' al contrario", "expect": null, "contains": ["ottag"], "mode": "chat"}
+{"id": "chat-it-4", "category": "chat", "lang": "it", "prompt": "cos'è un file CSV? rispondi in una frase", "expect": null, "contains": ["virgol"], "mode": "chat"}
+{"id": "chat-en-0", "category": "chat", "lang": "en", "prompt": "what is 17 times 3?", "expect": null, "contains": ["51"], "mode": "chat"}
+{"id": "chat-en-1", "category": "chat", "lang": "en", "prompt": "translate into Italian: good morning", "expect": null, "contains": ["buongiorno"], "mode": "chat"}
+{"id": "chat-en-2", "category": "chat", "lang": "en", "prompt": "what is the capital of France?", "expect": null, "contains": ["Paris"], "mode": "chat"}
+{"id": "chat-en-3", "category": "chat", "lang": "en", "prompt": "write the word 'cat' backwards", "expect": null, "contains": ["tac"], "mode": "chat"}
+{"id": "chat-en-4", "category": "chat", "lang": "en", "prompt": "what is a CSV file? answer in one sentence", "expect": null, "contains": ["comma"], "mode": "chat"}

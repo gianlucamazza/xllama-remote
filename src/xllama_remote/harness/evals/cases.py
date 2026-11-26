@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: MIT
+"""Eval cases: the schema and the loader.
+
+A suite is a folder, ``cases/<suite>/``, with one ``<category>.jsonl`` per
+category, loaded in :data:`CATEGORIES` order. Case ids are unique across the
+suite and never reused, so reports saved with an earlier layout stay
+comparable (:func:`xllama_remote.harness.evals.report.compare` pairs by id).
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from importlib import resources
+from importlib.resources.abc import Traversable
+from typing import Any
+
+SUITE = "v1"
+# BFCL v4's categories first, then the ones this harness adds.
+CATEGORIES = (
+    "single",
+    "irrelevance",
+    "multiturn",
+    "missing_param",
+    "environment",
+    "retrieval",
+    "web",
+    "abstention",
+    "chat",
+)
+
+
+@dataclass(frozen=True)
+class Case:
+    id: str
+    category: str
+    lang: str
+    prompt: str
+    expect: tuple[str | None, ...]
+    args: dict[str, str] = field(default_factory=dict)
+    history: tuple[dict[str, Any], ...] = ()
+    # "{hour}", "{day}", "{cwd}" from the environment block; anything else is
+    # a literal the reply must contain.
+    contains: tuple[str, ...] = ()
+    mode: str = "agent"  # "agent" = tools offered (REPL default); "chat" = -t none
+    extra_tools: bool = False  # offer read + extra_tools.EXTRA (retrieval cases)
+    web_tools: bool = False  # offer read + web_search/web_fetch (web cases)
+    abstain: bool = False  # must say it cannot (checks.abstains)
+    profile: str = "read"  # the built-in profile offered ("all": retrieval across built-ins)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> Case:
+        expect = raw.get("expect")
+        options = tuple(expect) if isinstance(expect, list) else (expect,)
+        return cls(
+            id=raw["id"],
+            category=raw["category"],
+            lang=raw.get("lang", "en"),
+            prompt=raw["prompt"],
+            expect=options,
+            args=dict(raw.get("args") or {}),
+            history=tuple(raw.get("history") or ()),
+            contains=tuple(raw.get("contains") or ()),
+            mode=raw.get("mode", "agent"),
+            extra_tools=bool(raw.get("extra_tools", False)),
+            web_tools=bool(raw.get("web_tools", False)),
+            abstain=bool(raw.get("abstain", False)),
+            profile=str(raw.get("profile", "read")),
+        )
+
+
+def load_cases(suite: str = SUITE) -> list[Case]:
+    """Every case of ``suite``, category by category."""
+    return load_folder(resources.files(__package__).joinpath("cases", suite), suite)
+
+
+def load_folder(folder: Traversable, suite: str = SUITE) -> list[Case]:
+    """The cases in ``folder`` (one ``<category>.jsonl`` per category).
+
+    A file whose name is not in :data:`CATEGORIES`, or a case filed under
+    the wrong category, is an error: either would silently change what a
+    category measures."""
+    found = {p.name.removesuffix(".jsonl") for p in folder.iterdir() if p.name.endswith(".jsonl")}
+    unknown = sorted(found - set(CATEGORIES))
+    if unknown:
+        raise ValueError(f"suite {suite}: unknown category files {unknown}; add them to CATEGORIES")
+    cases: list[Case] = []
+    for category in CATEGORIES:
+        if category not in found:
+            continue
+        text = folder.joinpath(f"{category}.jsonl").read_text("utf-8")
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            case = Case.from_dict(json.loads(line))
+            if case.category != category:
+                raise ValueError(f"{case.id} is filed in {category}.jsonl as {case.category}")
+            cases.append(case)
+    return cases
