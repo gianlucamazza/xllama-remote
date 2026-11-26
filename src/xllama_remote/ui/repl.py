@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,12 +18,14 @@ from typing import Any, TextIO
 
 from rich.console import Console
 
-from xllama_remote.api.client import RequestProgress, StreamEvent, XllamaClient
+from xllama_remote.api.client import ModelInfo, RequestProgress, StreamEvent, XllamaClient
 from xllama_remote.api.errors import XlrError
+from xllama_remote.harness import model_choice
 from xllama_remote.harness.agent import Agent, AgentEvent
 from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
 from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
 from xllama_remote.harness.language import NAMES, normalize
+from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.models import ModelProfile, empty_reply_note, reply_budget
 from xllama_remote.harness.reasoning import strip as strip_reasoning
 from xllama_remote.harness.sessions import Session, display_question
@@ -32,12 +34,13 @@ from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
 from xllama_remote.ui import output, render
 
 Message = dict[str, Any]
+REPLY_TOKENS = 512  # the REPL's reply budget before reply_budget() adjusts it per model
 
 COMMANDS = {
     "/help": ("", "this list"),
     "/history": (" [N]", "show the last N exchanges (default 5)"),
     "/status": ("", "show session state and last-turn token usage"),
-    "/model": (" ID", "switch model"),
+    "/model": (" [ID]", "switch model; without ID, pick from the backend's chat models"),
     "/tools": (" PROFILE", "none (plain chat), read, edit, shell, web, all (auto = all)"),
     "/compact": (" [trim]", "summarize older turns, or drop them with trim"),
     "/lang": (" CODE|auto", "reply language (it, en, es…); auto = the model mirrors you"),
@@ -63,6 +66,7 @@ class ReplState:
     n_ctx: int = 2048
     reasoning: bool = False  # the model thinks before answering (reply budget, notes)
     full_noted: bool = False  # "history no longer fits" said since the last compaction
+    temperature: float | None = None  # the model profile's; None = the backend's default
 
     @property
     def agent(self) -> bool:
@@ -113,6 +117,12 @@ class Repl:
             else None
         )
         self.profile_for: Callable[[str | None], ModelProfile] | None = None
+        # The backend's model list (re-read: the active model changes) and kind,
+        # for /model; None when the caller does not provide them (tests, scripts).
+        self.list_models: Callable[[], Sequence[ModelInfo]] | None = None
+        self.backend_kind = "openai"
+        # Bare /model in the full editor: a picker over model_choice.choices().
+        self.pick_model: Callable[[Sequence[ModelChoice]], str | None] | None = None
         self.select_tools: Callable[[str], str] | None = None
         self.on_language: Callable[[str | None], None] | None = None
         if session:
@@ -174,18 +184,11 @@ class Repl:
             self._show_history(arg)
         elif cmd == "/status" and not arg:
             self._show_status()
-        elif cmd == "/model" and arg:
-            if self.profile_for is not None:
-                try:
-                    prof = self.profile_for(arg)
-                except XlrError as exc:  # e.g. a bad [models."<id>"] override
-                    self._say(f"error: {exc} (model unchanged)", to_err=True)
-                    return None
-                st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
-                st.max_tokens = reply_budget(512, prof)
-                st.reasoning = prof.reasoning
-            st.model = arg
-            self._say(f"model: {arg}", to_err=True)
+        elif cmd == "/model":
+            if arg:
+                self.switch_model(arg)
+            else:
+                self._choose_model()
         elif cmd == "/tools" and known_profile(arg):
             st.tools = self.select_tools(arg) if self.select_tools is not None else arg
             self._say(f"tools: {st.tools}", to_err=True)
@@ -211,6 +214,82 @@ class Repl:
         else:
             self._say(f"unknown or incomplete command: {line} (try /help)", to_err=True)
         return None
+
+    def apply_profile(self, prof: ModelProfile) -> None:
+        """Context, tools, reply budget, reasoning and temperature from a profile:
+        one rule at startup and on /model."""
+        st = self.state
+        st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
+        st.max_tokens = reply_budget(REPLY_TOKENS, prof)
+        st.reasoning = prof.reasoning
+        st.temperature = prof.temperature
+
+    def switch_model(self, requested: str) -> bool:
+        """The only way the REPL changes model (``harness/model_choice`` rules).
+
+        On any problem the model stays as it was. On success every piece of
+        state that depends on the model follows it, and the session records it
+        so /clear, /compact and resume keep it."""
+        st = self.state
+        listed = self.list_models() if self.list_models is not None else None
+        verdict = model_choice.validate(requested, listed, self.backend_kind)
+        if not verdict.ok or verdict.model is None:
+            self._say(f"error: {verdict.note} (model unchanged)", to_err=True)
+            return False
+        model = verdict.model
+        prof = None
+        if self.profile_for is not None:
+            try:
+                prof = self.profile_for(model)
+            except XlrError as exc:  # e.g. a bad [models."<id>"] override
+                self._say(f"error: {exc} (model unchanged)", to_err=True)
+                return False
+        if self.session:
+            try:  # first: if the header cannot be written, nothing has changed
+                self.session.set_model(model)
+            except XlrError as exc:
+                self._say(f"error: {exc} (model unchanged)", to_err=True)
+                return False
+        previous = st.model
+        if prof is not None:
+            self.apply_profile(prof)
+        st.model = model
+        st.full_noted = False
+        self.context_reported = None  # the old model's count says nothing now
+        self._say(f"model: {model}", to_err=True)
+        if verdict.note:
+            self._say(f"note: {verdict.note}", to_err=True)
+        resident = any(m.id == model and m.active for m in listed or ())
+        if self.backend_kind == "xllama" and model != previous and not resident:
+            self._say(
+                "note: the console loads it now; the first reply takes longer and "
+                "the cached prompt is rebuilt.",
+                to_err=True,
+            )
+        if prof is not None and st.agent and not prof.tools:
+            self._say(
+                f"note: {model} is not known to support tool calls: /tools none for plain "
+                f'chat, or set [models."{model}"] tools = true if it does.',
+                to_err=True,
+            )
+        if self.on_language is not None:
+            self.on_language(st.language)
+        return True
+
+    def _choose_model(self) -> None:
+        """Bare /model: the picker in the full editor, else the list."""
+        listed = list(self.list_models()) if self.list_models is not None else []
+        rows = model_choice.choices(listed, self.backend_kind)  # [] when nothing was listed
+        if not rows:
+            self._say(f"model: {self.state.model or 'console default'} (no list from the backend)")
+            return
+        if self.pick_model is not None:
+            chosen = self.pick_model(rows)
+            if chosen is not None:
+                self.switch_model(chosen)
+            return
+        for row in rows:
+            self._say(model_choice.row_label(row, current=self.state.model))
 
     def _show_history(self, arg: str) -> None:
         try:
@@ -466,6 +545,7 @@ class Repl:
                 messages,
                 model=st.model,
                 max_tokens=budget,
+                temperature=st.temperature,
                 on_progress=self.progress.update if self.progress else None,
             )
             with closing(stream) as events:

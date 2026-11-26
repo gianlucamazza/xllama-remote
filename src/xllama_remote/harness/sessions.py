@@ -146,6 +146,17 @@ class Session:
                     self.model = model
                 self._truncate_at, self._revision = None, revision
 
+    def set_model(self, model: str) -> None:
+        """Record a /model switch now (an atomic header rewrite), so /clear,
+        /compact and resume before the next turn keep the new model."""
+        if model != self.model:
+            previous, self.model = self.model, model  # rewrite() writes self.model
+            try:
+                self.rewrite(list(self.messages))
+            except BaseException:
+                self.model = previous
+                raise
+
     def rewrite(self, messages: list[Message]) -> None:
         """Replace the stored history (`/compact`, `/clear`)."""
         expected = self._revision
