@@ -41,7 +41,6 @@ from xllama_remote.harness.evals.extra_tools import EXTRA
 from xllama_remote.harness.models import reply_budget
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.tools import get_tools
-from xllama_remote.harness.tools.registry import WEB_TOOLS
 from xllama_remote.harness.turn import chat_messages, offered_tools
 
 SUITE = "v1"
@@ -271,13 +270,12 @@ def _one(
     options = dict(agent_options)
     variant = VARIANTS[options.pop("variant", "base")]
     prof = options.get("profile")
-    pool = get_tools("read")
+    # Web cases get the real definitions, in the order of the default profile with
+    # [web] set; they never reach the network here: the eval stops after the first
+    # call, and without a terminal every web call is denied.
+    pool = get_tools("read", web=bool(case.web_tools or variant.get("web")))
     if case.extra_tools or variant.get("extra"):
         pool += EXTRA
-    if case.web_tools or variant.get("web"):
-        # The real definitions; they never reach the network here: the eval stops
-        # after the first call, and without a terminal every web call is denied.
-        pool += [t for t in get_tools("web") if t.name in WEB_TOOLS]
     tools = (
         []
         if case.mode == "chat"

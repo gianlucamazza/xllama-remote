@@ -10,6 +10,10 @@
     allow_search = false                   # true: searches run without asking
     allow_domains = ["docs.python.org", "*.wikipedia.org"]  # fetched without asking
     max_bytes = 2000000
+    in_profiles = true                     # false: only -t web / all offer the web tools
+
+With a ``[web]`` table (even an empty one) the web tools join the read, edit and shell
+profiles (see ``tools.get_tools``); without one they stay on request.
 """
 
 from __future__ import annotations
@@ -30,9 +34,13 @@ class WebSettings:
     allow_search: bool = False
     allow_domains: tuple[str, ...] = ()
     max_bytes: int = MAX_BYTES
+    in_profiles: bool = False  # web tools join read/edit/shell
 
 
-def parse(section: dict[str, Any]) -> WebSettings:
+def parse(section: dict[str, Any] | None) -> WebSettings:
+    """``section`` is the ``[web]`` table, None when the config has none."""
+    present = section is not None
+    section = section or {}
     where = "[web]"
     search = section.get("search")
     provider: SearchProvider | None = None
@@ -57,4 +65,13 @@ def parse(section: dict[str, Any]) -> WebSettings:
     max_bytes = section.get("max_bytes", MAX_BYTES)
     if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes <= 0:
         raise ConfigError(f"{where} max_bytes must be a positive integer.")
-    return WebSettings(provider, allow_search, tuple(d.lower() for d in domains), max_bytes)
+    in_profiles = section.get("in_profiles", True)
+    if not isinstance(in_profiles, bool):
+        raise ConfigError(f"{where} in_profiles must be true or false.")
+    return WebSettings(
+        provider,
+        allow_search,
+        tuple(d.lower() for d in domains),
+        max_bytes,
+        in_profiles=present and in_profiles,
+    )

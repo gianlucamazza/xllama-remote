@@ -244,10 +244,15 @@ def save_profile(
     return save_file(data, config_path)
 
 
+def table(name: str, *, config_path: Path | None = None) -> dict[str, Any] | None:
+    """A top-level table such as ``[web]``, or None when the file has no such table."""
+    raw = load_file(config_path).get(name)
+    return raw if isinstance(raw, dict) else None
+
+
 def section(name: str, *, config_path: Path | None = None) -> dict[str, Any]:
     """Return a top-level table such as ``[agent]`` (empty when absent)."""
-    raw = load_file(config_path).get(name)
-    return raw if isinstance(raw, dict) else {}
+    return table(name, config_path=config_path) or {}
 
 
 def hooks(*, config_path: Path | None = None) -> list[dict[str, Any]]:

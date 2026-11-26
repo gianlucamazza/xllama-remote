@@ -145,6 +145,9 @@ def test_web_tools_need_a_session(tmp_path: Path) -> None:
 @respx.mock
 def test_doctor_web_check(monkeypatch: Any) -> None:
     assert doctor.web_check(WebSettings(), extractor=False).ok  # not set up: informational
+    assert (
+        "default profiles" in doctor.web_check(WebSettings(in_profiles=True), extractor=True).detail
+    )
     monkeypatch.delenv("XLR_TEST_KEY", raising=False)
     assert not doctor.web_check(WebSettings(Brave("XLR_TEST_KEY")), extractor=True).ok
     monkeypatch.setenv("XLR_TEST_KEY", "k")
@@ -211,3 +214,40 @@ def test_redirect_off_the_allowed_set_is_not_followed_without_asking(tmp_path: P
         assert "not following the redirect to https://evil.example" in str(exc)
     else:
         raise AssertionError("the redirect was followed")
+
+
+def test_web_tools_join_default_profiles() -> None:
+    names = [t.name for t in get_tools("read", web=True)]
+    assert names == ["list_dir", "read_file", "grep", "web_search", "web_fetch", "get_current_time"]
+    assert [t.name for t in get_tools("read")] == [
+        "list_dir",
+        "read_file",
+        "grep",
+        "get_current_time",
+    ]
+    for profile in ("edit", "shell"):
+        assert {"web_search", "web_fetch"} <= {t.name for t in get_tools(profile, web=True)}
+    assert get_tools("none", web=True) == []  # plain chat stays plain
+    assert [t.name for t in get_tools("web", web=True)] == [t.name for t in get_tools("web")]
+
+
+def test_make_agent_offers_web_when_configured(isolated_config: Path, tmp_path: Path) -> None:
+    from xllama_remote.cli.common import make_agent
+
+    def names(tools: str) -> set[str]:
+        client = XllamaClient(BASE_URL)
+        agent = make_agent(client, model="m", tools=tools, cwd=tmp_path, mode="default")
+        return {t.name for t in agent.tools}
+
+    assert not names("read") & {"web_search", "web_fetch"}  # no [web]: on request only
+    isolated_config.write_text("[web]\n")
+    assert "web_fetch" in names("read")  # a bare [web] header is enough
+    isolated_config.write_text('[web]\nallow_domains = ["docs.python.org"]\n')
+    assert "web_fetch" in names("read") and "web_search" not in names("read")  # no provider
+    isolated_config.write_text('[web]\nsearch = "searxng"\nsearxng_url = "http://searx.invalid"\n')
+    assert {"web_search", "web_fetch"} <= names("read")
+    isolated_config.write_text(
+        '[web]\nsearch = "searxng"\nsearxng_url = "http://searx.invalid"\nin_profiles = false\n'
+    )
+    assert not names("read") & {"web_search", "web_fetch"}
+    assert {"web_search", "web_fetch"} <= names("web")
