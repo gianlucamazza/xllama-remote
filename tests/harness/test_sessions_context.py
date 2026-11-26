@@ -96,3 +96,27 @@ def test_fit_drops_tool_group_atomically_and_elides_old_results() -> None:
     assert loose[2]["content"] != "r" * 5000  # truncated
     mid = fit(msgs, n_ctx=1400, reserve=251)
     assert any(m.get("content") == ELIDED for m in mid) or len(mid) < len(msgs)
+
+
+def test_fit_keeps_the_current_turns_environment_block() -> None:
+    from xllama_remote.harness import environment
+
+    block = environment.message(None)
+    call = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {"id": "1", "type": "function", "function": {"name": "x", "arguments": "{}"}}
+        ],
+    }
+    messages = [
+        {"role": "system", "content": "s"},
+        {"role": "user", "content": "old " * 200},
+        {"role": "assistant", "content": "old answer"},
+        block,
+        {"role": "user", "content": "task"},
+        call,
+        {"role": "tool", "tool_call_id": "1", "content": "r" * 1400},
+    ]
+    out = fit(messages, n_ctx=1000, reserve=500)
+    assert block in out and out.index(block) == 1  # older turn dropped, block kept

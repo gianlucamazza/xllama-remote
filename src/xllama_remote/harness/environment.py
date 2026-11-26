@@ -81,6 +81,7 @@ def message(cwd: Path | None) -> dict[str, str]:
     return {"role": "user", "content": block(cwd)}
 
 
-def is_block(message: dict[str, object]) -> bool:
-    content = message.get("content")
-    return message.get("role") == "user" and isinstance(content, str) and content.startswith(TAG)
+def is_block(entry: dict[str, object]) -> bool:
+    """A stored environment block (a user message that starts with the tag)."""
+    content = entry.get("content")
+    return entry.get("role") == "user" and isinstance(content, str) and content.startswith(TAG)

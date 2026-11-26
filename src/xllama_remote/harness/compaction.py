@@ -3,9 +3,11 @@
 
 Same pattern as Claude Code's ``/compact`` and Codex's compaction: the model
 writes a short summary of the conversation, and the history becomes that
-summary plus the latest exchange. The summary is put at the start of the
-latest user message rather than in a message of its own, so roles keep
-alternating (some chat templates reject two user turns in a row). Unlike
+summary plus the latest exchange (from its user message on; that turn's
+environment block goes with the older turns, and the next turn stores a
+fresh one). The summary is put at the start of the latest user message
+rather than in a message of its own, so the kept exchange opens with the
+context it needs. Unlike
 :func:`~xllama_remote.harness.context.fit`, which drops whole turns, facts
 from the dropped turns survive in the summary.
 
