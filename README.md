@@ -66,7 +66,7 @@ xlr model eval                   # how well the active model uses tools
 | `xlr discover [--subnet CIDR] [--port] [--save]` | Find consoles on this network (`/health` on port 11434; private ranges ≤1024 addresses, by default this network or the /24 around you if it is larger; opt-in) |
 | `xlr trust [PATH]` | Allow tools in a folder (and its subfolders) without asking |
 | `xlr mcp ls` | Configured MCP servers and their tools |
-| `xlr daemon start\|status\|token [--rotate]` | Local runtime daemon (install with `[daemon]`): HTTP on 127.0.0.1 (`[daemon] port`, default 8434), every request needs the bearer token kept in a `0600` file. It runs sessions and turns over HTTP+SSE, asks tool approvals of the attached client, and serves one console request at a time ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#local-daemon)). LAN access and the web client follow (#45–#47) |
+| `xlr daemon start\|status\|token [--rotate]` | Local runtime daemon (install with `[daemon]`): HTTP on 127.0.0.1 (`[daemon] port`, default 8434; `--host <LAN address> --allow-lan` for a phone on a trusted LAN), every request needs the bearer token kept in a `0600` file. It runs sessions and turns over HTTP+SSE, asks tool approvals of the attached client, and serves one console request at a time ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#local-daemon)). The web client follows (#46, #47) |
 | `xlr attach [ID]` | The REPL on a session of the running daemon (default: the latest). With a daemon running, `xlr`, `xlr sessions resume` and `xlr run` with tools attach to it by themselves; `--no-daemon` keeps them in this process |
 
 ### Interactive REPL
@@ -207,6 +207,11 @@ allow_search = false                       # true: searches run without asking
 allow_domains = ["docs.python.org", "*.wikipedia.org"]  # fetched without asking
 max_bytes = 2000000                        # largest page read
 # in_profiles = false                     # web tools only with -t web / all
+
+[daemon]                                # xlr daemon start (optional [daemon] extra)
+# port = 8434
+# approval_timeout_s = 300              # an unanswered tool approval is denied after this
+# allowed_hosts = ["pc.local"]          # names clients use with --allow-lan (needed for 0.0.0.0)
 ```
 
 - `web_search` asks before each query (it leaves your machine) unless `allow_search`.
@@ -231,6 +236,8 @@ Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#measuring).
 The xllama LAN API is **plain HTTP with no authentication**, to be used only on a **trusted LAN** or through a **private tunnel**. Keep the app in the foreground; the listener is not a background service.
 
 Off-LAN access belongs on a **private tunnel** (Tailscale, SSH port-forward, or similar). **Never** expose the console port to the internet.
+
+The local daemon (`xlr daemon start`) runs tools as you. It listens on loopback unless you pass `--allow-lan` (an IP address, an existing token, never a public address; `0.0.0.0` only with `[daemon] allowed_hosts`), and it has no TLS: keep it on a trusted LAN or behind a tunnel.
 
 See [`SECURITY.md`](SECURITY.md).
 

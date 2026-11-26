@@ -105,7 +105,7 @@ def test_the_host_check_comes_before_the_token() -> None:
     "host", ["0.0.0.0", "192.168.1.5", "::", "example.com", "127.0.0.2", "::ffff:127.0.0.1"]
 )
 def test_only_loopback_binds(host: str) -> None:
-    with pytest.raises(ConfigError, match="loopback"):
+    with pytest.raises(ConfigError, match="loopback|IP address|IPv4 address"):
         loopback_address(host)
 
 

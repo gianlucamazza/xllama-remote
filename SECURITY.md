@@ -33,13 +33,15 @@ Use `--yolo` only in a throwaway container or VM.
 
 ## The local daemon
 
-`xlr daemon start` (optional `[daemon]` extra) is a local HTTP endpoint that will run conversations and tools as you, so it is treated as a tool-execution surface:
+`xlr daemon start` (optional `[daemon]` extra) is an HTTP endpoint that runs conversations and tools as you, so it is treated as a **tool-execution surface**: whoever holds its token can make this PC read, write and run commands within your permission rules.
 
-- it binds only to a loopback address (127.0.0.1 or ::1); any other address is refused;
+- by default it binds only to loopback (127.0.0.1 or ::1);
+- any other address needs `--allow-lan`, an IP address (not a name) and a token that already exists (`xlr daemon token` creates it; the daemon does not create one on the LAN by itself). A public address is refused even then, and so are multicast and reserved ones. On the LAN it prints a warning at start. Use it on a **trusted LAN** only, and reach it from elsewhere only through a **private tunnel** (Tailscale, WireGuard, SSH): never forward its port to the internet;
+- `--host 0.0.0.0` (or `::`, every interface) is a footgun: it listens on every network this PC joins, Wi-Fi hotspots included. It is accepted only with `[daemon] allowed_hosts`, the names clients use (`pc.local`, a tailnet name), so it cannot answer to any name. Prefer the one LAN address;
 - every request needs `Authorization: Bearer <token>`, on loopback too. The token is created at first start in a `0600` file under the config dir (`xlr daemon token` prints the path, never the token). Tools cannot read that dir, a token file other users can read is refused, the token is never taken from a URL and never logged, and it is compared in constant time. `xlr daemon token --rotate` replaces it;
-- `Host` must name the daemon (`127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`) and a present `Origin` must too, otherwise `403`: a web page or a DNS name rebound to 127.0.0.1 cannot reach it. A request that repeats `Host`, `Origin` or `Authorization` gets `400`, and WebSocket connections pass the same checks;
+- `Host` must name the daemon (on loopback `127.0.0.1:<port>`, `localhost:<port>`, `[::1]:<port>`; on the LAN its address and `[daemon] allowed_hosts`, with the port) and a present `Origin` must too, otherwise `403`: a web page or a DNS name rebound to 127.0.0.1 cannot reach it. A request that repeats `Host`, `Origin` or `Authorization` gets `400`, and WebSocket connections pass the same checks;
 - it runs conversations with the same permission engine as the REPL: tools only in a session's trusted folder (given when the session is created), `deny` rules and protected paths apply, and a tool that needs asking is asked of the client that reads the turn (`approval` event, answered with `POST …/approvals/{id}`). No answer is a deny: after 300 s (`[daemon] approval_timeout_s`), when no client has been connected for 30 s, on cancel or shutdown. Nothing is ever allowed by default, and the daemon never asks on its own terminal. Anyone holding the token can answer when no other client is attached (the attached controller has the session to itself), so keep the token file private;
-- no TLS. It protects its own endpoint only: the xllama API it talks to stays plain HTTP without authentication.
+- no TLS, also on the LAN: the token and every prompt and reply cross the network in clear text, so anyone on that network who can watch the traffic can take the token. A tunnel adds the encryption. The daemon protects its own endpoint only: the xllama API it talks to stays plain HTTP without authentication, and the daemon does not change that.
 
 ## API keys and network
 
