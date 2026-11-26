@@ -36,7 +36,9 @@ class DaemonState:
 
     @property
     def url(self) -> str:
-        host = f"[{self.bind}]" if ":" in self.bind else self.bind
+        """Where a client on this machine reaches it (loopback for a wildcard bind)."""
+        bind = {"0.0.0.0": "127.0.0.1", "::": "::1"}.get(self.bind, self.bind)
+        host = f"[{bind}]" if ":" in bind else bind
         return f"http://{host}:{self.port}"
 
 

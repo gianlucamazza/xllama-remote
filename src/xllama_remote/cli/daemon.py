@@ -101,26 +101,48 @@ def _approval_timeout() -> float:
 def start_cmd(
     ctx: typer.Context,
     host: Annotated[
-        str, typer.Option("--host", help="Loopback address to bind (127.0.0.1 or ::1).")
+        str,
+        typer.Option(
+            "--host", help="Address to bind: loopback (default), or a LAN one with --allow-lan."
+        ),
     ] = "127.0.0.1",
+    allow_lan: Annotated[
+        bool,
+        typer.Option(
+            "--allow-lan",
+            help="Listen on a non-loopback address (it can run tools as you; see SECURITY.md).",
+        ),
+    ] = False,
     port: Annotated[
         int | None,
         typer.Option("--port", min=0, max=65535, help=f"Default: [daemon] port or {DEFAULT_PORT}."),
     ] = None,
 ) -> None:
     """Run the daemon in the foreground until Ctrl+C."""
-    from xllama_remote.daemon.server import loopback_address, serve
+    from xllama_remote.daemon.server import bind_address, host_names, serve
 
     def ready(state: state_mod.DaemonState) -> None:
+        shown = f"[{bind.address}]" if ":" in bind.address else bind.address
+        where = f"http://{shown}:{state.port}" if bind.lan and not bind.wildcard else state.url
         output.err().print(
-            f"xlr daemon on {state.url} · token in {state.token_path} · Ctrl+C stops it",
+            f"xlr daemon on {where} · token in {state.token_path} · Ctrl+C stops it",
             markup=False,
             highlight=False,
         )
+        if bind.lan:
+            names = ", ".join(extra) if extra else "its address"
+            output.err().print(
+                f"[yellow]warning:[/] reachable from the network ({names}). Plain HTTP, no TLS: "
+                "the token is the only protection and anyone holding it can run tools here. "
+                "Trusted LAN or a private tunnel only.",
+                highlight=False,
+            )
 
     st = state(ctx)
     try:
-        loopback_address(host)  # before the config: a LAN bind is refused either way
+        bind = bind_address(host, allow_lan=allow_lan)  # before the console config
+        # The names matter only on the LAN; a loopback start ignores them.
+        extra = host_names(cfgmod.section("daemon").get("allowed_hosts")) if bind.lan else ()
         with st.client() as client:
             gate = ConsoleGate()
             client.compute_gate = gate.hold  # one console request at a time
@@ -131,7 +153,14 @@ def start_cmd(
                 approval_timeout_s=_approval_timeout(),
                 gate=gate,
             )
-            serve(host, _port() if port is None else port, on_ready=ready, service=service)
+            serve(
+                host,
+                _port() if port is None else port,
+                allow_lan=allow_lan,
+                extra_hosts=extra,
+                on_ready=ready,
+                service=service,
+            )
     except XlrError as exc:
         fail(exc)
     except KeyboardInterrupt:

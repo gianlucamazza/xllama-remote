@@ -154,7 +154,7 @@ What a fetch can reach is enforced in `harness/web/fetch.py` in every mode: publ
 
 ## Local daemon
 
-`xlr daemon start` ([ADR 0001](adr/0001-local-daemon.md)) is the writer of the session store while it runs. Every request carries `Authorization: Bearer <token>`; errors are `{"error": {"code", "message"}}`.
+`xlr daemon start` ([ADR 0001](adr/0001-local-daemon.md)) is the writer of the session store while it runs. It listens on loopback; `--allow-lan` (#45, `daemon/server.bind_address`) accepts a private address (a public, multicast or reserved one is refused) once the token exists, and `0.0.0.0`/`::` only with `[daemon] allowed_hosts`. The Host allowlist (`allowed_hosts`) is the bound address, those names, and loopback when it listens there. Every request carries `Authorization: Bearer <token>`; errors are `{"error": {"code", "message"}}`.
 
 | Endpoint | |
 | --- | --- |
