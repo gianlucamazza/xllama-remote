@@ -187,7 +187,9 @@ def resolve(
     api_key = env.get(ENV_API_KEY) or (env.get(str(key_env)) if key_env else None) or None
 
     language = env.get(ENV_LANG) or profile.get("language") or data.get("language") or None
-    timeout_s = _timeout(env.get(ENV_TIMEOUT) or profile.get("timeout_s") or data.get("timeout_s"))
+    # The first value that is set, not the first truthy one: timeout_s = 0 is an error.
+    timeouts = (env.get(ENV_TIMEOUT), profile.get("timeout_s"), data.get("timeout_s"))
+    timeout_s = _timeout(next((v for v in timeouts if v is not None and v != ""), None))
 
     def done(url: str, source: Source) -> ResolvedConfig:
         # A profile's default model belongs to that profile's server: when the

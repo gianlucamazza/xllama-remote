@@ -31,3 +31,16 @@ def test_bad_timeout_is_a_config_error(tmp_path: Path, bad: str) -> None:
     path.write_text('base_url = "http://h.invalid/v1"\n')
     with pytest.raises(ConfigError, match="timeout_s"):
         resolve(config_path=path, environ={"XLR_TIMEOUT": bad})
+
+
+@pytest.mark.parametrize("value", ["0", "false", "-1"])
+def test_a_falsy_or_negative_timeout_in_the_file_is_an_error(tmp_path: Path, value: str) -> None:
+    from xllama_remote.api.config import resolve
+    from xllama_remote.api.errors import ConfigError
+
+    path = tmp_path / "config.toml"
+    path.write_text(
+        f'timeout_s = 50\n[profiles.x]\nbase_url = "http://h.invalid/v1"\ntimeout_s = {value}\n'
+    )
+    with pytest.raises(ConfigError, match="timeout_s"):
+        resolve(cli_profile="x", config_path=path, environ={})
