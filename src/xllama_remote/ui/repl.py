@@ -29,7 +29,13 @@ from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.models import ModelProfile, empty_reply_note
 from xllama_remote.harness.permissions import ApprovalRequest
 from xllama_remote.harness.reasoning import strip as strip_reasoning
-from xllama_remote.harness.runtime import ConversationState, NotCompacted, SessionRuntime
+from xllama_remote.harness.runtime import (
+    ConversationState,
+    NotCompacted,
+    Runtime,
+    SessionLike,
+    SessionRuntime,
+)
 from xllama_remote.harness.sessions import Session, display_question
 from xllama_remote.harness.tools.registry import known_profile
 from xllama_remote.ui import output, render
@@ -113,8 +119,11 @@ class Repl:
         save: bool = True,
         resumed: bool = False,
         stream_agent: bool = False,
+        runtime: Runtime[ReplState] | None = None,
     ) -> None:
-        self.runtime: SessionRuntime[ReplState] = SessionRuntime(
+        # In this process, or a session of the local daemon (#43) that the
+        # caller built; the REPL draws either the same way.
+        self.runtime: Runtime[ReplState] = runtime or SessionRuntime(
             client,
             state,
             session=session,
@@ -151,11 +160,11 @@ class Repl:
 
     # The conversation lives in the runtime; these read and set it there.
     @property
-    def client(self) -> XllamaClient:
+    def client(self) -> XllamaClient | None:
         return self.runtime.client
 
     @property
-    def session(self) -> Session | None:
+    def session(self) -> SessionLike | None:
         return self.runtime.session
 
     @property
@@ -526,6 +535,7 @@ class Repl:
                 on_delta=self._agent_delta if streaming else None,
                 on_stream_rejected=self._disable_agent_stream if streaming else None,
                 on_answer=self._show_answer,
+                on_event=self.agent_event,  # the same one the local factory sets
             )
         except (XlrError, KeyboardInterrupt):
             self._close_progress()

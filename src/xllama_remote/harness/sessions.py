@@ -109,6 +109,7 @@ class Session:
     # Written by the daemon; None in sessions the REPL created.
     cwd: str | None = None
     tools: str | None = None
+    mode: str | None = None  # "accept-edits" lets writes in cwd run without asking
     # Header keys this version does not use, kept on rewrite so a newer
     # version's fields (e.g. a session's working directory) survive.
     extra: dict[str, Any] = field(default_factory=dict)
@@ -172,6 +173,24 @@ class Session:
                 self.model = previous
                 raise
 
+    def set_header(
+        self, *, cwd: str | None = None, tools: str | None = None, mode: str | None = None
+    ) -> bool:
+        """Record the folder, tool profile or mode (an atomic header rewrite);
+        ``None`` leaves a field as it is. True when something changed."""
+        previous = (self.cwd, self.tools, self.mode)
+        self.cwd = cwd if cwd is not None else self.cwd
+        self.tools = tools if tools is not None else self.tools
+        self.mode = mode if mode is not None else self.mode
+        if (self.cwd, self.tools, self.mode) == previous:
+            return False
+        try:
+            self.rewrite(list(self.messages))
+        except BaseException:
+            self.cwd, self.tools, self.mode = previous
+            raise
+        return True
+
     def rewrite(self, messages: list[Message]) -> None:
         """Replace the stored history (`/compact`, `/clear`)."""
         expected = self._revision
@@ -186,6 +205,8 @@ class Session:
             header["cwd"] = self.cwd
         if self.tools is not None:
             header["tools"] = self.tools
+        if self.mode is not None:
+            header["mode"] = self.mode
         records: list[dict[str, Any]] = [header]
         records.extend({"type": "message", "message": message} for message in messages)
         data = (
@@ -232,14 +253,21 @@ class SessionStore:
         return self.root / f"{session_id}.jsonl"
 
     def create(
-        self, model: str | None = None, *, cwd: str | None = None, tools: str | None = None
+        self,
+        model: str | None = None,
+        *,
+        cwd: str | None = None,
+        tools: str | None = None,
+        mode: str | None = None,
     ) -> Session:
         try:
             self.root.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise XlrError(f"Cannot create session directory: {exc}") from exc
         session_id = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3)
-        session = Session(session_id, self._path(session_id), model=model, cwd=cwd, tools=tools)
+        session = Session(
+            session_id, self._path(session_id), model=model, cwd=cwd, tools=tools, mode=mode
+        )
         session.rewrite([])
         return session
 
@@ -274,10 +302,11 @@ class SessionStore:
             if record.get("type") == "session":
                 session.model = record.get("model")
                 session.created = float(record.get("created") or session.created)
-                cwd, tools = record.get("cwd"), record.get("tools")
+                cwd, tools, mode = record.get("cwd"), record.get("tools"), record.get("mode")
                 session.cwd = cwd if isinstance(cwd, str) else None
                 session.tools = tools if isinstance(tools, str) else None
-                known = ("type", "id", "model", "created", "cwd", "tools")
+                session.mode = mode if isinstance(mode, str) else None
+                known = ("type", "id", "model", "created", "cwd", "tools", "mode")
                 session.extra = {k: v for k, v in record.items() if k not in known}
             elif record.get("type") == "message" and isinstance(record.get("message"), dict):
                 session.messages.append(record["message"])

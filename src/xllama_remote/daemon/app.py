@@ -153,12 +153,15 @@ def _service_routes(service: Service) -> list[Route]:
             return JSONResponse({"sessions": service.list_sessions()})
         body = await _json_body(request)
         model, tools, cwd = body.get("model"), body.get("tools", "read"), body.get("cwd")
+        mode = body.get("mode", "default")
         for name, value in (("model", model), ("cwd", cwd)):
             if value is not None and not isinstance(value, str):
                 raise BadRequest(f"{name} must be a string.")
-        if not isinstance(tools, str):
-            raise BadRequest("tools must be a string.")
-        created = await asyncio.to_thread(service.create, model=model, tools=tools, cwd=cwd)
+        if not isinstance(tools, str) or not isinstance(mode, str):
+            raise BadRequest("tools and mode must be strings.")
+        created = await asyncio.to_thread(
+            service.create, model=model, tools=tools, cwd=cwd, mode=mode
+        )
         return JSONResponse(created, status_code=201)
 
     async def one(request: Request) -> Response:
@@ -166,6 +169,11 @@ def _service_routes(service: Service) -> list[Route]:
         if request.method == "DELETE":
             await asyncio.to_thread(service.delete, session_id, _client(request))
             return Response(status_code=204)
+        if request.method == "PATCH":
+            body = await _json_body(request)
+            return JSONResponse(
+                await asyncio.to_thread(service.update, session_id, _client(request), body)
+            )
         return JSONResponse(await asyncio.to_thread(service.get, session_id))
 
     async def messages(request: Request) -> Response:
@@ -190,8 +198,26 @@ def _service_routes(service: Service) -> list[Route]:
             params["approval_id"],
             body.get("allow"),
             _client(request),
+            body.get("reason"),
         )
         return Response(status_code=204)
+
+    async def clear(request: Request) -> Response:
+        session_id = request.path_params["session_id"]
+        return JSONResponse(await asyncio.to_thread(service.clear, session_id, _client(request)))
+
+    async def compact(request: Request) -> Response:
+        session_id = request.path_params["session_id"]
+        body = await _json_body(request)
+        trim = body.get("trim", False)
+        if not isinstance(trim, bool):
+            raise BadRequest("trim must be true or false.")
+        done = await asyncio.to_thread(service.compact, session_id, _client(request), trim=trim)
+        return JSONResponse(done)
+
+    async def state(request: Request) -> Response:
+        session_id = request.path_params["session_id"]
+        return JSONResponse(await asyncio.to_thread(service.state_of, session_id, _client(request)))
 
     async def close(request: Request) -> Response:
         await asyncio.to_thread(
@@ -252,7 +278,10 @@ def _service_routes(service: Service) -> list[Route]:
     sid = "/v1/sessions/{session_id}"
     return [
         Route("/v1/sessions", sessions, methods=["GET", "POST"]),
-        Route(sid, one, methods=["GET", "DELETE"]),
+        Route(sid, one, methods=["GET", "PATCH", "DELETE"]),
+        Route(sid + "/state", state, methods=["GET"]),
+        Route(sid + "/clear", clear, methods=["POST"]),
+        Route(sid + "/compact", compact, methods=["POST"]),
         Route(sid + "/messages", messages, methods=["POST"]),
         Route(sid + "/events", events, methods=["GET"]),
         Route(sid + "/cancel", cancel, methods=["POST"]),
