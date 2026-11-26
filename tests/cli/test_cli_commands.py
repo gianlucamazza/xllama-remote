@@ -284,7 +284,7 @@ def test_repl_chat_and_slash_commands() -> None:
     assert _convo(sent[1]) == ["ping", "pong", "again"]
     assert _convo(sent[2]) == ["fresh"]
     assert state.model == "phi4-mini"
-    assert "unknown or incomplete command" in err.getvalue()
+    assert "unknown command: /bogus (try /help)" in err.getvalue()
 
 
 def test_read_prompt_does_not_touch_stdin_when_words_given(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -521,8 +521,8 @@ def test_repl_cancel_confirmation_stops_turn_and_returns_to_prompt(
         input="write a file\n/status\n/exit\n",
     )
     assert result.exit_code == 0, cli_output(result)
-    assert str(tmp_path / "0.txt") in " ".join(result.stderr.splitlines())
-    assert "[interrupted]" in result.stderr and "No completed turn" in result.stdout
+    assert "? Allow write_file on 0.txt" in result.stderr  # path relative to --cwd
+    assert "  interrupted" in result.stderr and "No completed turn" in result.stdout
     assert route.call_count == 1 and not list(tmp_path.glob("*.txt"))
 
 

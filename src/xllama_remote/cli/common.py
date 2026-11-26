@@ -13,6 +13,7 @@ from typing import Annotated, Any, NoReturn
 
 import httpx
 import typer
+from rich.markup import escape
 from rich.text import Text
 
 from xllama_remote.api import backend as backend_mod
@@ -226,20 +227,33 @@ def tty_approver() -> Any:
     return ask
 
 
-def repl_approver() -> Callable[[ApprovalRequest], bool] | None:
+def repl_approver(cwd: Path | None = None) -> Callable[[ApprovalRequest], bool] | None:
     if not (output.is_tty(sys.stdin) and output.is_tty(sys.stderr)):
         return None
 
     def ask(request: ApprovalRequest) -> bool:
-        details = indent(output.literal(request.summary), "  ")
+        # One question line, then what would run, indented and dim. Only the
+        # target is shortened: the summary is shown exactly as it would run
+        # (shortening paths inside a shell command can change its meaning).
+        from xllama_remote.ui.render import short_paths
+
+        raw_target = str(request.target)
+        same_as_cwd = cwd is not None and Path(raw_target).resolve() == Path(cwd).resolve()
+        target = "" if same_as_cwd else short_paths(raw_target, cwd)
+        details = indent(output.literal(request.summary), "    ")
         output.err().print(
             Text.assemble(
-                ("\nApproval required\n", "bold yellow"),
-                f"Tool: {request.tool!r}\nTarget: {request.target!r}\n{details}",
-            )
+                ("? ", "bold yellow"),
+                ("Allow ", "bold"),
+                (output.literal(str(request.tool)), "bold cyan"),
+                (f" on {output.literal(target)}" if target else "", "bold"),
+                "\n",
+                (details, "dim"),
+            ),
+            soft_wrap=True,
         )
         try:
-            return typer.confirm("Run it", default=False, err=True)
+            return typer.confirm("  Run it", default=False, err=True)
         except typer.Abort as exc:
             # Typer normalizes both Ctrl+C and EOF to Abort. The REPL owns the turn.
             raise KeyboardInterrupt from exc
@@ -377,16 +391,21 @@ _WARNED: set[str] = set()
 _SANDBOX_NOTED = False
 
 
-def warn_language(model: str | None, profile: ModelProfile, language: str | None) -> None:
+def language_note(model: str | None, profile: ModelProfile, language: str | None) -> str | None:
     """Once per model+language: the model card does not list this language."""
     key = f"lang:{model}:{language}"
-    if profile.covers(language) is False and key not in _WARNED:
-        _WARNED.add(key)
-        langs = ", ".join(profile.languages or ())
-        output.err().print(
-            f"[yellow]note:[/] {model} does not list {NAMES.get(language or '', language)} "
-            f"(model card: {langs}); replies may drift to another language."
-        )
+    if profile.covers(language) is not False or key in _WARNED:
+        return None
+    _WARNED.add(key)
+    name = NAMES.get(language or "", language)
+    langs = ", ".join(profile.languages or ())
+    return f"{model}'s model card doesn't list {name} ({langs}); replies may drift"
+
+
+def warn_language(model: str | None, profile: ModelProfile, language: str | None) -> None:
+    note = language_note(model, profile, language)
+    if note:
+        output.err().print(f"[yellow]note:[/] {escape(output.literal(note))}", highlight=False)
 
 
 def mode_for(accept_edits: bool, yolo: bool) -> Mode:
@@ -463,12 +482,15 @@ def ensure_trust(
             return "none"
         fail(error)
     con = output.err()
-    if home:
-        con.print(
-            "[yellow]This is your home directory:[/] tools here can see every project and "
-            "dotfile, so it is never trusted permanently. Run `xlr trust` inside a project."
-        )
-    con.print(f"Let xlr use tools ([bold]{tools}[/]) in {here}?")
+    from xllama_remote.ui.render import short_paths
+
+    shown = escape(output.literal(short_paths(str(here), None) if not home else "~"))
+    con.print(
+        f"[bold yellow]?[/] [bold]Use tools ({escape(tools)}) in {shown}"
+        + (" for this session?[/] [dim](home is never trusted for good)[/]" if home else "?[/]"),
+        highlight=False,
+        soft_wrap=True,
+    )
     choices = {"o": "once", "n": "no"} if home else {"a": "always", "o": "once", "n": "no"}
     label = " / ".join(f"[{k}]{v[1:]}" if k != "n" else "[N]o" for k, v in choices.items())
     words = {word: key for key, word in choices.items()}
@@ -481,10 +503,9 @@ def ensure_trust(
         con.print(f"please answer {', '.join(choices)} (or {', '.join(words)})")
     if answer == "a":
         cfgmod.trust_dir(here)
-        con.print(f"trusted (saved): {here}")
+        con.print(f"[dim]  trusted from now on: {shown}[/]", highlight=False)
         return tools
     if answer == "o":
-        con.print("tools on for this session only")
-        return tools
-    con.print("tools off for this session (plain chat); `xlr trust` to change it")
+        return tools  # the status bar shows the tools
+    con.print("[dim]  plain chat this session (xlr trust to allow tools here)[/]")
     return "none"

@@ -67,7 +67,7 @@ def test_footer_after_a_reply() -> None:
     repl = _repl(ReplState(model="m"), err)
     repl.last_seconds = 2.34
     repl._footer({"prompt_tokens": 200, "completion_tokens": 40, "cached_tokens": 150})
-    assert err.getvalue() == "  2.3 s · 40 tokens · prompt 200 (75% reused)\n"
+    assert err.getvalue() == "  2.3 s · 40 tokens · 75% of the prompt reused\n"
     plain = io.StringIO()
     quiet = _repl(ReplState(model="m"), plain, enhanced=False)
     quiet.last_seconds = 1.0

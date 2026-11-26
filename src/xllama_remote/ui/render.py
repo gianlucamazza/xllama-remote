@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import time
@@ -283,6 +284,10 @@ class ReplStream:
         self.show_thinking = show_thinking
         self.noted = False
         self.thinking_midline = False
+        # On a terminal the "thinking…" mark is erased when the answer starts.
+        self.transient = output.is_tty(err) and os.environ.get("TERM") != "dumb"
+        self.dim = self.transient and output.use_color(err)
+        self.mark_shown = False
 
     def feed(self, event: StreamEvent) -> None:
         if event.reasoning:
@@ -303,6 +308,10 @@ class ReplStream:
         return text
 
     def _end_thinking_line(self) -> None:
+        if self.mark_shown:
+            self.err.write("\r\x1b[2K")  # erase the transient "thinking…" mark
+            self.err.flush()
+            self.mark_shown = False
         if self.thinking_midline:
             self.err.write("\n")
             self.err.flush()
@@ -322,7 +331,11 @@ class ReplStream:
                     self.thinking_midline = not shown.endswith("\n")
             elif not self.noted:
                 self.reply.pause()
-                self.err.write("(thinking…)\n")
+                if self.transient:
+                    self.err.write("  \x1b[2mthinking…\x1b[0m" if self.dim else "  thinking…")
+                    self.mark_shown = True
+                else:
+                    self.err.write("(thinking…)\n")  # logs and pipes keep a plain line
                 self.err.flush()
                 self.noted = True
 
