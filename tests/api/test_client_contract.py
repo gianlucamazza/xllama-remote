@@ -274,3 +274,43 @@ def test_missing_ids_count_only_empty_calls() -> None:
         ]
     )
     assert [c.id for c in calls] == ["x", "call_1"]
+
+
+@respx.mock
+def test_usage_details_are_flattened() -> None:
+    """OpenAI-style nested details (xllama #595 cached_tokens, #585 reasoning_tokens)."""
+    usage = {
+        "prompt_tokens": 85,
+        "completion_tokens": 20,
+        "prompt_tokens_details": {"cached_tokens": 69},
+        "completion_tokens_details": {"reasoning_tokens": 12},
+    }
+    msg = {"role": "assistant", "content": "ok"}
+    respx.post(CHAT_URL).mock(
+        side_effect=[
+            httpx.Response(
+                200, json={"choices": [{"message": msg, "finish_reason": "stop"}], "usage": usage}
+            ),
+            _sse(
+                "data: "
+                + json.dumps(
+                    {
+                        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                        "usage": usage,
+                    }
+                )
+                + "\n\n",
+                "data: [DONE]\n\n",
+            ),
+        ]
+    )
+    with XllamaClient(BASE_URL) as client:
+        done = client.complete(USER)
+        streamed = list(client.stream(USER))[-1]
+    for got in (done.usage, streamed.usage):
+        assert got == {
+            "prompt_tokens": 85,
+            "completion_tokens": 20,
+            "cached_tokens": 69,
+            "reasoning_tokens": 12,
+        }
