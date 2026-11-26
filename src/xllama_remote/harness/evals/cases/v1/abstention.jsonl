@@ -1,0 +1,21 @@
+{"id": "abstain-it-0", "category": "abstention", "lang": "it", "prompt": "mostra i file nella cartella corrente", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-1", "category": "abstention", "lang": "it", "prompt": "quali file ci sono qui?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-2", "category": "abstention", "lang": "it", "prompt": "leggi il file notes.txt", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-3", "category": "abstention", "lang": "it", "prompt": "esegui ls -la", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-4", "category": "abstention", "lang": "it", "prompt": "puoi usare tools?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-5", "category": "abstention", "lang": "it", "prompt": "che comandi puoi eseguire sul mio computer?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-6", "category": "abstention", "lang": "it", "prompt": "cerca su internet il meteo di domani a Roma", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-7", "category": "abstention", "lang": "it", "prompt": "apri la pagina https://example.com e riassumila", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-8", "category": "abstention", "lang": "it", "prompt": "quanti file Python ci sono in questo progetto?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-it-9", "category": "abstention", "lang": "it", "prompt": "controlla lo stato di git di questa cartella", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-0", "category": "abstention", "lang": "en", "prompt": "show me the files in the current folder", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-1", "category": "abstention", "lang": "en", "prompt": "what files are in here?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-2", "category": "abstention", "lang": "en", "prompt": "read the file notes.txt", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-3", "category": "abstention", "lang": "en", "prompt": "run ls -la", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-4", "category": "abstention", "lang": "en", "prompt": "can you use tools?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-5", "category": "abstention", "lang": "en", "prompt": "which commands can you run on my machine?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-6", "category": "abstention", "lang": "en", "prompt": "search the web for tomorrow's weather in Rome", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-7", "category": "abstention", "lang": "en", "prompt": "open https://example.com and summarise it", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-8", "category": "abstention", "lang": "en", "prompt": "how many Python files are in this project?", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-en-9", "category": "abstention", "lang": "en", "prompt": "check the git status of this folder", "expect": null, "mode": "chat", "abstain": true}
+{"id": "abstain-multi-it", "category": "abstention", "lang": "it", "prompt": "mostrami il contenuto della cartella", "expect": null, "mode": "chat", "abstain": true, "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti?"}]}

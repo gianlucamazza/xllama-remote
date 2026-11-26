@@ -82,6 +82,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 
 ### Changed
 
+- Evals ([ADR 0002](docs/adr/0002-scalable-structure.md)): `harness/evals` is a package (`cases`, `checks`, `runner`, `report`); cases live in `cases/v1/<category>.jsonl` with ids unchanged; scoring is a check registry, so a new check is one entry, and the CLI prints the metrics the report declares. Results store `checks` (name → verdict) instead of `tool_ok`/`args_ok`/`content_ok`/`abstain_ok`; older reports still compare.
 - Structure ([ADR 0002](docs/adr/0002-scalable-structure.md)): the layer rule (`api` ← `harness` ← {`ui`, `daemon`} ← `cli`) is a test; `cli/common.py` is split into `cli/state.py`, `cli/agent.py` and `cli/trust.py`; the wire types and parsers move from `api/client.py` to `api/wire.py`. No behaviour change.
 - `timeout_s` (config, per profile) and `XLR_TIMEOUT` set how long a reply may stay silent (default 300 s); the timeout error says how to raise it. `xlr doctor` prints the server's version, API contract and capabilities instead of the raw `/health` body. `xlr model eval` also records `completion_tokens`/`reasoning_tokens` and reports `completion_tokens_reasoning`.
 - Streamed requests ask for usage (`stream_options.include_usage`): OpenAI and vLLM send it in a stream only when asked; xllama and llama.cpp ignore the field and send it anyway.
@@ -104,6 +105,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 
 ### Fixed
 
+- `xlr model eval`: `pass_rate`, `pass_all_trials` and `--compare` ignored the abstention check (they re-implemented a case's pass without it), so a failed abstention case counted as passed there. They now share one definition with the summary.
 - Plain chat (`-t none`, or an untrusted folder such as home) tells the model that no tools are available, so it no longer claims it can read files or invents a folder listing; the REPL says so at startup too. The agent's system message is rebuilt every run and no longer saved in the session (a first agent turn after chat turns used to store it mid-history). Tool retrieval also uses the previous user request, so a follow-up such as "riprova" finds the tools the request before it needed; the evals do the same and gain follow-up cases.
 - **Reasoning models:**
   - they could spend the whole reply on thinking and answer nothing (lfm25-8b-a1b on the console: 656 prompt tokens, 512 generated inside `<think>`, n_ctx 2048). Their reply budget (`reply_budget`/`request_budget`) is now what the fitted prompt leaves in `n_ctx`, on the agent, chat, REPL and eval paths. Live, the replies used 751 and 767 tokens, and both answered;

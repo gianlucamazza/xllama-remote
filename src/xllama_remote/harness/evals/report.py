@@ -1,0 +1,242 @@
+# SPDX-License-Identifier: MIT
+"""Results, the report, its summary, saving and comparing.
+
+The summary is built from two registries: a line per check that declares a
+``metric`` (:data:`xllama_remote.harness.evals.checks.CHECKS`) and the
+diagnostic metrics in :data:`METRICS` (retrieval recall, cached tokens…).
+:data:`SHOWN` is what ``xlr model eval`` prints; ``--json`` has everything.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+from xllama_remote.harness.evals import stats
+from xllama_remote.harness.evals.checks import CHECKS, passed
+
+
+@dataclass
+class CaseResult:
+    id: str
+    category: str
+    lang: str
+    expect: list[str | None]
+    got: str | None
+    got_args: dict[str, Any]
+    # Check name -> verdict, None when it does not apply (checks.CHECKS).
+    checks: dict[str, bool | None]
+    text_instead_of_call: bool
+    reply_lang: str | None
+    lang_ok: bool | None
+    seconds: float
+    error: str | None = None
+    reply: str = ""
+    offered: list[str] = field(default_factory=list)
+    offered_ok: bool | None = None  # an expected tool was offered (None: no call expected)
+    trial: int = 0  # 0..repeat-1; reports before --repeat have one trial
+    # missing_param only: after the first tool error (missing argument, a path
+    # that is a directory or does not exist), the next reply asked the user
+    # (True) or called a tool again (False); None = no error.
+    asked_after_error: bool | None = None
+    # From the backend's usage, when it reports them (cached: reused from its
+    # prompt cache; xllama #595, llama.cpp, vLLM, OpenRouter).
+    prompt_tokens: int | None = None
+    cached_tokens: int | None = None
+    completion_tokens: int | None = None
+    reasoning_tokens: int | None = None  # inside completion_tokens (xllama #585)
+    # The last request's finish_reason: with an empty reply, "length" means the
+    # budget ran out (inside the reasoning when reasoning_tokens is all of it).
+    finish_reason: str | None = None
+
+    @property
+    def empty(self) -> bool:
+        """No tool call and no reply text, without a request error."""
+        return self.got is None and not self.reply.strip() and self.error is None
+
+    @property
+    def ok(self) -> bool:
+        return passed(asdict(self))
+
+
+def _fraction(items: list[CaseResult], hit: Callable[[CaseResult], bool]) -> str:
+    return f"{sum(hit(r) for r in items)}/{len(items)}"
+
+
+def _empty_replies(results: list[CaseResult]) -> str:
+    empty = [r for r in results if r.empty]
+    causes: defaultdict[str, int] = defaultdict(int)
+    for r in empty:
+        causes[r.finish_reason or "unknown"] += 1
+    detail = ", ".join(f"{k} {v}" for k, v in sorted(causes.items()))
+    return f"{len(empty)}/{len(results)}" + (f" ({detail})" if empty else "")
+
+
+def _tokens(results: list[CaseResult], part: str, whole: str, missing: str) -> str:
+    rows = [r for r in results if getattr(r, part) is not None and getattr(r, whole)]
+    if not rows:
+        return f"n/a (the backend does not report {missing})"
+    return f"{sum(getattr(r, part) or 0 for r in rows)}/{sum(getattr(r, whole) or 0 for r in rows)}"
+
+
+def _language(results: list[CaseResult]) -> str:
+    judged = [r for r in results if r.lang_ok is not None]
+    if not judged:
+        return "n/a (pip install xllama-remote[eval])"
+    return _fraction(judged, lambda r: bool(r.lang_ok))
+
+
+# Diagnostic metrics: name -> value over all results (any order of rows).
+METRICS: dict[str, Callable[[list[CaseResult]], Any]] = {
+    "empty_replies": _empty_replies,
+    "retrieval_recall": lambda rs: _fraction(
+        [r for r in rs if r.offered_ok is not None], lambda r: bool(r.offered_ok)
+    ),
+    "asked_after_error": lambda rs: _fraction(
+        [r for r in rs if r.asked_after_error is not None], lambda r: bool(r.asked_after_error)
+    ),
+    "prompt_tokens_cached": lambda rs: _tokens(
+        rs, "cached_tokens", "prompt_tokens", "cached_tokens"
+    ),
+    "completion_tokens_reasoning": lambda rs: _tokens(
+        rs, "reasoning_tokens", "completion_tokens", "reasoning_tokens"
+    ),
+    "text_instead_of_call": lambda rs: (
+        f"{sum(r.text_instead_of_call for r in rs)}/{sum(None not in r.expect for r in rs)}"
+    ),
+    "language_match": _language,
+    "median_seconds": lambda rs: round(sorted(r.seconds for r in rs)[len(rs) // 2], 2) if rs else 0,
+}
+# What the CLI prints after the headline, in this order.
+SHOWN = (
+    "by_category",
+    "retrieval_recall",
+    "text_instead_of_call",
+    "language_match",
+    "prompt_tokens_cached",
+    "completion_tokens_reasoning",
+    "empty_replies",
+    *(c.metric for c in CHECKS if c.metric),
+)
+
+
+def check_metrics(results: list[CaseResult]) -> dict[str, str]:
+    """One "passed/applicable" line per check that declares a metric."""
+    out: dict[str, str] = {}
+    for check in CHECKS:
+        if check.metric:
+            verdicts = [r.checks.get(check.name) for r in results]
+            judged = [v for v in verdicts if v is not None]
+            out[check.metric] = f"{sum(judged)}/{len(judged)}"
+    return out
+
+
+@dataclass
+class EvalReport:
+    suite: str
+    model: str | None
+    variant: str
+    base_url: str
+    xlr_version: str
+    started: str
+    results: list[CaseResult] = field(default_factory=list)
+    trials: int = 1
+    seed: int | None = None  # trial t sends seed + t
+
+    def summary(self) -> dict[str, Any]:
+        by_cat: dict[str, list[CaseResult]] = defaultdict(list)
+        for r in self.results:
+            by_cat[r.category].append(r)
+        return {
+            "passed": sum(r.ok for r in self.results),
+            "total": len(self.results),
+            "by_category": {k: _fraction(v, lambda r: r.ok) for k, v in sorted(by_cat.items())},
+            **check_metrics(self.results),
+            **{name: metric(self.results) for name, metric in METRICS.items()},
+            **rates(self.results, self.trials),
+        }
+
+    def as_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        data["summary"] = self.summary()
+        return data
+
+
+def _per_case(rows: list[dict[str, Any]]) -> dict[str, list[bool]]:
+    """Case id → pass/fail per trial, in trial order."""
+    out: dict[str, list[bool]] = defaultdict(list)
+    for r in sorted(rows, key=lambda r: r.get("trial", 0)):
+        out[r["id"]].append(passed(r))
+    return out
+
+
+def rates(results: list[CaseResult], trials: int) -> dict[str, Any]:
+    """pass^1 with a 95% interval over cases, and pass^k when there are k > 1 trials."""
+    per = _per_case([asdict(r) for r in results])
+    values = [sum(v) / len(v) for v in per.values()]
+    low, high = stats.bootstrap_mean(values)
+    out: dict[str, Any] = {
+        "trials": trials,
+        "pass_rate": round(sum(values) / len(values), 3) if values else 0.0,
+        "pass_rate_ci95": [round(low, 3), round(high, 3)],
+    }
+    if trials > 1:
+        out["pass_all_trials"] = f"{sum(all(v) for v in per.values())}/{len(per)}"
+    return out
+
+
+def reports_dir() -> Path:
+    from platformdirs import user_data_dir
+
+    return Path(user_data_dir("xlr", "gianlucamazza")) / "evals"
+
+
+def save(report: EvalReport, directory: Path | None = None) -> Path:
+    target = directory or reports_dir()
+    target.mkdir(parents=True, exist_ok=True)
+    safe = (report.model or "default").replace("/", "_")
+    stamp = report.started.replace(":", "").replace("-", "")
+    path = target / f"{safe}-{report.variant}-{stamp}.json"
+    path.write_text(json.dumps(report.as_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+def compare(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
+    """Paired comparison on the cases both reports ran; the unit is the case.
+
+    Trials of one case are correlated, so every statistic is per case: its
+    pass rate in each report (any number of trials), the mean difference with
+    a bootstrap interval over cases, and an exact sign test on the cases that
+    got better vs worse (McNemar's exact test when each report has one trial).
+    A case is listed as fixed or broken only when its rate moved by >= 0.5.
+    Reports saved before the check registry are read too (checks.verdicts_of).
+    """
+    now, before = _per_case(current["results"]), _per_case(baseline["results"])
+    common = sorted(set(now) & set(before))
+
+    def rate(per: dict[str, list[bool]], case: str) -> float:
+        return sum(per[case]) / len(per[case])
+
+    diffs = {c: rate(now, c) - rate(before, c) for c in common}
+    better = sum(d > 0 for d in diffs.values())
+    worse = sum(d < 0 for d in diffs.values())
+    low, high = stats.bootstrap_mean(list(diffs.values()))
+
+    def mean_rate(per: dict[str, list[bool]]) -> float:
+        return sum(rate(per, c) for c in common) / len(common) if common else 0.0
+
+    return {
+        "cases": len(common),
+        "pass_rate": f"{mean_rate(before):.0%} → {mean_rate(now):.0%}",
+        "pass_rate_change": round(mean_rate(now) - mean_rate(before), 3),
+        "change_ci95": [round(low, 3), round(high, 3)],
+        "cases_changed": {"better": better, "worse": worse},
+        "p_value": round(stats.sign_test(better, worse), 4),
+        "within_noise": low <= 0 <= high,
+        "fixed": sorted(c for c, d in diffs.items() if d >= 0.5),
+        "broken": sorted(c for c, d in diffs.items() if d <= -0.5),
+    }

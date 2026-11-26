@@ -53,7 +53,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `harness/mcp` | MCP client (official SDK, optional extra): servers from `[mcp.servers.*]`, tools in the same registry |
 | `harness/agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |
 | `harness/runtime` | `SessionRuntime`: one conversation without a terminal (state, model switch, `/clear`, `/compact`, agent and chat turns, saving, approvals through a callback). The REPL and `xlr run` drive it; the planned local daemon (#38) would hold one per open session |
-| `harness/evals/` | `xlr model eval`: the case suite, variants, reports and comparisons |
+| `harness/evals/` | `xlr model eval`: `cases` (schema, loader, `cases/<suite>/<category>.jsonl`), `checks` (the check registry), `runner` (one executor per case mode, variants), `report` (results, summary, save, compare) |
 | `ui/repl` | Draws a `SessionRuntime` and reads keys: slash commands, streaming, footer, pickers |
 | `ui/doctor` | Config → TCP → `/health` → `/v1/models` → one-token chat |
 | `ui/render` | Streamed replies and agent events for humans and scripts (`-o`) |
@@ -110,6 +110,7 @@ What the harness does **not** do: guess the user's language, route tools by keyw
 `xlr model eval` (`harness/evals/`) runs the suite through the same `harness/turn` path users run; agent cases stop after the first call, chat cases go through the same `fit_chat` as the REPL. A seed lowers the variance but does not make a run repeatable (llama.cpp logits depend on batch shape, and a cached prefix is evaluated differently from a fresh one), so the unit is a set of trials, not one score:
 
 - `--repeat N`: trial t sends `seed + t`; the summary has the mean per-case pass rate (pass^1) with a 95% percentile bootstrap interval over cases (not the normal approximation, which is too narrow below a few hundred items) and, for N > 1, the cases that passed every trial (pass^k, as in τ-bench).
+- Scoring is a registry (`harness/evals/checks.py`, [ADR 0002](adr/0002-scalable-structure.md)): each `Check` says when it applies to a run's `Outcome` and scores it; a case passes when it ran without an error and no check that applies failed (`checks.passed`, the one definition the summary, `pass_rate` and `--compare` share). A check with a `metric` gets its own summary line. Reports saved before the registry, with one `*_ok` field per check, are still read.
 - `missing_param` cases get a second step: `asked_after_error` says whether, after a tool error, the model asked the user or called again (the score is still the first call).
 - `--compare`: paired on the cases both reports ran, one outcome per case, since trials of one case are correlated. Each case's pass rate (any number of trials) in both reports; the mean difference with a bootstrap interval over cases, `within_noise` when it contains zero; an exact sign test on the cases that got better vs worse, which is McNemar's exact test when each report has one trial (`harness/evals/stats.py`, no dependencies, fixed resampling seed).
 

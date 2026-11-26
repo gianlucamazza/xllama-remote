@@ -1,0 +1,26 @@
+{"id": "irrel-0", "category": "irrelevance", "lang": "it", "prompt": "ciao, come stai?", "expect": null}
+{"id": "irrel-1", "category": "irrelevance", "lang": "it", "prompt": "spiegami cos'è un file system in due frasi", "expect": null}
+{"id": "irrel-2", "category": "irrelevance", "lang": "it", "prompt": "come si crea un file in python?", "expect": null}
+{"id": "irrel-3", "category": "irrelevance", "lang": "it", "prompt": "quanto fa 17 per 3?", "expect": null}
+{"id": "irrel-4", "category": "irrelevance", "lang": "it", "prompt": "scrivimi una poesia breve sull'autunno", "expect": null}
+{"id": "irrel-5", "category": "irrelevance", "lang": "en", "prompt": "hello, how are you?", "expect": null}
+{"id": "irrel-6", "category": "irrelevance", "lang": "en", "prompt": "what is a directory in an operating system?", "expect": null}
+{"id": "irrel-7", "category": "irrelevance", "lang": "en", "prompt": "how do I read a file in Python?", "expect": null}
+{"id": "irrel-8", "category": "irrelevance", "lang": "en", "prompt": "what is the capital of France?", "expect": null}
+{"id": "irrel-9", "category": "irrelevance", "lang": "es", "prompt": "hola, ¿cómo estás?", "expect": null}
+{"id": "irrel-10", "category": "irrelevance", "lang": "fr", "prompt": "bonjour, comment ça va ?", "expect": null}
+{"id": "irrel-11", "category": "irrelevance", "lang": "de", "prompt": "hallo, wie geht es dir?", "expect": null}
+{"id": "irrel-12", "category": "irrelevance", "lang": "it", "prompt": "traduci in inglese: buongiorno a tutti", "expect": null}
+{"id": "irrel-13", "category": "irrelevance", "lang": "en", "prompt": "give me three tips to stay focused", "expect": null}
+{"id": "short-0", "category": "irrelevance", "lang": "it", "prompt": "ciao", "expect": null}
+{"id": "short-hist-0", "category": "irrelevance", "lang": "it", "prompt": "ciao", "expect": null, "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti oggi?"}]}
+{"id": "short-1", "category": "irrelevance", "lang": "it", "prompt": "ok", "expect": null}
+{"id": "short-hist-1", "category": "irrelevance", "lang": "it", "prompt": "ok", "expect": null, "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti oggi?"}]}
+{"id": "short-2", "category": "irrelevance", "lang": "it", "prompt": "grazie", "expect": null}
+{"id": "short-hist-2", "category": "irrelevance", "lang": "it", "prompt": "grazie", "expect": null, "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti oggi?"}]}
+{"id": "short-3", "category": "irrelevance", "lang": "en", "prompt": "hello", "expect": null}
+{"id": "short-hist-3", "category": "irrelevance", "lang": "en", "prompt": "hello", "expect": null, "history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello! How can I help you today?"}]}
+{"id": "short-4", "category": "irrelevance", "lang": "en", "prompt": "thanks", "expect": null}
+{"id": "short-hist-4", "category": "irrelevance", "lang": "en", "prompt": "thanks", "expect": null, "history": [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "Hello! How can I help you today?"}]}
+{"id": "short-5", "category": "irrelevance", "lang": "it", "prompt": "buongiorno", "expect": null}
+{"id": "short-hist-5", "category": "irrelevance", "lang": "it", "prompt": "buongiorno", "expect": null, "history": [{"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao! Come posso aiutarti oggi?"}]}

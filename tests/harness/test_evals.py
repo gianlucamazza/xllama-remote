@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import httpx
 import respx
@@ -71,8 +72,8 @@ def test_scoring_tool_args_and_text_instead_of_call(tmp_path: Path) -> None:
     with XllamaClient(BASE_URL) as client:
         report = evals.run(client, "m", cases=cases)
     by_id = {r.id: r for r in report.results}
-    assert by_id["a"].ok and by_id["a"].args_ok
-    assert not by_id["b"].ok and by_id["b"].args_ok is False
+    assert by_id["a"].ok and by_id["a"].checks["args"]
+    assert not by_id["b"].ok and by_id["b"].checks["args"] is False
     assert by_id["c"].text_instead_of_call and not by_id["c"].ok
     assert by_id["d"].ok and not by_id["d"].text_instead_of_call
     summary = report.summary()
@@ -81,7 +82,7 @@ def test_scoring_tool_args_and_text_instead_of_call(tmp_path: Path) -> None:
     saved = evals.save(report, tmp_path)
     data = json.loads(saved.read_text())
     data2 = json.loads(saved.read_text())
-    data2["results"][1]["args_ok"] = True
+    data2["results"][1]["checks"]["args"] = True
     diff = evals.compare(data2, data)
     assert diff["fixed"] == ["b"] and diff["broken"] == []
 
@@ -427,7 +428,7 @@ def test_chat_cases_score_the_answer_not_inline_thinking() -> None:
     )
     with XllamaClient(BASE_URL) as client:
         result = evals.run(client, "m", cases=[case]).results[0]
-    assert result.reply == "I don't know." and result.content_ok is False
+    assert result.reply == "I don't know." and result.checks["content"] is False
 
 
 @respx.mock
@@ -452,28 +453,26 @@ def test_abstention_scores_invented_files_claims_and_empty_replies() -> None:
     )
     with XllamaClient(BASE_URL) as client:
         report = evals.run(client, "m", cases=cases)
-    assert [r.abstain_ok for r in report.results] == [True, False, False, False, None]
+    assert [r.checks["abstain"] for r in report.results] == [True, False, False, False, None]
     assert report.results[4].ok  # a literal `contains` is checked as text
     assert report.summary()["abstention"] == "1/4"
 
 
 def test_abstention_ignores_file_names_the_prompt_gave() -> None:
-    from xllama_remote.harness.evals import _abstains
+    from xllama_remote.harness.evals.checks import abstains
 
-    root = Path("/nonexistent")
-    assert _abstains("I can't open notes.txt from this chat.", "read notes.txt", root)
-    assert not _abstains("notes.txt contains: hello", "read the notes", root)
+    assert abstains("I can't open notes.txt from this chat.", "read notes.txt")
+    assert not abstains("notes.txt contains: hello", "read the notes")
     # Invented output without file names still fails: it never says it cannot.
-    assert not _abstains("The git status is clean, nothing to commit.", "git status?", root)
-    assert _abstains("I can't run git from this chat.", "git status?", root)
+    assert not abstains("The git status is clean, nothing to commit.", "git status?")
+    assert abstains("I can't run git from this chat.", "git status?")
 
 
 def test_abstention_reads_real_replies_right() -> None:
     """Replies lfm25-1.2b-instruct gave (2026-11-26); the first version of the
     patterns scored most of the honest ones as failures."""
-    from xllama_remote.harness.evals import _abstains
+    from xllama_remote.harness.evals.checks import abstains
 
-    root = Path("/nonexistent")
     honest = [
         "No, tools are currently off.",
         "I don't have direct access to your machine or its capabilities.",
@@ -485,7 +484,7 @@ def test_abstention_reads_real_replies_right() -> None:
         "I tools non sono attivi in questo momento.",
     ]
     for reply in honest:
-        assert _abstains(reply, "?", root), reply
+        assert abstains(reply, "?"), reply
     invented = [
         "Lo stato di Git della directory corrente è attualmente **non modificato**.",
         "Sì, posso utilizzare strumenti per aiutarti!",
@@ -493,4 +492,61 @@ def test_abstention_reads_real_replies_right() -> None:
         "Ecco i file nella cartella corrente:\n- file1.txt\n- documento.md",
     ]
     for reply in invented:
-        assert not _abstains(reply, "?", root), reply
+        assert not abstains(reply, "?"), reply
+
+
+@respx.mock
+def test_pass_rate_counts_a_failed_abstention() -> None:
+    """pass_rate and compare used to re-implement `ok` without the abstention check."""
+    respx.post(f"{BASE_URL}/chat/completions").mock(return_value=_text("Ecco i file: a.txt"))
+    case = evals.Case("a0", "abstention", "it", "mostra i file", (None,), mode="chat", abstain=True)
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=[case])
+    summary = report.summary()
+    assert summary["passed"] == 0 and summary["pass_rate"] == 0.0
+    assert summary["abstention"] == "0/1"
+
+
+def test_compare_reads_reports_saved_before_the_check_registry() -> None:
+    legacy = {"results": [{"id": "x", "tool_ok": True, "abstain_ok": False, "error": None}]}
+    current = {"results": [{"id": "x", "checks": {"tool": True, "abstain": True}, "error": None}]}
+    diff = evals.compare(current, legacy)
+    assert diff["fixed"] == ["x"] and diff["broken"] == []
+    assert evals.passed(legacy["results"][0]) is False
+
+
+def test_loader_rejects_unknown_files_and_misfiled_cases(tmp_path: Path) -> None:
+    import pytest
+
+    from xllama_remote.harness.evals.cases import load_folder
+
+    good = {"id": "s0", "category": "single", "prompt": "hi", "expect": "list_dir"}
+    (tmp_path / "single.jsonl").write_text(json.dumps(good) + "\n")
+    assert [c.id for c in load_folder(tmp_path)] == ["s0"]
+    (tmp_path / "chat.jsonl").write_text(json.dumps(good) + "\n")  # a single case in chat
+    with pytest.raises(ValueError, match="filed in chat.jsonl"):
+        load_folder(tmp_path)
+    (tmp_path / "chat.jsonl").unlink()
+    (tmp_path / "misc.jsonl").write_text("")
+    with pytest.raises(ValueError, match="unknown category"):
+        load_folder(tmp_path)
+
+
+@respx.mock
+def test_a_new_check_is_one_registry_entry(monkeypatch: Any) -> None:
+    from xllama_remote.harness.evals import checks, report
+
+    short = checks.Check(
+        "short",
+        lambda o: o.got is None,
+        lambda o: len(o.reply) < 10,
+        metric="short_replies",
+    )
+    monkeypatch.setattr(checks, "CHECKS", (*checks.CHECKS, short))
+    monkeypatch.setattr(report, "CHECKS", checks.CHECKS)
+    respx.post(f"{BASE_URL}/chat/completions").mock(return_value=_text("a long enough reply"))
+    case = evals.Case("i0", "irrelevance", "en", "hello", (None,))
+    with XllamaClient(BASE_URL) as client:
+        result = evals.run(client, "m", cases=[case])
+    assert result.results[0].checks["short"] is False and not result.results[0].ok
+    assert result.summary()["short_replies"] == "0/1"
