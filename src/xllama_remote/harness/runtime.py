@@ -273,7 +273,7 @@ class SessionRuntime(Generic[S]):
                 self.session.extend(messages, model=model)
             except (XlrError, KeyboardInterrupt) as exc:
                 detail = str(exc) or "interrupted"
-                raise XlrError(f"Turn not saved or added to the conversation: {detail}") from exc
+                raise XlrError(f"Turn not saved: {detail}") from exc
 
     # -- turns -------------------------------------------------------------
 

@@ -504,6 +504,9 @@ class Repl:
             render.print_event(event, literal=True, cwd=self.state.cwd)
 
     def _show_answer(self, text: str) -> None:
+        # The streamed preview goes first, as before the runtime: the answer is
+        # drawn once even if saving it fails right after.
+        self._discard_agent_preview()
         self._close_progress()
         if self.console is not None:
             render.repl_markdown(self.console, text)
