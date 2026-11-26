@@ -17,6 +17,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from xllama_remote.harness import environment
+
 Message = dict[str, Any]
 
 TOOL_OUTPUT_LIMIT = 1500
@@ -92,6 +94,8 @@ def fit(
     last_user = max(
         (i for i, g in enumerate(groups) if g[0].get("role") == "user"), default=len(groups) - 1
     )
+    if last_user > 0 and environment.is_block(groups[last_user - 1][0]):
+        last_user -= 1  # the current turn's environment block belongs to it
     protected = groups[last_user:]
     droppable = groups[:last_user]
     while droppable:

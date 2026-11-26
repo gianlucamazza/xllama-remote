@@ -145,7 +145,7 @@ The model runs on the backend; tools run here.
 
 - **Trust:** tools act only in folders you trust. The first run in a folder asks (always / once / no), `xlr trust [PATH]` trusts it ahead of time, `run --trust` for one run; your home directory is never trusted as a whole.
 - **Profiles:** each request offers the chosen profile (`read` by default: `list_dir`, `read_file`, `grep`, `get_current_time`, plus `web_search`/`web_fetch` once `[web]` is configured) with `tool_choice: auto`. Larger sets (`all`, MCP) are trimmed per request with BM25 retrieval to the model's `max_tools`.
-- **Context:** every request carries a fresh `<environment_context>` (cwd, git, ISO date with timezone, OS), never stored in the session.
+- **Context:** each turn starts with an `<environment_context>` block (cwd, git, ISO date with timezone, OS), stored with the turn. The history only grows, so a backend that reuses its cached prompt (llama.cpp, xllama) processes just the new turn.
 - **Reasoning:** taken from the API's `reasoning_content` when the server provides it (`/thinking on` shows it). A reasoning model's reply may use whatever the prompt leaves in `n_ctx`, because its thinking counts against the same budget as the answer.
 - **Permissions:** reads inside `--cwd` run freely; writes and shell commands ask on a terminal and are **refused** without one. On Linux an allowed command runs in a bubblewrap sandbox (system directories read-only, no home, no host sockets, no network, writes only in `--cwd`; `xlr doctor` shows it).
 - **Protected paths:** `.git`, `.xlr` and `.direnv` are never written; secret stores (`.ssh`, `.aws`, `.gnupg`, `.env*`, `.netrc`) are never read or written, and neither are xlr's own config and data directories, in every mode.

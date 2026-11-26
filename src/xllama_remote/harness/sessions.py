@@ -18,6 +18,7 @@ from typing import Any
 from platformdirs import user_data_dir
 
 from xllama_remote.api.errors import XlrError
+from xllama_remote.harness import environment
 
 Message = dict[str, Any]
 
@@ -67,6 +68,8 @@ class Session:
     @property
     def title(self) -> str:
         for message in self.messages:
+            if environment.is_block(message):
+                continue
             if message.get("role") == "user" and isinstance(message.get("content"), str):
                 text: str = " ".join(message["content"].split())
                 return text[:60]

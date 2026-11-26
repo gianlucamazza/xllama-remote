@@ -35,7 +35,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `api/client` | Every LAN API endpoint; 503 retry; truncation detection; tool-call parsing |
 | `harness/turn` | Builds every request (profile, tools, system prompt, environment) for the REPL, `xlr run` and the evals |
 | `harness/models` | `ModelProfile`: per-field resolution (override → backend → models.dev → catalogue → default); reply and request budgets |
-| `harness/environment` | The `<environment_context>` block, built fresh each request |
+| `harness/environment` | The `<environment_context>` block, built once per turn and stored with it |
 | `harness/language` | The configured reply language and its system-prompt line |
 | `harness/reasoning` | Inline `<think>` blocks from thinking models |
 | `harness/context` | Token estimate (chars/3) and the compaction ladder |
@@ -76,9 +76,19 @@ Tests mirror the layers: `tests/api`, `tests/harness`, `tests/cli`, plus `tests/
 
 1. Resolve the `ModelProfile` (`harness/models.py`): per field, override → backend probe → models.dev → xllama catalogue → default.
 2. Offer the chosen tool profile plus tools from enabled MCP servers (`harness/mcp.py`) with `tool_choice: auto`; BM25 retrieval (`harness/tool_retrieval.py`) trims only sets larger than `max_tools`. It keeps `list_dir` and `read_file`, indexes each tool by name, description and parameters, and breaks ties in profile order. Matching is lexical, so `retrieval` eval cases measure its recall (`retrieval_recall`).
-3. System prompt = one base prompt (or a `[models."<id>"] system_prompt` override that won an eval) + the configured reply language; a fresh `<environment_context>` goes in at request time and is never stored.
+3. System prompt = one base prompt (or a `[models."<id>"] system_prompt` override that won an eval) + the configured reply language. Each turn adds an `<environment_context>` user message just before its own message, and it is stored with the turn (as Codex stores its context items); see "Prompt reuse" below.
 4. For each proposed call: validate → permissions → `pre_tool` hooks → run → truncate → `post_tool` hooks → `tool` message.
 5. Guards: `--max-steps`, identical consecutive calls (doom loop), malformed-call budget, `context_length_exceeded` recovery.
+
+### Prompt reuse
+
+llama.cpp and xllama keep the KV cache of the previous request and evaluate only where the new prompt differs; hybrid models (LFM2) can only go back to a saved checkpoint, so a difference early in the prompt costs everything after it. The harness keeps requests append-only:
+
+- tools → system → history → new turn, in that order; the system message is the same bytes every turn (only `/lang` changes it), and the environment block is part of the history, built once per task;
+- when retrieval trims a profile, the chosen tools keep profile order, so the same set gives the same bytes. A different set still changes the prompt near its start: per-turn retrieval trades prompt reuse for fewer tools, and runs only when the profile exceeds `max_tools` (the default `read`, with or without the web tools, never does);
+- `[agent]`-level changes (`/tools`, `/model`, `fit()` dropping old turns, `/compact`) rewrite the prefix by design.
+
+Measured on the local LFM2.5-1.2B (llama.cpp `timings.prompt_n`, 8 turns, `read` + web tools, 2026-11-26): the first request of each later turn evaluated 592–912 tokens when the block was re-inserted before the latest message, about 113 with it stored; 6148 → 1835 tokens over the conversation.
 
 What the harness does **not** do: guess the user's language, route tools by keywords, or retry replies that claim an action. Those are measured by the eval (`text_instead_of_call`, `language_match`) and, where they are server defects, filed upstream (xllama #563–#566).
 
@@ -110,7 +120,7 @@ The server trims too; trimming here first keeps transcripts valid (no orphaned `
 
 The ladder fits the history around the reply budget (`reply_budget`: the requested `max_tokens`, at least 512 for reasoning models). After fitting, `request_budget` sets the `max_tokens` actually sent: for a reasoning model, everything the fitted prompt leaves in `n_ctx` (minus a 32-token margin for the estimate), because its thinking and its answer share one budget; other models keep the configured value. A reply cut at `max_tokens` with no text says that the budget went into reasoning, instead of printing nothing.
 
-The ladder loses whatever it drops. `/compact` in the REPL (`harness/compaction.py`, the Claude Code / Codex pattern) keeps it instead. It renders everything before the latest exchange, tool calls and results included, as one text transcript, cut from the oldest side to fit `n_ctx`. It sends that on the plain path and puts the reply at the start of the latest user message as `Summary of the earlier conversation: …`, so roles keep alternating. If nothing of the transcript fits the context, it refuses instead. The system message and the latest exchange stay as they are. When the history first stops fitting, the REPL says so once. `/compact trim` runs the ladder at half the context instead, with no request.
+The ladder loses whatever it drops. `/compact` in the REPL (`harness/compaction.py`, the Claude Code / Codex pattern) keeps it instead. It renders everything before the latest exchange, tool calls and results included, as one text transcript, cut from the oldest side to fit `n_ctx`. It sends that on the plain path and puts the reply at the start of the latest user message as `Summary of the earlier conversation: …`, rather than as a message of its own. If nothing of the transcript fits the context, it refuses instead. The system message and the latest exchange, from its user message on, stay as they are; that exchange's environment block is dropped with the older turns (transcripts leave blocks out, and the next turn brings a fresh one). When the history first stops fitting, the REPL says so once. `/compact trim` runs the ladder at half the context instead, with no request.
 
 ## Permission model
 

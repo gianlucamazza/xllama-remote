@@ -35,6 +35,7 @@ from typing import Any
 
 from xllama_remote import __version__
 from xllama_remote.api.client import XllamaClient
+from xllama_remote.harness import environment
 from xllama_remote.harness.agent import DEFAULT_N_CTX, Agent
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT
 from xllama_remote.harness.evals import stats
@@ -42,13 +43,19 @@ from xllama_remote.harness.evals.extra_tools import EXTRA
 from xllama_remote.harness.models import reply_budget
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.tools import get_tools
-from xllama_remote.harness.turn import chat_messages, fit_chat, offered_tools
+from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
 
 SUITE = "v1"
 # Named options measured against each other; never model-specific patches.
 VARIANTS: dict[str, dict[str, Any]] = {
     "base": {"environment": DEFAULT_PLACEMENT, "explicit_language": False},
     "env-user": {"environment": "user", "explicit_language": False},
+    # History as sessions store it: an environment block before every past turn.
+    "env-history": {
+        "environment": DEFAULT_PLACEMENT,
+        "explicit_language": False,
+        "history_env": True,
+    },
     "env-system": {"environment": "system", "explicit_language": False},
     "env-off": {"environment": "off", "explicit_language": False},
     "lang": {"environment": DEFAULT_PLACEMENT, "explicit_language": True, "style": "short"},
@@ -347,6 +354,7 @@ def _one(
     wanted = [name for name in case.expect if name]
     language = case.lang if variant["explicit_language"] else None
     placement = variant["environment"]
+    history = _history(case, root, stored_env=bool(variant.get("history_env")))
     try:
         if tools:
             agent = Agent(
@@ -363,7 +371,7 @@ def _one(
                 language_mirror=variant.get("mirror"),
                 **options,
             )
-            result = agent.run(case.prompt, history=list(case.history), language=language)
+            result = agent.run(case.prompt, history=history, language=language)
             calls = [m for m in result.new_messages if m.get("tool_calls")]
             if calls:
                 fn = calls[0]["tool_calls"][0]["function"]
@@ -376,8 +384,8 @@ def _one(
             else:
                 reply = result.final
         else:
-            messages = chat_messages(
-                list(case.history),
+            messages, _ = chat_turn(
+                history,
                 case.prompt,
                 language=language,
                 cwd=root,
@@ -427,6 +435,18 @@ def _one(
         offered_ok=bool(set(wanted) & set(offered)) if wanted and tools else None,
         asked_after_error=asked,
     )
+
+
+def _history(case: Case, root: Path, *, stored_env: bool) -> list[dict[str, Any]]:
+    """The case's prior turns; with ``stored_env``, as a session stores them."""
+    if not stored_env:
+        return list(case.history)
+    out: list[dict[str, Any]] = []
+    for m in case.history:
+        if m.get("role") == "user":
+            out.append(environment.message(root))
+        out.append(dict(m))
+    return out
 
 
 def _asked_after_error(messages: list[dict[str, Any]]) -> bool | None:

@@ -142,7 +142,7 @@ def pull(
 # Static (evals is imported lazily); tests check it names every evals.VARIANTS key.
 VARIANT_HELP = (
     "Harness variant: base, extra-tools, web, lang, lang-full, mirror, "
-    "env-user, env-system, env-off."
+    "env-user, env-history, env-system, env-off."
 )
 
 

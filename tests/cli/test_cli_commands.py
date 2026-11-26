@@ -98,7 +98,9 @@ def test_chat_sessions_save_and_continue(runner: CliRunner, configured_env: str)
     assert sent[1][0]["role"] == "system"
     listed = runner.invoke(app, ["sessions", "ls", "--json"])
     items = json.loads(listed.stdout)
-    assert len(items) == 1 and items[0]["messages"] == 4
+    # environment block, question, answer per turn; the title is the first question
+    assert len(items) == 1 and items[0]["messages"] == 6
+    assert items[0]["title"] == "who are you?"
     shown = runner.invoke(app, ["sessions", "show", items[0]["id"]])
     assert "You asked who I am." in shown.stdout
     assert runner.invoke(app, ["sessions", "rm", items[0]["id"]]).exit_code == 0

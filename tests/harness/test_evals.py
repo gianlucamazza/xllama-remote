@@ -294,3 +294,19 @@ def test_missing_param_records_what_follows_the_argument_error() -> None:
     assert report.summary()["asked_after_error"] == "1/2"
     error_turn = json.loads(route.calls[1].request.content)["messages"][-1]["content"]
     assert "ask them for it" in error_turn
+
+
+@respx.mock
+def test_env_history_variant_stores_a_block_before_every_past_turn() -> None:
+    history = ({"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao!"})
+    case = evals.Case("h", "multiturn", "it", "leggi notes.txt", ("read_file",), history=history)
+    route = respx.post(f"{BASE_URL}/chat/completions").mock(
+        return_value=_call("read_file", {"path": "notes.txt"})
+    )
+    with XllamaClient(BASE_URL) as client:
+        evals.run(client, "m", cases=[case], variant="env-history")
+    contents = [
+        str(m.get("content")) for m in json.loads(route.calls[0].request.content)["messages"]
+    ]
+    blocks = [i for i, c in enumerate(contents) if c.startswith("<environment_context>")]
+    assert len(blocks) == 2 and contents[blocks[0] + 1] == "ciao"

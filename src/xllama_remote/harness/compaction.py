@@ -3,9 +3,11 @@
 
 Same pattern as Claude Code's ``/compact`` and Codex's compaction: the model
 writes a short summary of the conversation, and the history becomes that
-summary plus the latest exchange. The summary is put at the start of the
-latest user message rather than in a message of its own, so roles keep
-alternating (some chat templates reject two user turns in a row). Unlike
+summary plus the latest exchange (from its user message on; that turn's
+environment block goes with the older turns, and the next turn stores a
+fresh one). The summary is put at the start of the latest user message
+rather than in a message of its own, so the kept exchange opens with the
+context it needs. Unlike
 :func:`~xllama_remote.harness.context.fit`, which drops whole turns, facts
 from the dropped turns survive in the summary.
 
@@ -22,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from xllama_remote.api.client import XllamaClient
+from xllama_remote.harness import environment
 from xllama_remote.harness.context import estimate_tokens, reply_reserve, truncate_text
 from xllama_remote.harness.language import instruction
 from xllama_remote.harness.reasoning import strip as strip_reasoning
@@ -56,9 +59,12 @@ def _latest_exchange(history: list[Message]) -> int:
 
 
 def transcript(messages: list[Message]) -> str:
-    """Text rendering of a conversation, tool turns included."""
+    """Text rendering of a conversation, tool turns included (environment
+    blocks left out: they are stale, and each new turn brings a fresh one)."""
     lines: list[str] = []
     for m in messages:
+        if environment.is_block(m):
+            continue
         role, content = m.get("role"), m.get("content")
         text = content if isinstance(content, str) else ""
         if role == "user":
