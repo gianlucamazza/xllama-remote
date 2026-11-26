@@ -415,3 +415,16 @@ def test_doctor_and_model_pick_skip_an_active_embedding_model(
     assert json.loads(chat.calls.last.request.content)["model"] == "lfm25-350m"
     shown = runner.invoke(app, ["model", "ls"])
     assert "embed-bge-m3  [active, embedding]" in shown.stdout
+
+
+@respx.mock
+def test_a_bad_model_override_is_a_config_error(
+    runner: CliRunner, configured_env: str, isolated_config: Path
+) -> None:
+    respx.get(f"{BASE_URL}/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m", "active": True}]})
+    )
+    isolated_config.write_text('[models."lfm25-350m"]\ntools = "false"\n')
+    result = runner.invoke(app, ["model", "show", "lfm25-350m", "--json"])
+    assert result.exit_code == 2
+    assert "tools must be true or false" in cli_output(result)

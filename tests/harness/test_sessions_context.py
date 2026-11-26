@@ -120,3 +120,9 @@ def test_fit_keeps_the_current_turns_environment_block() -> None:
     ]
     out = fit(messages, n_ctx=1000, reserve=500)
     assert block in out and out.index(block) == 1  # older turn dropped, block kept
+
+
+def test_estimate_counts_kept_reasoning() -> None:
+    plain = [{"role": "assistant", "content": "ok"}]
+    kept = [{"role": "assistant", "content": "ok", "reasoning_content": "x" * 300}]
+    assert estimate_tokens(kept) - estimate_tokens(plain) == 100

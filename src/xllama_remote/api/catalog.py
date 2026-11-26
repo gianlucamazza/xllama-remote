@@ -1,15 +1,13 @@
 # SPDX-License-Identifier: MIT
-"""xllama catalogue adapter: model facts the xllama LAN API does not expose yet.
+"""xllama catalogue adapter: model facts for xllama servers that do not report them.
 
 Used by ``harness/models.py`` only when ``backend = xllama``, as one layer
-below user overrides and backend reports. Retire it when xllama's
-``/v1/models`` carries the metadata (gianlucamazza/xllama#566).
-
-
-``GET /v1/models`` returns only ids. Context sizes and display names come
-from xllama's ``uwp/models/manifest.json``; entries without ``n_ctx`` use
-``kDefaultNCtx`` (2048, ``include/xllama/inference_params.h``). Keep this
-table in sync when the catalogue changes.
+below user overrides and backend reports. Since xllama #572, ``/v1/models``
+carries ``n_ctx``, ``kind``, ``role``, display name and capabilities, and the
+backend layer wins; this table covers older servers (1.7/1.8 builds that
+return only ids). Context sizes and display names come from xllama's
+``uwp/models/manifest.json``; entries without ``n_ctx`` use ``kDefaultNCtx``
+(2048, ``include/xllama/inference_params.h``).
 """
 
 from __future__ import annotations

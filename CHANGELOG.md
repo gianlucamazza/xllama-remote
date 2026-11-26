@@ -112,6 +112,10 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
   - `config set` keeps the other keys in the config file;
   - the trust prompt in the home directory offers only once/no (it used to accept "always" and silently not save it);
   - the default model is a chat model: after `xlr embed` the console's resident model is the embedder, and `xlr`, `run` and `doctor` would have sent chat to it; `model ls` marks embedding and image models (from `/v1/models` `kind`/`role`/`capabilities`, xllama #572, or the catalogue);
+  - `[models."<id>"]` overrides are type-checked: `tools = "false"` meant true, `languages = "en"` became `('e','n')`, `n_ctx = "4k"` crashed, `max_tools = 0` silently removed every tool, and unknown keys were ignored; each is now a config error (exit 2) naming the setting;
+  - a read timeout in the middle of a streamed reply keeps the text that arrived (exit 5), like a dropped connection;
+  - the token estimate counts `reasoning_content` kept in history (`keep_reasoning`);
+  - eval chat cases score the answer, not inline `<think>` text;
   - the trust prompt takes a key or a whole word ("oa" was read as "once") and shows the default once;
   - `xlr model eval --compare` counted content-check failures as passes;
   - the `--variant` help lists every variant;
