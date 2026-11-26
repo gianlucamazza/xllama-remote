@@ -115,8 +115,9 @@ def _events(http: TestClient, sid: str, **headers: str) -> list[tuple[str, dict[
     return out
 
 
-def _wait_idle(service: Service, sid: str) -> None:
-    for _ in range(200):
+def _wait_idle(service: Service, sid: str, timeout: float = 10.0) -> None:
+    deadline = time.monotonic() + timeout  # generous: CI and busy hosts are slow
+    while time.monotonic() < deadline:
         current = service.sessions.get(sid)
         if current is None or not current.running:
             return

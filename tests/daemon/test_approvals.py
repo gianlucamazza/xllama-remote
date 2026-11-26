@@ -222,12 +222,12 @@ def test_the_grace_runs_from_when_the_last_reader_left(tmp_path: Path) -> None:
     work = tmp_path / "work"
     work.mkdir()
     http, service, _, _ = _setup(tmp_path, _writes("a.txt", "b.txt", "c.txt"))
-    service.reconnect_grace_s = 0.5
+    service.reconnect_grace_s = 1.0
     sid = _session(http, work)
     start = time.monotonic()
     http.post(f"/v1/sessions/{sid}/messages", json={"content": "write three files"})
     _wait_idle(service, sid)  # nobody ever reads: one grace in all, not one per question
-    assert time.monotonic() - start < 1.5
+    assert time.monotonic() - start < 2.5  # one grace (1 s) and margin; per question it is 3 s
     log = service.log_of(sid)
     assert log is not None
     reasons = [e["reason"] for e in log.events if e["type"] == "approval_resolved"]
