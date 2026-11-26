@@ -20,7 +20,7 @@
 - **Summarising `/compact`** (the model summarizes older turns; `/compact trim` keeps the mechanical ladder).
 - **MCP client** (official SDK; stdio and Streamable HTTP; risk `mcp`, `allow`/`deny` per tool).
 - **`xlr discover`** (private ranges ≤1024 addresses, `/health` must say xllama).
-- **Tool use measured per model**: `xlr model eval` (114 cases, BFCL-style categories, `--save`/`--compare`/`--variant`). The system prompt, tool descriptions, environment placement and reply language were tuned from it. lfm25-8b-a1b on the console (1.8.1.1819) passed all 79 cases the suite had then.
+- **Tool use measured per model**: `xlr model eval` (126 cases, BFCL-style categories, `--save`/`--compare`/`--variant`). The system prompt, tool descriptions, environment placement and reply language were tuned from it. lfm25-8b-a1b on the console (1.8.1.1819) passed all 79 cases the suite had then.
 - **Tool selection per turn**: instead of a keyword router (removed), BM25 retrieval (`harness/tool_retrieval.py`) keeps `list_dir`/`read_file` and picks the rest of `max_tools` from name, description and parameters. It only runs when a profile is larger than `max_tools`. On the local LFM2.5-1.2B (llama.cpp, 2026-11-25), retrieval recall is 62/68 on the suite and 17/23 on the `retrieval` cases (12 MCP-style tools). The misses are wording or language mismatches ("meetings" for `list_events`, "scarica" for `fetch`). With `--variant extra-tools`, every case carries those 12 tools; the score was 71/102 without them and 76/102 with them, inside run-to-run noise, so no measurable distraction.
 - **Web tools** (`web_search` via SearXNG/Brave, `web_fetch` public-only with URL provenance, BM25 passages). On the local LFM2.5-1.2B (llama.cpp, SearXNG on localhost, 2026-11-26): the 12 `web` cases score 8–9/12 over two runs. The 1.2B answers fresh-fact questions from memory (Sanremo, Node.js version) and calls `get_current_time` for "minutes in a day". A web line in the system prompt and a "current information" tool description both scored 7/12, so neither was kept. The whole suite: a first run gave 85/114 without web tools and 81/114 with them on every case (`--variant web`, web tools last), so they were kept to `-t web`. A second run, with the web tools in the default profile's order (before `get_current_time`), gave 79/114 and 83/114: the difference is within run-to-run noise. A `[web]` table now puts them in the `read`, `edit` and `shell` profiles too, and `in_profiles = false` opts out. Without `[web]` the default stays offline.
 
@@ -32,10 +32,17 @@
   - client-side grammars / JSON schema: xllama exposes none (it constrains tool calls from the model's own template), and studies find constraints fix format errors, not wrong tool choices;
   - `cache_prompt` and other llama.cpp request flags: xllama ignores them and reuses the prefix on its own.
 
+- **Retrieval in the user's language**: the built-in tools carry everyday words in it/es/fr/de/pt (`harness/tools/keywords.py`, in `Tool.doc`: indexed by BM25, never sent). Measured offline (selection only, `max_tools` 6): the 12 new built-in `retrieval` cases (`profile: all`) went 4/12 → 12/12, the 23 MCP-style cases stayed 17/23 (a first draft with function words like "che" dropped one: "che tempo fa" pulled in the clock; "data", "tag", "now" were dropped as common English). `run_shell` and `write_file` cases pass even without the words, because zero-score ties fill the free slots in profile order. An independent probe of 55 prompts in five languages: 39/55 → 54/55, no regressions. Live on LFM2.5-1.2B: "cerca online ultime news su anthropic stocks" with `/tools all` now calls `web_search`.
+
 ## Next
 
 - **Web tools on the console models**: run the `web` cases and `--variant web` (now the default profile when `[web]` is set) on lfm25-8b-a1b and the other console models, and tune from there. Browsers and JavaScript pages stay with MCP (Playwright).
 
+- **Tool retrieval, next steps** (from current practice: Anthropic's tool search recommends "keywords that match how users describe tasks", which is what `keywords.py` does; ToolRet, Toolshed and Tool2Vec show enriched documents and query context help any retriever), cheapest first:
+  - accent folding and light stemming (Snowball it/es/fr/de/pt) in `harness/bm25.tokens`, so "cercami", "météo"/"meteo" and German compounds match;
+  - the query from the last user turn plus the previous one or two at lower weight, and tools called in recent turns kept in the set (fewer set changes, so fewer full re-prefills: chat templates render tools at the start of the prompt);
+  - generated example requests per tool and language (offline, by a larger model) instead of hand-kept word lists;
+  - hybrid BM25 + a small multilingual embedding model on the client CPU (multilingual-e5-small 118M or EmbeddingGemma-300m), fused by reciprocal rank, if the per-language recall still shows misses. A model-driven `search_tools` meta-tool only as a fallback: every search costs a full generation on the single slot.
 - **Semantic tool retrieval**, only if MCP use shows BM25 misses that matter: embeddings from a backend with a separate embedding endpoint. Not on xllama, where embeddings share the single resident session with chat.
 
 ## Asks for the xllama server

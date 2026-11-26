@@ -406,7 +406,13 @@ def launch_repl(
                 profile_for=profile_for,
                 color=output.use_color(sys.stdout),
             )
-        repl.on_language = lambda code: warn_language(rs.model, profile_for(rs.model), code)
+
+        def on_language(code: str | None) -> None:
+            note = language_note(rs.model, profile_for(rs.model), code)
+            if note:
+                repl.note(note)  # same look as the startup note
+
+        repl.on_language = on_language
         from xllama_remote.ui.screen import alternate_screen
 
         # Only the REPL itself: trust, picker and startup errors stay on the

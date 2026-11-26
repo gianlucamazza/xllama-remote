@@ -111,8 +111,11 @@ def test_extra_tools_are_mcp_shaped_and_never_run(tmp_path: Path) -> None:
     ctx = ToolContext(tmp_path, Permissions(cwd=tmp_path))
     assert all(t.run({}, ctx) == STUB for t in EXTRA)
     for case in evals.load_cases():
-        if case.category == "retrieval":
+        if case.category == "retrieval" and case.profile == "read":
             assert case.extra_tools and set(case.expect) <= set(names), case.id
+        elif case.category == "retrieval":  # built-in retrieval over a whole profile
+            builtin = {t.name for t in get_tools(case.profile, web=True)}
+            assert not case.extra_tools and set(case.expect) <= builtin, case.id
 
 
 @respx.mock

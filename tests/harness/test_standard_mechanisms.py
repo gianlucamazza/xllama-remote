@@ -189,3 +189,25 @@ def test_selected_tools_keep_profile_order_for_a_stable_prefix() -> None:
     assert ranked.index("beta") < ranked.index("alpha")  # beta scores higher...
     picked = [t.name for t in tool_retrieval.select(tools, "weather forecast", 4)]
     assert picked == ["list_dir", "read_file", "alpha", "beta"]  # ...but order is the profile's
+
+
+@pytest.mark.parametrize(
+    ("prompt", "tool"),
+    [
+        ("cerca online ultime news su anthropic stocks", "web_search"),
+        ("search the web for the latest anthropic stock news", "web_search"),
+        ("busca en internet las últimas noticias", "web_search"),
+        ("apri https://docs.python.org/3/ e riassumila", "web_fetch"),
+        ("esegui git status", "run_shell"),
+        ("wie spät ist es?", "get_current_time"),
+    ],
+)
+def test_retrieval_understands_the_users_language(prompt: str, tool: str) -> None:
+    """All built-in tools on a 6-tool model: the words people type, in their language."""
+    picked = [t.name for t in tool_retrieval.select(get_tools("all", web=True), prompt, 6)]
+    assert tool in picked, picked
+
+
+def test_retrieval_words_are_never_sent_to_the_model() -> None:
+    tool = {t.name: t for t in get_tools("all", web=True)}["web_search"]
+    assert "notizie" in tool.doc and "notizie" not in str(tool.schema())
