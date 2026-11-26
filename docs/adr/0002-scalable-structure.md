@@ -1,6 +1,6 @@
 # ADR 0002: explicit boundaries, an eval check registry, negotiated server capabilities
 
-- **Status:** accepted
+- **Status:** accepted; decisions 1–3 implemented (#56, #59), 4 already in place, 5 deferred (see «Amendment, 2026-11-26»)
 - **Date:** 2026-11-26
 - **Issues:** #54 (this ADR); implementation in one PR per phase (boundaries, evals, capabilities and sampling)
 
@@ -10,7 +10,7 @@ The package layers are clean today: `api` → `harness` → `ui` → `cli`, and 
 
 - **Mixed modules.** `cli/common.py` (511 lines) holds the CLI state, folder trust, the agent factory, the MCP hub and warnings. `api/client.py` (729 lines) holds the transport, the wire parsing (`parse_completion`, stream events) and every endpoint.
 - **Evals.** `harness/evals/__init__.py` (617 lines) and one `cases_v1.jsonl` (160 cases, 9 categories). A new check touches four places: `Case`, `CaseResult`, `EvalReport.summary()` and the metric tuple hard-coded in `cli/model.py`. The `abstention` check and the `empty_replies` metric each needed all four.
-- **Server capabilities.** They are a static table per backend kind (`api/backend.py`, `CAPABILITIES`). Since xllama #572, `/health` reports the build's own capabilities, and xlr does not read them.
+- **Server capabilities.** ~~They are a static table per backend kind, and xlr does not read `/health`.~~ Wrong when written: `api/backend.from_health` and `State.capabilities` already read `/health` `capabilities` (xllama #572), with the per-kind table as the fallback. See the amendment.
 - **Sampling parameters.** They are a fixed set in `XllamaClient.chat_body`, and `temperature` travels alone from `ModelProfile` through `ConversationState`, `Agent`, the runtime and the evals. Sending `top_k` or a repetition penalty (xllama #609) would change five signatures, and the parameter names differ by server (`repeat_penalty` in llama.cpp, no `top_k` in the OpenAI API).
 
 ## Options
@@ -48,3 +48,11 @@ The package layers are clean today: `api` → `harness` → `ui` → `cli`, and 
 - Phase 4 changes requests. It is verified per backend dialect, with `/health` mocked with and without `capabilities`, and by real evals within noise.
 - xllama: #609 should also make `/health` report the sampling parameters it accepts, so the client does not have to assume them. Work in that repository follows its own rules: a separate worktree from `origin/main`, no client name in its issues or docs, and console use coordinated with its maintainers.
 - What stays out: plugin entry points, dynamic loading, and a second transport. None is needed for the next steps in the [roadmap](../ROADMAP.md).
+
+## Amendment, 2026-11-26
+
+Checked against the code while implementing phase 4:
+
+- **Decision 4 was already in place.** `api/backend.from_health` maps the `/health` `capabilities` (xllama #572) onto xlr's names, and `cli/state.State.capabilities` uses them, falling back to `CAPABILITIES` only for servers that do not report them. Commands ask `State.require(client, capability, …)`, not the backend kind. Nothing to build; the Context bullet above was wrong.
+- **Decision 5 is deferred.** No server would read the new parameters today. xllama drops unknown fields silently (`docs/api-endpoint.md`: "Most other fields are ignored") until #609 lands. The strict OpenAI API rejects `top_k`, and llama.cpp and vLLM spell the repetition penalty differently. The model-card values in question are for the xllama catalogue. Building a dialect layer now would mean designing against a contract that does not exist yet. It resumes when #609 makes `/health` report the sampling parameters it accepts: `Sampling` is then designed against that contract, with the model-card values measured by `xlr model eval --compare` before they enter `api/catalog.py`. Until then, `temperature` stays the one sampling field in `ModelProfile`.
+
