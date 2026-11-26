@@ -49,8 +49,9 @@ def _port() -> int:
 
 def _open_runtime(st: State, client: XllamaClient) -> OpenRuntime:
     """How the daemon opens a saved session: the REPL's model and profile
-    rules, the session's own folder and tool profile, its own MCP hub, and no
-    approver (a tool that needs asking is denied until #42 routes the prompt)."""
+    rules, the session's own folder and tool profile, and its own MCP hub.
+    The service gives each turn its approver (#42); the daemon's terminal is
+    never asked."""
 
     def open_runtime(
         session: Session,

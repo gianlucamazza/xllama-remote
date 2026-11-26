@@ -300,5 +300,5 @@ class Permissions:
         else:
             return Decision(False, "needs approval, but there is no interactive terminal")
         if allowed:
-            return Decision(True, "approved by user")
-        return Decision(False, "declined by user")
+            return Decision(True, "approved by the user")
+        return Decision(False, "declined by the user")

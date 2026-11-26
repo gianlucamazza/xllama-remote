@@ -181,3 +181,85 @@ def test_a_read_only_tool_needs_no_approval(tmp_path: Path) -> None:
     kinds = [e["type"] for _, e in _events(http, sid)]
     assert "approval" not in kinds and "tool_result" in kinds and kinds[-1] == "done"
     _wait_idle(service, sid)
+
+
+def _writes(*names: str) -> Console:
+    calls = [
+        {
+            "index": i,
+            "id": f"c{i}",
+            "type": "function",
+            "function": {
+                "name": "write_file",
+                "arguments": json.dumps({"path": n, "content": "x"}),
+            },
+        }
+        for i, n in enumerate(names)
+    ]
+    first = _sse(_chunk({"tool_calls": calls}, finish="tool_calls"), "data: [DONE]\n\n")
+    replies = iter([first, _reply("ok")])
+    return Console(lambda _r: next(replies))
+
+
+def test_an_allow_followed_by_a_cancel_never_runs_the_tool(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    for _ in range(10):
+        http, service, store, _ = _setup(tmp_path, _write_then_answer())
+        sid = _session(http, work)
+        http.post(f"/v1/sessions/{sid}/messages", json={"content": "write x.txt"})
+        approval = _wait_pending(service, sid)
+        service.answer(sid, approval, True)
+        service.cancel(sid)  # right after the allow, before the write can happen
+        _wait_idle(service, sid)
+        assert not (work / "x.txt").exists()
+        log = service.log_of(sid)
+        assert log is not None and log.events[-1]["type"] == "cancelled"
+        assert store.load(sid).messages == []
+
+
+def test_the_grace_runs_from_when_the_last_reader_left(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    http, service, _, _ = _setup(tmp_path, _writes("a.txt", "b.txt", "c.txt"))
+    service.reconnect_grace_s = 0.5
+    sid = _session(http, work)
+    start = time.monotonic()
+    http.post(f"/v1/sessions/{sid}/messages", json={"content": "write three files"})
+    _wait_idle(service, sid)  # nobody ever reads: one grace in all, not one per question
+    assert time.monotonic() - start < 1.5
+    log = service.log_of(sid)
+    assert log is not None
+    reasons = [e["reason"] for e in log.events if e["type"] == "approval_resolved"]
+    assert reasons == ["no client connected to answer"] * 3
+    assert not list(work.iterdir())
+
+
+def test_after_a_timeout_the_rest_of_the_turn_is_denied_at_once(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    http, service, _, _ = _setup(tmp_path, _writes("a.txt", "b.txt"))
+    service.approval_timeout_s = 0.3
+    sid = _session(http, work)
+    http.post(f"/v1/sessions/{sid}/messages", json={"content": "write two files"})
+    events = [e for _, e in _events(http, sid)]  # a silent reader
+    asked = [e for e in events if e["type"] == "approval"]
+    reasons = [e["reason"] for e in events if e["type"] == "approval_resolved"]
+    assert len(asked) == 1 and "expires_at" in asked[0]
+    assert "no answer within 0.3 s" in reasons[0]
+    denied = [e["message"] for e in events if e["type"] == "denied"]
+    assert any("an earlier approval in this turn went unanswered" in m for m in denied)
+    assert not list(work.iterdir())
+    _wait_idle(service, sid)
+
+
+def test_the_approval_settings_must_be_positive(tmp_path: Path) -> None:
+    from xllama_remote.harness.sessions import SessionStore
+
+    with pytest.raises(ValueError):
+        Service(
+            SessionStore(tmp_path),
+            lambda s: (None, None),
+            trusted=lambda p: True,
+            reconnect_grace_s=0,
+        )  # type: ignore[arg-type,return-value]

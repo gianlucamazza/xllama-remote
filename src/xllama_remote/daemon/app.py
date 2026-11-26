@@ -176,8 +176,8 @@ def _service_routes(service: Service) -> list[Route]:
             index = turn_log.start_after(request.headers.get("last-event-id"))
             turn_log.attach()  # a reader: a pending approval can still be answered
             try:
-                pending = turn_log.pending
-                if pending is not None and turn_log.events.index(pending) < index:
+                pending = turn_log.pending_before(index)
+                if pending is not None:
                     yield frame(pending)  # a reconnect must see the open question again
                 while True:
                     fresh, done = await turn_log.next(index, KEEPALIVE_S)

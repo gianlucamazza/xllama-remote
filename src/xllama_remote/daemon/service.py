@@ -10,8 +10,8 @@ from ``Last-Event-ID``.
 One turn at a time in the whole process: the console has one compute slot,
 so a turn on another session gets :class:`Busy` (503) instead of a second
 console request. A second turn on the same session is a :class:`Conflict`
-(409). Tool approvals are not routed yet (#42): without an approver a tool
-that needs asking is denied, as with no terminal.
+(409). A tool that needs asking is asked of the client (an ``approval``
+event, answered with :meth:`Service.answer`); no answer is a deny (#42).
 
 Locking: ``_lock`` guards only the in-memory tables (open sessions, who is
 running, who holds the console). Opening a session (model list, MCP servers)
@@ -106,21 +106,47 @@ class TurnLog:
         self.events: list[Event] = []
         self.done = False
         self.readers = 0  # event streams reading this turn now (approval grace)
+        # Since when nobody reads the turn (None while someone does). The grace
+        # runs from here, not from each approval: a client gone long ago does
+        # not get 30 s more per question.
+        self.alone_since: float | None = time.monotonic()
         self.pending: Event | None = None  # the open approval's event, re-sent on reconnect
+        self.pending_index = -1
+        self.answered: set[str] = set()  # this turn's resolved approval ids
+        self.unanswered = False  # an approval timed out: the rest of the turn is denied
         self._lock = threading.Lock()
         self._waiters: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
 
     def attach(self) -> None:
         with self._lock:
             self.readers += 1
+            self.alone_since = None
 
     def detach(self) -> None:
         with self._lock:
             self.readers -= 1
+            if self.readers == 0:
+                self.alone_since = time.monotonic()
 
-    def set_pending(self, event: Event | None) -> None:
+    def ask(self, event: Event) -> Event:
+        """Add an approval question and make it the pending one, atomically, so
+        a reader that connects in between still gets it re-sent."""
         with self._lock:
-            self.pending = event
+            stored = {"id": f"{self.prefix}-{len(self.events)}", **event}
+            self.events.append(stored)
+            self.pending, self.pending_index = stored, len(self.events) - 1
+            self._wake()
+            return stored
+
+    def settle(self, approval_id: str) -> None:
+        with self._lock:
+            self.pending, self.pending_index = None, -1
+            self.answered.add(approval_id)
+
+    def pending_before(self, index: int) -> Event | None:
+        """The open question if a reader starting at ``index`` would miss it."""
+        with self._lock:
+            return self.pending if self.pending is not None and self.pending_index < index else None
 
     def add(self, event: Event) -> Event:
         with self._lock:
@@ -207,7 +233,6 @@ class OpenSession:
     cancel: CancelToken | None = None
     running: bool = False  # set and cleared under Service._lock
     pending: Pending | None = None  # the approval this turn waits for
-    answered: set[str] = field(default_factory=set)  # approval ids already resolved
 
 
 # open_runtime(session) -> (runtime, close): built by the CLI layer, which knows
@@ -231,6 +256,11 @@ class Service:
     # when none is reading the turn (ADR 0001); both end in a deny.
     approval_timeout_s: float = 300.0
     reconnect_grace_s: float = 30.0
+
+    def __post_init__(self) -> None:
+        if self.approval_timeout_s <= 0 or self.reconnect_grace_s <= 0:
+            raise ValueError("approval_timeout_s and reconnect_grace_s must be positive")
+
     # Turn numbers count across the whole daemon, so a session closed and
     # opened again never reuses an event id.
     turns: int = 0
@@ -362,7 +392,8 @@ class Service:
         with self._lock:
             current = self.sessions.get(session_id)
             pending = current.pending if current is not None else None
-            done = current is not None and approval_id in current.answered
+            last = current.log if current is not None else self.last_logs.get(session_id)
+            done = last is not None and approval_id in last.answered
         if pending is not None and pending.id == approval_id:
             reason = "approved by the user" if allow else "declined by the user"
             if pending.resolve(allow, reason):
@@ -506,42 +537,49 @@ class Service:
         Ends with the controller's answer, or a deny: no answer within
         ``approval_timeout_s``, no client reading the turn for
         ``reconnect_grace_s``, a cancel, or the daemon stopping."""
+        if cancel.cancelled or self.closing:  # never ask on behalf of a dead turn
+            return Decision(False, "the turn was cancelled")
+        if turn.unanswered:
+            return Decision(False, "an earlier approval in this turn went unanswered")
         pending = Pending(request)
         with self._lock:
             current.pending = pending
-        event = turn.add(
-            {
-                "type": "approval",
-                "approval": pending.id,
-                "tool": request.tool,
-                "target": request.target,
-                "summary": request.summary,
-                "timeout_s": self.approval_timeout_s,
-            }
-        )
-        turn.set_pending(event)
-        clock = time.monotonic
-        deadline = clock() + self.approval_timeout_s
-        alone_since: float | None = None
-        tick = min(0.25, self.reconnect_grace_s / 4, self.approval_timeout_s / 4)
-        while not pending.wait(tick):
-            now = clock()
-            if cancel.cancelled:
-                pending.resolve(False, "the turn was cancelled")
-            elif now >= deadline:
-                pending.resolve(False, f"no answer within {self.approval_timeout_s:g} s")
-            elif turn.readers > 0:
-                alone_since = None
-            elif alone_since is None:
-                alone_since = now
-            elif now - alone_since >= self.reconnect_grace_s:
-                pending.resolve(False, "no client connected to answer")
-        decision = pending.decision
-        assert decision is not None
-        with self._lock:
-            current.pending = None
-            current.answered.add(pending.id)
-        turn.set_pending(None)
+        try:
+            wall_deadline = time.time() + self.approval_timeout_s
+            turn.ask(
+                {
+                    "type": "approval",
+                    "approval": pending.id,
+                    "tool": request.tool,
+                    "target": request.target,
+                    "summary": request.summary,
+                    "timeout_s": self.approval_timeout_s,
+                    "expires_at": round(wall_deadline, 3),  # what is left, after a reconnect
+                }
+            )
+            clock = time.monotonic
+            deadline = clock() + self.approval_timeout_s
+            tick = max(0.01, min(0.25, self.reconnect_grace_s / 4, self.approval_timeout_s / 4))
+            while not pending.wait(tick):
+                now = clock()
+                alone = turn.alone_since
+                if cancel.cancelled or self.closing:
+                    pending.resolve(False, "the turn was cancelled")
+                elif now >= deadline:
+                    turn.unanswered = True
+                    pending.resolve(False, f"no answer within {self.approval_timeout_s:g} s")
+                elif alone is not None and now - alone >= self.reconnect_grace_s:
+                    pending.resolve(False, "no client connected to answer")
+            decision = pending.decision
+            assert decision is not None
+            if decision.allowed and (cancel.cancelled or self.closing):
+                # Allowed, then cancelled before it could run: the cancel wins.
+                decision = Decision(False, "the turn was cancelled")
+        finally:
+            pending.resolve(False, "the approval ended")  # no-op once answered
+            with self._lock:
+                current.pending = None
+            turn.settle(pending.id)
         turn.add(
             {
                 "type": "approval_resolved",
