@@ -32,13 +32,29 @@ def test_sigterm_still_restores_the_screen() -> None:
     import os
     import signal
 
+    before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGTSTP)
     out = io.StringIO()
     with pytest.raises(SystemExit), alternate_screen(out, enabled=True):
         os.kill(os.getpid(), signal.SIGTERM)
     assert out.getvalue().endswith(LEAVE)
-    assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL or callable(
-        signal.getsignal(signal.SIGTERM)
-    )
+    assert (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGTSTP)) == before
+
+
+def test_suspend_shows_the_normal_screen_and_returns(monkeypatch: pytest.MonkeyPatch) -> None:
+    import signal
+
+    from xllama_remote.ui import screen
+
+    stopped: list[int] = []
+    monkeypatch.setattr(screen.os, "kill", lambda _pid, signum: stopped.append(signum))
+    out = io.StringIO()
+    with alternate_screen(out, enabled=True):
+        handler = signal.getsignal(signal.SIGTSTP)
+        assert callable(handler)
+        handler(signal.SIGTSTP, None)  # Ctrl+Z during a turn
+        assert signal.getsignal(signal.SIGTSTP) is handler  # ready for the next one
+    assert stopped == [signal.SIGTSTP]
+    assert out.getvalue() == ENTER + LEAVE + ENTER + LEAVE
 
 
 def test_picker_survives_a_second_cancel_key(monkeypatch: pytest.MonkeyPatch) -> None:
