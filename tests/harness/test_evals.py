@@ -95,8 +95,8 @@ def test_compare_counts_content_failures() -> None:
         ]
     }
     diff = evals.compare(now, base)
-    assert diff["passed"] == "1 → 0" and diff["fixed"] == [] and diff["broken"] == ["x"]
-    assert diff["discordant"] == {"gained": 0, "lost": 1}
+    assert diff["pass_rate"] == "100% → 0%" and diff["fixed"] == [] and diff["broken"] == ["x"]
+    assert diff["cases_changed"] == {"better": 0, "worse": 1}
 
 
 def test_extra_tools_are_mcp_shaped_and_never_run(tmp_path: Path) -> None:
@@ -215,9 +215,25 @@ def test_compare_is_paired_and_flags_noise() -> None:
     assert diff["within_noise"] and diff["p_value"] == 1.0 and diff["pass_rate_change"] == 0
     better = {"results": [_row(f"c{i}", True, t) for i in range(20) for t in range(3)]}
     diff = evals.compare(better, same)
-    assert diff["discordant"] == {"gained": 30, "lost": 0}
-    assert not diff["within_noise"] and diff["p_value"] < 0.001
+    assert diff["cases_changed"] == {"better": 10, "worse": 0}
+    assert not diff["within_noise"] and diff["p_value"] < 0.01
     assert len(diff["fixed"]) == 10 and diff["broken"] == []
+
+
+def test_compare_counts_cases_not_trials() -> None:
+    """Trials of one case are correlated: one case flipping in all 6 trials is one case."""
+    base = {"results": [_row(f"c{i}", False, t) for i in range(21) for t in range(6)]}
+    now = {"results": [_row(f"c{i}", i == 0, t) for i in range(21) for t in range(6)]}
+    diff = evals.compare(now, base)
+    assert diff["cases_changed"] == {"better": 1, "worse": 0} and diff["p_value"] == 1.0
+    assert diff["within_noise"]
+
+
+def test_compare_uses_only_common_cases_and_any_trial_counts() -> None:
+    base = {"results": [_row("a", True), _row("b", False)]}
+    now = {"results": [_row("a", t % 2 == 0, t) for t in range(4)]}
+    diff = evals.compare(now, base)
+    assert diff["cases"] == 1 and diff["pass_rate"] == "100% → 50%"
 
 
 def test_compare_reads_reports_without_trials() -> None:
@@ -225,12 +241,12 @@ def test_compare_reads_reports_without_trials() -> None:
     assert evals.compare(old, old)["cases"] == 1
 
 
-def test_mcnemar_exact_matches_the_binomial() -> None:
-    from xllama_remote.harness.evals.stats import mcnemar_exact
+def test_sign_test_matches_the_binomial() -> None:
+    from xllama_remote.harness.evals.stats import sign_test
 
-    assert mcnemar_exact(0, 0) == 1.0
-    assert abs(mcnemar_exact(0, 5) - 0.0625) < 1e-9  # 2 * 0.5**5
-    assert mcnemar_exact(3, 3) == 1.0
+    assert sign_test(0, 0) == 1.0
+    assert abs(sign_test(0, 5) - 0.0625) < 1e-9  # 2 * 0.5**5
+    assert sign_test(3, 3) == 1.0
 
 
 @respx.mock

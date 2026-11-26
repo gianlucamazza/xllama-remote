@@ -8,8 +8,9 @@ datapoints", ICML 2025). So:
 * intervals are a percentile bootstrap over **cases** (trials of one case are
   not independent), with a fixed seed so a report is reproducible;
 * two reports are compared **paired** on the same cases (Miller, "Adding Error
-  Bars to Evals", 2024): an exact two-sided binomial test on the discordant
-  trials (McNemar's exact test) and a bootstrap interval for the difference.
+  Bars to Evals", 2024), one outcome per case: an exact sign test on the cases
+  that got better vs worse (McNemar's exact test when there is one trial per
+  case) and a bootstrap interval for the mean per-case difference.
 """
 
 from __future__ import annotations
@@ -22,8 +23,8 @@ RESAMPLES = 2000
 SEED = 1234  # fixed: the same report always gets the same interval
 
 
-def mcnemar_exact(b: int, c: int) -> float:
-    """Two-sided p-value for ``b`` vs ``c`` discordant pairs under H0: p = 0.5."""
+def sign_test(b: int, c: int) -> float:
+    """Exact two-sided p-value for ``b`` vs ``c`` changed cases under H0: p = 0.5."""
     n = b + c
     if n == 0:
         return 1.0

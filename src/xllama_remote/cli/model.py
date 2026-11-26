@@ -221,6 +221,7 @@ def eval_cmd(
         f"{model} [{variant}] suite {report.suite}: {summary['passed']}/{summary['total']}"
         f" (pass rate {summary['pass_rate']:.0%}, 95% CI {low:.0%}–{high:.0%}{trials})",
         markup=False,
+        soft_wrap=True,
     )
     keys: tuple[str, ...] = (
         "by_category",
@@ -237,9 +238,12 @@ def eval_cmd(
         lo, hi = cmp["change_ci95"]
         verdict = "within noise" if cmp["within_noise"] else "outside noise"
         out.print(
-            f"  vs baseline: {cmp['passed']} passed; pass rate {cmp['pass_rate_change']:+.0%}"
-            f" (95% CI {lo:+.0%}…{hi:+.0%}, {verdict}; McNemar p={cmp['p_value']})",
+            f"  vs baseline ({cmp['cases']} cases): pass rate {cmp['pass_rate']}"
+            f" ({cmp['pass_rate_change']:+.0%}, 95% CI {lo:+.0%}…{hi:+.0%}, {verdict};"
+            f" {cmp['cases_changed']['better']} better, {cmp['cases_changed']['worse']} worse,"
+            f" sign test p={cmp['p_value']})",
             markup=False,
+            soft_wrap=True,
         )
         for key in ("fixed", "broken"):
             if cmp[key]:
