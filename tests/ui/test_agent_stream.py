@@ -143,3 +143,38 @@ def test_stream_rejection_falls_back_only_once_across_repl_turns(tmp_path: Path)
         repl.run()
     assert sent == [True, False, False]
     assert out.getvalue() == "ok\nok\n"
+
+
+def test_a_streamed_answer_is_shown_once_when_saving_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xllama_remote.api.errors import XlrError
+    from xllama_remote.harness.sessions import Session
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return _sse(_chunk({"content": "answer"}, finish="stop"), "data: [DONE]\n\n")
+
+    def full_disk(*_args: object, **_kwargs: object) -> None:
+        raise XlrError("disk full")
+
+    out, err = io.StringIO(), io.StringIO()
+    lines = iter(["hi", "/exit"])
+    session = SessionStore(tmp_path / "sessions").create()
+    monkeypatch.setattr(Session, "extend", full_disk)
+    with XllamaClient(BASE_URL, transport=httpx.MockTransport(handler)) as client:
+        repl = Repl(
+            client,
+            ReplState(model="m"),
+            session=session,
+            input_fn=lambda _: next(lines),
+            out=out,
+            err=err,
+            stream_agent=True,
+            agent_factory=lambda _: Agent(
+                client, tools=[], permissions=Permissions(tmp_path), on_event=repl.agent_event
+            ),
+        )
+        repl.run()
+    assert out.getvalue() == "answer\n"
+    assert "Turn not saved or added to the conversation: disk full" in err.getvalue()
+    assert repl.state.history == []
