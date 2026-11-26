@@ -490,30 +490,35 @@ def save(report: EvalReport, directory: Path | None = None) -> Path:
 
 
 def compare(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
-    """Paired comparison on the cases both reports ran.
+    """Paired comparison on the cases both reports ran; the unit is the case.
 
-    ``discordant`` counts trial pairs (same case, same trial index) that only
-    one report passed; ``p_value`` is McNemar's exact test on them. The
-    interval is for the mean per-case difference in pass rate. A case is
-    listed as fixed or broken only when its pass rate moved by at least 0.5.
+    Trials of one case are correlated, so every statistic is per case: its
+    pass rate in each report (any number of trials), the mean difference with
+    a bootstrap interval over cases, and an exact sign test on the cases that
+    got better vs worse (McNemar's exact test when each report has one trial).
+    A case is listed as fixed or broken only when its rate moved by >= 0.5.
     """
     now, before = _per_case(current["results"]), _per_case(baseline["results"])
     common = sorted(set(now) & set(before))
-    gained = lost = 0
-    for case in common:
-        for a, b in zip(now[case], before[case], strict=False):
-            gained += a and not b
-            lost += b and not a
-    diffs = {c: sum(now[c]) / len(now[c]) - sum(before[c]) / len(before[c]) for c in common}
+
+    def rate(per: dict[str, list[bool]], case: str) -> float:
+        return sum(per[case]) / len(per[case])
+
+    diffs = {c: rate(now, c) - rate(before, c) for c in common}
+    better = sum(d > 0 for d in diffs.values())
+    worse = sum(d < 0 for d in diffs.values())
     low, high = stats.bootstrap_mean(list(diffs.values()))
-    mean = sum(diffs.values()) / len(diffs) if diffs else 0.0
+
+    def mean_rate(per: dict[str, list[bool]]) -> float:
+        return sum(rate(per, c) for c in common) / len(common) if common else 0.0
+
     return {
-        "passed": f"{sum(map(sum, before.values()))} → {sum(map(sum, now.values()))}",
         "cases": len(common),
-        "pass_rate_change": round(mean, 3),
+        "pass_rate": f"{mean_rate(before):.0%} → {mean_rate(now):.0%}",
+        "pass_rate_change": round(mean_rate(now) - mean_rate(before), 3),
         "change_ci95": [round(low, 3), round(high, 3)],
-        "discordant": {"gained": gained, "lost": lost},
-        "p_value": round(stats.mcnemar_exact(gained, lost), 4),
+        "cases_changed": {"better": better, "worse": worse},
+        "p_value": round(stats.sign_test(better, worse), 4),
         "within_noise": low <= 0 <= high,
         "fixed": sorted(c for c, d in diffs.items() if d >= 0.5),
         "broken": sorted(c for c, d in diffs.items() if d <= -0.5),

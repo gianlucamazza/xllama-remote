@@ -98,7 +98,7 @@ What the harness does **not** do: guess the user's language, route tools by keyw
 
 - `--repeat N`: trial t sends `seed + t`; the summary has the mean per-case pass rate (pass^1) with a 95% percentile bootstrap interval over cases (not the normal approximation, which is too narrow below a few hundred items) and, for N > 1, the cases that passed every trial (pass^k, as in τ-bench).
 - `missing_param` cases get a second step: `asked_after_error` says whether, after a tool error, the model asked the user or called again (the score is still the first call).
-- `--compare`: paired on the cases both reports ran. McNemar's exact test on trial pairs that only one report passed, a bootstrap interval for the mean per-case difference, `within_noise` when it contains zero (`harness/evals/stats.py`, no dependencies, fixed resampling seed).
+- `--compare`: paired on the cases both reports ran, one outcome per case, since trials of one case are correlated. Each case's pass rate (any number of trials) in both reports; the mean difference with a bootstrap interval over cases, `within_noise` when it contains zero; an exact sign test on the cases that got better vs worse, which is McNemar's exact test when each report has one trial (`harness/evals/stats.py`, no dependencies, fixed resampling seed).
 
 ## MCP client
 
