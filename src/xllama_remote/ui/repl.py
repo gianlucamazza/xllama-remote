@@ -8,35 +8,45 @@ server is stateless. Slash commands are handled locally.
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
 
-from xllama_remote.api.client import XllamaClient
+from rich.console import Console
+
+from xllama_remote.api.client import RequestProgress, StreamEvent, XllamaClient
 from xllama_remote.api.errors import XlrError
-from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.agent import Agent, AgentEvent
 from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
 from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
 from xllama_remote.harness.language import NAMES, normalize
-from xllama_remote.harness.models import empty_reply_note, reply_budget
-from xllama_remote.harness.reasoning import ThinkSplitter
-from xllama_remote.harness.sessions import Session
+from xllama_remote.harness.models import ModelProfile, empty_reply_note, reply_budget
+from xllama_remote.harness.reasoning import strip as strip_reasoning
+from xllama_remote.harness.sessions import Session, display_question
 from xllama_remote.harness.tools.registry import known_profile
 from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
+from xllama_remote.ui import output, render
 
 Message = dict[str, Any]
 
-HELP = """\
-/help              this list
-/model ID          switch model
-/tools PROFILE     none (plain chat), read, edit, shell, web, all (auto = all)
-/compact           summarize older turns into one message (the model writes it)
-/compact trim      drop old tool results and turns instead (no request)
-/lang CODE|auto    reply language (it, en, es…); auto = the model mirrors you
-/thinking on|off   show the reasoning of thinking models (hidden by default)
-/clear             forget the conversation
-/exit              quit (Ctrl-D works too)"""
+COMMANDS = {
+    "/help": ("", "this list"),
+    "/history": (" [N]", "show the last N exchanges (default 5)"),
+    "/status": ("", "show session state and last-turn token usage"),
+    "/model": (" ID", "switch model"),
+    "/tools": (" PROFILE", "none (plain chat), read, edit, shell, web, all (auto = all)"),
+    "/compact": (" [trim]", "summarize older turns, or drop them with trim"),
+    "/lang": (" CODE|auto", "reply language (it, en, es…); auto = the model mirrors you"),
+    "/thinking": (" on|off", "show the reasoning of thinking models (hidden by default)"),
+    "/clear": ("", "forget the conversation"),
+    "/exit": ("", "quit (Ctrl+D works too)"),
+    "/quit": ("", "alias for /exit"),
+}
+
+HELP = "\n".join(f"{cmd + args:<19}{help_text}" for cmd, (args, help_text) in COMMANDS.items())
 
 
 @dataclass
@@ -69,71 +79,106 @@ class Repl:
         input_fn: Callable[[str], str] = input,
         out: TextIO,
         err: TextIO,
+        enhanced: bool = False,
+        save: bool = True,
+        resumed: bool = False,
+        stream_agent: bool = False,
     ) -> None:
         self.client = client
         self.state = state
-        self.session = session
+        self.session = session if save else None
+        self.resumed = session if resumed else None
+        self.last_usage: tuple[str | None, dict[str, int]] | None = None
         self.agent_factory = agent_factory
         self.input_fn = input_fn
         self.out = out
         self.err = err
-        self.profile_for: Callable[[str | None], Any] | None = None
+        self.enhanced = enhanced
+        self.stream_agent = stream_agent
+        self._agent_preview: render.ReplStream | None = None
+        self.console = (
+            Console(file=out, highlight=False)
+            if enhanced and output.is_tty(out) and output.use_color(out)
+            else None
+        )
+        self.progress = (
+            render.ReplProgress(Console(file=err, no_color=not output.use_color(err)))
+            if enhanced and output.is_tty(err)
+            else None
+        )
+        self.profile_for: Callable[[str | None], ModelProfile] | None = None
+        self.select_tools: Callable[[str], str] | None = None
         self.on_language: Callable[[str | None], None] | None = None
         if session:
             state.history = list(session.messages)
 
     def _say(self, text: str, *, to_err: bool = False) -> None:
         stream = self.err if to_err else self.out
-        stream.write(text + "\n")
+        stream.write(output.literal(text) + "\n")
         stream.flush()
 
-    def _persist(self, messages: list[Message]) -> None:
+    def _save_turn(self, messages: list[Message], model: str | None) -> None:
         if self.session:
-            self.session.extend(messages)
+            try:
+                self.session.extend(messages, model=model)
+            except (XlrError, KeyboardInterrupt) as exc:
+                detail = str(exc) or "interrupted"
+                raise XlrError(f"Turn not saved or added to the conversation: {detail}") from exc
 
     def run(self) -> None:
         mode = "agent" if self.state.agent else "chat"
         self._say(
             f"xlr {mode} · model {self.state.model or 'console default'} · /help", to_err=True
         )
+        if self.resumed:
+            self._say(f"Resumed {self.resumed.id} · {self.resumed.title} · /history", to_err=True)
+        if self.enhanced:
+            self._say("Enter sends · Alt+Enter adds a line · Tab completes", to_err=True)
         while True:
             try:
-                line = self.input_fn("xlr> ").strip()
+                line = self.input_fn("xlr> ")
             except (EOFError, KeyboardInterrupt):
                 self._say("", to_err=True)
                 return
-            if not line:
-                continue
-            if line.startswith("/"):
-                if self._command(line) == "exit":
-                    return
+            trimmed = line.strip()
+            if not trimmed:
                 continue
             try:
-                self._turn(line)
+                if trimmed.startswith("/") and (
+                    not self.enhanced or ("\n" not in line and "\r" not in line)
+                ):
+                    if self._command(trimmed) == "exit":
+                        return
+                else:
+                    self._turn(line if self.enhanced else trimmed)
             except XlrError as exc:
                 self._say(f"error: {exc}", to_err=True)
             except KeyboardInterrupt:
                 self._say("[interrupted]", to_err=True)
 
     def _command(self, line: str) -> str | None:
-        cmd, _, arg = line.partition(" ")
-        arg = arg.strip()
+        cmd, *args = line.split(maxsplit=1)
+        arg = args[0] if args else ""
         st = self.state
         if cmd in ("/exit", "/quit"):
             return "exit"
         if cmd == "/help":
             self._say(HELP)
+        elif cmd == "/history":
+            self._show_history(arg)
+        elif cmd == "/status" and not arg:
+            self._show_status()
         elif cmd == "/model" and arg:
-            st.model = arg
             if self.profile_for is not None:
                 prof = self.profile_for(arg)
                 st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
                 st.max_tokens = reply_budget(512, prof)
                 st.reasoning = prof.reasoning
+            st.model = arg
             self._say(f"model: {arg}", to_err=True)
         elif cmd == "/tools" and known_profile(arg):
-            st.tools = arg
-            self._say(f"tools: {arg}", to_err=True)
+            st.tools = self.select_tools(arg) if self.select_tools is not None else arg
+            self._say(f"tools: {st.tools}", to_err=True)
         elif cmd == "/lang":
             st.language = normalize(arg) if arg not in ("", "auto", "off") else None
             shown = NAMES.get(st.language or "", st.language) or "auto (the model mirrors you)"
@@ -144,9 +189,11 @@ class Repl:
             st.show_thinking = arg == "on"
             self._say(f"thinking: {'shown' if st.show_thinking else 'hidden'}", to_err=True)
         elif cmd == "/clear":
-            st.history = []
             if self.session:
                 self.session.rewrite([])
+            st.history = []
+            st.full_noted = False
+            self.last_usage = None
             self._say("history cleared", to_err=True)
         elif cmd == "/compact" and arg in ("", "trim"):
             self._compact(trim=arg == "trim")
@@ -154,11 +201,63 @@ class Repl:
             self._say(f"unknown or incomplete command: {line} (try /help)", to_err=True)
         return None
 
+    def _show_history(self, arg: str) -> None:
+        try:
+            limit = int(arg) if arg else 5
+        except ValueError:
+            limit = 0
+        if not 1 <= limit <= 50:
+            self._say("usage: /history [1–50]", to_err=True)
+            return
+
+        exchanges: deque[tuple[str, list[str]]] = deque(maxlen=limit)
+        for message in self.state.history:
+            body = message.get("content")
+            if not isinstance(body, str):
+                continue
+            role = message.get("role")
+            question = display_question(message)
+            if question is not None:
+                exchanges.append((question, []))
+            elif role == "assistant" and exchanges and not message.get("tool_calls"):
+                answer = strip_reasoning(body)
+                if answer.strip():
+                    exchanges[-1][1].append(answer)
+        if not exchanges:
+            self._say("No conversation history.")
+        for question, answers in exchanges:
+            self._say(f"User: {question}")
+            self._say("Assistant: " + ("\n".join(answers) if answers else "[no saved reply]"))
+
+    def _show_status(self) -> None:
+        st = self.state
+        language = NAMES.get(st.language or "", st.language) or "auto"
+        saving = f"saved session {self.session.id}" if self.session else "in memory"
+        estimate = estimate_tokens(st.history) if st.history else 0
+        self._say(
+            f"Model: {st.model or 'console default'} · Tools: {st.tools} · Language: {language}"
+        )
+        self._say(f"Session: {saving} · Context estimate: {estimate}/{st.n_ctx} tokens")
+        if self.last_usage is None:
+            self._say("No completed turn in this run.")
+            return
+        model, usage = self.last_usage
+        fields = (
+            ("prompt", "prompt_tokens"),
+            ("completion", "completion_tokens"),
+            ("cached", "cached_tokens"),
+            ("reasoning", "reasoning_tokens"),
+        )
+        counts = " · ".join(f"{label} {usage.get(key, '—')}" for label, key in fields)
+        self._say(f"Last turn ({model or 'console default'}, backend-reported tokens): {counts}")
+
     def _compact(self, *, trim: bool) -> None:
         st = self.state
         before = describe(st.history)
+        if self.session:
+            self.session.check_current()
         if trim:
-            st.history = fit(st.history, n_ctx=st.n_ctx // 2, reserve=0, keep_tool_results=1)
+            history = fit(st.history, n_ctx=st.n_ctx // 2, reserve=0, keep_tool_results=1)
         else:
             self._say("summarizing older turns…", to_err=True)
             try:
@@ -173,10 +272,12 @@ class Repl:
             except (CompactionError, XlrError) as exc:
                 self._say(f"not compacted: {exc}", to_err=True)
                 return
-            st.history = done.messages
-            self._say(done.summary, to_err=True)
+            history = done.messages
         if self.session:
-            self.session.rewrite(st.history)
+            self.session.rewrite(history)
+        st.history = history
+        if not trim:
+            self._say(done.summary, to_err=True)
         st.full_noted = False
         self._say(f"history: {before} → {describe(st.history)}", to_err=True)
 
@@ -194,18 +295,92 @@ class Repl:
         )
 
     def _turn(self, line: str) -> None:
-        self._answer(line)
+        if self.session:
+            self.session.check_current()
+        try:
+            self._answer(line)
+        finally:
+            self._close_progress()
         self._note_if_full()
+
+    def _close_progress(self) -> None:
+        if self.progress:
+            self.progress.close()
+
+    def _discard_agent_preview(self) -> None:
+        if self._agent_preview is not None:
+            self._agent_preview.pause()
+            self._agent_preview = None
+
+    def _agent_progress(self, event: RequestProgress) -> None:
+        if event.phase == "sending":
+            self._discard_agent_preview()
+        if self.progress:
+            self.progress.update(event)
+
+    def _agent_delta(self, event: StreamEvent) -> None:
+        self._close_progress()
+        if self._agent_preview is None:
+            console = self.console
+            if console is None and output.is_tty(self.out):
+                console = Console(file=self.out, no_color=True)
+            self._agent_preview = render.ReplStream(
+                self.out,
+                self.err,
+                console,
+                show_thinking=self.state.show_thinking,
+                provisional=True,
+            )
+        self._agent_preview.feed(event)
+
+    def _disable_agent_stream(self) -> None:
+        self.stream_agent = False
+
+    def agent_event(self, event: AgentEvent) -> None:
+        self._close_progress()
+        if event.kind in {"tool_call", "tool_result", "denied", "retry"}:
+            self._discard_agent_preview()
+        elif self._agent_preview is not None:
+            self._agent_preview.pause()
+        if event.kind == "reasoning":
+            if self.state.show_thinking:
+                self._say(event.message, to_err=True)
+        else:
+            render.print_event(event, literal=True)
+
+    def _answer_agent(self, line: str) -> None:
+        st = self.state
+        agent = self.agent_factory(st)
+        if self.stream_agent or self.progress:
+            agent.on_progress = self._agent_progress
+        if self.stream_agent:
+            agent.on_delta = self._agent_delta
+            agent.on_stream_rejected = self._disable_agent_stream
+        agent.tools = offered_tools(agent.tools, line, max_tools=st.max_tools)
+        try:
+            result = agent.run(line, history=st.history, language=st.language)
+        except (XlrError, KeyboardInterrupt):
+            self._close_progress()
+            if self._agent_preview is not None:
+                self._agent_preview.finish(complete=False)
+            raise
+        finally:
+            self._discard_agent_preview()
+        self._close_progress()
+        if self.console is not None:
+            render.repl_markdown(self.console, result.final)
+        else:
+            self._say(result.final)
+        model = result.model or st.model
+        self._save_turn(result.new_messages, model)
+        st.history = result.messages
+        if result.stopped == "done":
+            self.last_usage = model, result.usage
 
     def _answer(self, line: str) -> None:
         st = self.state
         if st.agent:
-            agent = self.agent_factory(st)
-            agent.tools = offered_tools(agent.tools, line, max_tools=st.max_tools)
-            result = agent.run(line, history=st.history, language=st.language)
-            st.history = result.messages
-            self._persist(result.new_messages)
-            self._say(result.final)
+            self._answer_agent(line)
             return
         built, added = chat_turn(st.history, line, language=st.language, cwd=st.cwd)
         messages, budget = fit_chat(
@@ -214,37 +389,36 @@ class Repl:
             max_tokens=st.max_tokens,
             reasoning=st.reasoning,
         )
-        pieces: list[str] = []
+        display = render.ReplStream(
+            self.out, self.err, self.console, show_thinking=st.show_thinking
+        )
         finish = None
-        splitter = ThinkSplitter()
-        noted = False
-
-        def show(parts: list[tuple[bool, str]]) -> None:
-            nonlocal noted
-            for thinking, text in parts:
-                if thinking:
-                    if st.show_thinking:
-                        self.err.write(text)
-                        self.err.flush()
-                    elif not noted:
-                        self._say("(thinking…)", to_err=True)
-                        noted = True
-                    continue
-                pieces.append(text)
-                self.out.write(text)
-                self.out.flush()
-
-        for event in self.client.stream(messages, model=st.model, max_tokens=budget):
-            if event.reasoning:
-                show([(True, event.reasoning)])
-            if event.text:
-                show(splitter.feed(event.text))
-            finish = event.finish_reason or finish
-        show(splitter.flush())
-        self.out.write("\n")
-        reply = {"role": "assistant", "content": "".join(pieces).strip()}
+        model = st.model
+        usage: dict[str, int] = {}
+        complete = False
+        try:
+            stream = self.client.stream(
+                messages,
+                model=st.model,
+                max_tokens=budget,
+                on_progress=self.progress.update if self.progress else None,
+            )
+            with closing(stream) as events:
+                for event in events:
+                    if event.reasoning or event.text:
+                        self._close_progress()
+                        display.feed(event)
+                    finish = event.finish_reason or finish
+                    model = event.model or model
+                    usage = event.usage or usage
+            complete = True
+        finally:
+            self._close_progress()
+            text = display.finish(complete=complete)
+        reply = {"role": "assistant", "content": text}
+        self._save_turn([*added, reply], model)
         st.history += [*added, reply]
-        self._persist([*added, reply])
+        self.last_usage = model, usage
         if finish == "length":
             text = reply["content"]
             note = (

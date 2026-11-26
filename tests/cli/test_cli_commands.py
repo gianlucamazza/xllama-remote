@@ -337,17 +337,17 @@ def test_pull_fixes_case_and_reports_catalogue_404(runner: CliRunner, configured
 
 def test_every_command_help_renders(runner: CliRunner) -> None:
     """Rich markup in a help string (e.g. ``[/v1]``) crashes --help."""
-    import click
     import typer.main
 
-    def walk(cmd: click.Command, path: list[str]) -> list[list[str]]:
+    def walk(cmd: Any, path: list[str]) -> list[list[str]]:
         found = [path]
-        if isinstance(cmd, click.Group):
-            for name, sub in cmd.commands.items():
-                found += walk(sub, [*path, name])
+        for name, sub in getattr(cmd, "commands", {}).items():
+            found += walk(sub, [*path, name])
         return found
 
-    for path in walk(typer.main.get_command(app), []):
+    paths = walk(typer.main.get_command(app), [])
+    assert ["sessions", "resume"] in paths
+    for path in paths:
         result = runner.invoke(app, [*path, "--help"])
         assert result.exit_code == 0, (path, result.output)
 
@@ -378,3 +378,143 @@ def test_model_eval_repeat_prints_interval_and_noise_verdict(
     second = runner.invoke(app, [*args, "--compare", str(baseline)])
     assert second.exit_code == 0, cli_output(second)
     assert "95% CI" in second.stdout and "within noise" in second.stdout
+
+
+@respx.mock
+def test_repl_continue_no_save_leaves_the_existing_session_intact(
+    runner: CliRunner, configured_env: str, tmp_path: Path
+) -> None:
+    from xllama_remote.harness.sessions import SessionStore
+
+    session = SessionStore(tmp_path / "sessions").create(model="lfm25-350m")
+    session.append({"role": "user", "content": "prior message"})
+    session.append({"role": "assistant", "content": "prior answer"})
+    original = session.path.read_bytes()
+    respx.get(f"{BASE_URL}/models").mock(return_value=httpx.Response(200, json={"data": []}))
+    respx.get(f"{ORIGIN}/health").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+
+    def check(request: httpx.Request) -> httpx.Response:
+        assert _convo(json.loads(request.content)["messages"]) == [
+            "prior message",
+            "prior answer",
+            "fresh message",
+        ]
+        return httpx.Response(200, json=_completion("fresh answer"))
+
+    respx.post(CHAT_URL).mock(side_effect=check)
+    result = runner.invoke(
+        app, ["-t", "none", "-c", "--no-save"], input="fresh message\n/clear\n/exit\n"
+    )
+    assert result.exit_code == 0, cli_output(result)
+    assert "fresh answer" in result.stdout
+    assert session.path.read_bytes() == original
+
+
+@respx.mock
+def test_repl_saves_effective_model_and_resume_can_override_it(
+    runner: CliRunner, configured_env: str, tmp_path: Path
+) -> None:
+    from xllama_remote.harness.sessions import SessionStore
+
+    respx.get(f"{BASE_URL}/models").mock(return_value=httpx.Response(200, json={"data": []}))
+    respx.get(f"{ORIGIN}/health").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+    reply = _completion("answer kept private at startup")
+    reply["model"] = "resolved-model"
+    received = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        received.append(json.loads(request.content)["model"])
+        return httpx.Response(200, json=reply)
+
+    respx.post(CHAT_URL).mock(side_effect=answer)
+    first = runner.invoke(app, ["-t", "none"], input="/model alias\nhi\n/exit\n")
+    assert first.exit_code == 0, cli_output(first)
+    session = SessionStore(tmp_path / "sessions").latest()
+    assert session is not None and session.model == "resolved-model"
+    assert received == ["alias"]
+
+    resume_args = ["sessions", "resume", session.id, "-t", "none"]
+    resumed = runner.invoke(app, resume_args, input="/status\n/exit\n")
+    assert resumed.exit_code == 0, cli_output(resumed)
+    assert "resolved-model" in resumed.stdout and "No completed turn" in resumed.stdout
+    assert "answer kept private" not in cli_output(resumed)
+
+    override = runner.invoke(app, [*resume_args, "-m", "explicit"], input="/status\n/exit\n")
+    assert override.exit_code == 0, cli_output(override)
+    assert "Model: explicit" in override.stdout
+    assert received == ["alias"]
+
+
+@respx.mock
+def test_repl_status_uses_reported_agent_usage(runner: CliRunner, configured_env: str) -> None:
+    respx.get(f"{BASE_URL}/models").mock(return_value=httpx.Response(200, json={"data": []}))
+    respx.get(f"{ORIGIN}/health").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+    reply = _completion("agent answer")
+    reply["model"] = "agent-model"
+    reply["usage"]["completion_tokens_details"] = {"reasoning_tokens": 1}
+    respx.post(CHAT_URL).mock(return_value=httpx.Response(200, json=reply))
+
+    result = runner.invoke(app, ["--no-save"], input="hello\n/status\n/exit\n")
+    assert result.exit_code == 0, cli_output(result)
+    assert "Last turn (agent-model" in result.stdout
+    assert "prompt 3 · completion 2 · cached — · reasoning 1" in result.stdout
+
+
+def test_session_picker_requires_tty_and_own_selection(runner: CliRunner) -> None:
+    missing_tty = runner.invoke(app, ["sessions", "resume", "--pick"])
+    conflict = runner.invoke(app, ["sessions", "resume", "existing", "--pick"])
+    assert missing_tty.exit_code == 2 and "interactive terminal" in cli_output(missing_tty)
+    assert conflict.exit_code == 2 and "cannot be combined" in cli_output(conflict)
+
+
+@respx.mock
+def test_repl_cancel_confirmation_stops_turn_and_returns_to_prompt(
+    runner: CliRunner, configured_env: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import typer
+
+    from xllama_remote.cli import common
+
+    monkeypatch.setattr(common.output, "is_tty", lambda _stream: True)
+
+    def cancel(_label: str, **options: Any) -> bool:
+        assert options["default"] is False
+        raise typer.Abort()
+
+    monkeypatch.setattr(typer, "confirm", cancel)
+    respx.get(f"{BASE_URL}/models").mock(return_value=httpx.Response(200, json={"data": []}))
+    respx.get(f"{ORIGIN}/health").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+    calls = [
+        {
+            "id": f"c{i}",
+            "type": "function",
+            "function": {
+                "name": "write_file",
+                "arguments": json.dumps({"path": f"{i}.txt", "content": "do not write"}),
+            },
+        }
+        for i in range(2)
+    ]
+    route = respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(
+            200,
+            json={"choices": [{"message": {"tool_calls": calls}, "finish_reason": "tool_calls"}]},
+        )
+    )
+    result = runner.invoke(
+        app,
+        ["--plain-repl", "--no-save", "-t", "edit", "--cwd", str(tmp_path)],
+        input="write a file\n/status\n/exit\n",
+    )
+    assert result.exit_code == 0, cli_output(result)
+    assert str(tmp_path / "0.txt") in " ".join(result.stderr.splitlines())
+    assert "[interrupted]" in result.stderr and "No completed turn" in result.stdout
+    assert route.call_count == 1 and not list(tmp_path.glob("*.txt"))

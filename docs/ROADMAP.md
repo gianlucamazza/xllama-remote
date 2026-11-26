@@ -8,7 +8,7 @@
 - Resumable JSONL sessions (`-c`, `--cid`, `--save`, `xlr sessions`)
 - Client-side context budget and compaction for 2048-token models
 - Agent harness: `xlr run`, tool profiles, permission engine, hooks, guards
-- The REPL (bare `xlr`) with slash commands
+- The REPL (bare `xlr`) with slash commands, multiline editing, history search, completion, request progress, session selection, tool approvals, and streamed chat and agent previews
 - Live contract suite (`tests/live`, gated by `XLR_LIVE_BASE_URL`)
 
 ## Done since v0.2

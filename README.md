@@ -54,7 +54,7 @@ xlr model eval                   # how well the active model uses tools
 
 | Command | What it does |
 | --- | --- |
-| `xlr` | REPL (sessions are saved unless `--no-save`). `/help`, `/model`, `/tools`, `/lang`, `/thinking on`, `/compact` (the model summarizes older turns; `/compact trim` just drops them), `/clear`, `/exit` (or `/quit`) |
+| `xlr` | REPL (sessions are saved unless `--no-save`). `/help`, `/history [N]`, `/status`, `/model`, `/tools`, `/lang`, `/thinking on`, `/compact` (the model summarizes older turns; `/compact trim` just drops them), `/clear`, `/exit` (or `/quit`) |
 | `xlr run TASK…` | One task; `-` inserts stdin. Saved only with `--save`; `-c` / `--cid ID` continue a session |
 | `xlr sessions ls\|show\|rm\|resume` | Saved conversations (JSONL in the platform data dir) |
 | `xlr model ls\|show\|pull\|eval` | Backend models; `show` = every resolved field with its source; `eval` = tool-use suite (114 cases) |
@@ -65,6 +65,21 @@ xlr model eval                   # how well the active model uses tools
 | `xlr discover [--subnet CIDR] [--port] [--save]` | Find consoles on this network (`/health` on port 11434; private ranges ≤1024 addresses, by default this network or the /24 around you if it is larger; opt-in) |
 | `xlr trust [PATH]` | Allow tools in a folder (and its subfolders) without asking |
 | `xlr mcp ls` | Configured MCP servers and their tools |
+
+### Interactive REPL
+
+- **Enter** sends the prompt, **Alt+Enter** inserts a newline, and **Tab** completes slash commands and their arguments. Multiline paste stays in the editor until you send it.
+- **Ctrl+R** searches this run's input history. **Ctrl+C** clears a draft or interrupts a reply. **Ctrl+D** exits from an empty prompt.
+- The interactive REPL shows progress while sending a request, waiting for output or retrying a busy or rate-limited backend.
+- Chat and the interactive agent show a short preview as replies arrive and render the final Markdown in the terminal scrollback. If a stream is interrupted, the partial reply stays visible and the incomplete turn is left out of the saved conversation.
+
+Use `xlr --plain-repl` or `xlr sessions resume --plain-repl` for the basic prompt. The REPL also uses it automatically with redirected streams or `TERM=dumb`. Set `NO_COLOR=1` for monochrome editing and plain replies. Use `xlr -c --no-save` to read the last session without updating its file.
+
+Use `xlr sessions resume --pick` to search and select a saved session in the terminal. Resuming a session shows its ID, title and active model. Use `/history` to show the last five exchanges, or `/history N` for up to 50. A compacted prompt appears as `[compacted question]` with its saved answer. `/status` shows the estimated context size and the last completed turn's backend-reported token counts. A dash means the backend did not report that count. Token counts are tracked only for the active REPL run and reset on `/clear`.
+
+Each saved turn appends a single JSONL record with the model that answered. `/clear` and `/compact` replace the file atomically. The current version reads older session files. Older versions skip the new turn records. Override the saved model with `xlr sessions resume ID --model MODEL` or `xlr -c --model MODEL`. If a different process modifies or removes an open session, exit and reopen it before submitting another turn.
+
+Use `--no-agent-stream` with `xlr` or `xlr sessions resume` to wait for full agent replies. The interactive agent switches to full replies for the current run if the backend explicitly rejects streaming. Tool approval shows the action and its target. Enter declines and Ctrl+C cancels the turn.
 
 ### Global options and exit codes
 
@@ -78,7 +93,7 @@ xlr model eval                   # how well the active model uses tools
 | `-m/--model ID` · `--cwd DIR` | Model; folder the tools are confined to (default: current) |
 | `--accept-edits` · `--yolo` (run) | Writes in `--cwd` without asking · everything but `deny` and protected paths |
 | `--trust` (run) | Tools in `--cwd` for this run without the trust question |
-| `-c/--continue` · `--no-save` (REPL) | Continue the last session (`run` also takes `--cid ID`) · don't keep this one |
+| `-c/--continue` · `--no-save` (REPL) | Continue the last session (`run` also takes `--cid ID`) · keep this run in memory only |
 | `--max-steps N` · `--max-tokens N` (run) | Tool rounds (default 8) · reply tokens (default 512; reasoning models get what the prompt leaves) |
 | `--lang CODE` · `--temperature T` · `--system TEXT` (run) | Reply language · sampling · system message (`-t none`) |
 | `-o text\|json\|stream-json` · `--stream/--no-stream` (run) | Output format · token streaming (`-t none`) |

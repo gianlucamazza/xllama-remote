@@ -3,15 +3,17 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import time
+from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 
-from xllama_remote.api.client import XllamaClient
-from xllama_remote.api.errors import StreamTruncatedError, XlrError
+from xllama_remote.api.errors import ConfigError, StreamTruncatedError, XlrError
 from xllama_remote.cli.common import (
     CwdOpt,
     JsonOpt,
@@ -24,10 +26,12 @@ from xllama_remote.cli.common import (
     mode_for,
     open_session,
     read_prompt,
+    repl_approver,
     state,
     warn_language,
 )
 from xllama_remote.harness import environment
+from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.language import normalize
 from xllama_remote.harness.models import (
     ModelProfile,
@@ -45,6 +49,16 @@ sessions_app = typer.Typer(help="Saved conversations.", no_args_is_help=True)
 FormatOpt = Annotated[
     str,
     typer.Option("--output-format", "-o", help="text, json, or stream-json (one event per line)."),
+]
+
+
+PlainReplOpt = Annotated[
+    bool, typer.Option("--plain-repl", help="Use the basic REPL without terminal editing.")
+]
+
+
+NoAgentStreamOpt = Annotated[
+    bool, typer.Option("--no-agent-stream", help="Wait for complete replies in agent mode.")
 ]
 
 
@@ -145,10 +159,10 @@ def run(
             )
             agent.tools = offered_tools(agent.tools, text, max_tools=prof.max_tools)
             result = agent.run(text, history=history, language=language)
+        if session:
+            session.extend(result.new_messages)
     except XlrError as exc:
         fail(exc)
-    if session:
-        session.extend(result.new_messages)
     fields: dict[str, Any] = {
         "final": result.final,
         "stopped": result.stopped,
@@ -230,13 +244,19 @@ def _chat(
                 )
     except StreamTruncatedError as exc:
         if session:
-            session.extend(added)
+            try:
+                session.extend(added)
+            except XlrError as save_error:
+                output.err().print(str(save_error), markup=False)
         fail(exc)
     except XlrError as exc:
         fail(exc)
     assistant = {"role": "assistant", "content": content}
     if session:
-        session.extend([*added, assistant])
+        try:
+            session.extend([*added, assistant])
+        except XlrError as exc:
+            fail(exc)
     fields: dict[str, Any] = {
         "final": content,
         "stopped": "done",
@@ -269,12 +289,28 @@ def launch_repl(
     cont: bool = False,
     cid: str | None = None,
     save: bool = True,
+    plain: bool = False,
+    no_agent_stream: bool = False,
 ) -> None:
     """Interactive session (``xlr`` with no command, or ``xlr sessions resume``)."""
     session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
     mode = mode_for(accept_edits, False)
     tools = ensure_trust(cwd, tools)
-    with st.client() as client, mcp_hub(tools, cwd) as hub:
+    with st.client() as client, ExitStack() as stack:
+        hub = stack.enter_context(mcp_hub(tools, cwd)) if tools != "none" else None
+
+        def select_tools(profile: str) -> str:
+            nonlocal hub
+            if profile == "none" or hub is not None:
+                return profile
+            try:
+                trusted_profile = ensure_trust(cwd, profile, allow_chat_fallback=True)
+            except typer.Abort:
+                return "none"
+            if trusted_profile != "none":
+                hub = stack.enter_context(mcp_hub(trusted_profile, cwd))
+            return trusted_profile
+
         try:
             chosen = st.pick_model(client, model, session.model if session else None)
         except XlrError as exc:
@@ -292,8 +328,8 @@ def launch_repl(
         rs.language = st.cfg().language
         warn_language(chosen, prof, rs.language)
 
-        def factory(s: ReplState) -> Any:
-            return make_agent(
+        def factory(s: ReplState) -> Agent:
+            agent = make_agent(
                 client,
                 model=s.model,
                 tools=s.tools,
@@ -301,31 +337,58 @@ def launch_repl(
                 mode=mode,
                 profile=profile_for(s.model),
                 max_tokens=s.max_tokens,
-                # Reasoning is shown only after /thinking on, like on the chat path.
-                on_event=lambda e: (
-                    None if e.kind == "reasoning" and not s.show_thinking else render.print_event(e)
-                ),
-                extra_tools=hub.tools,
+                on_event=repl.agent_event,
+                extra_tools=hub.tools if hub is not None else [],
             )
+            agent.permissions.approve = repl_approver()
+            return agent
 
-        repl = _repl(client, rs, session, factory)
+        enhanced = (
+            not plain
+            and os.environ.get("TERM") != "dumb"
+            and all(output.is_tty(stream) for stream in (sys.stdin, sys.stdout, sys.stderr))
+        )
+        input_fn: Callable[[str], str] = input
+        if enhanced:
+            from xllama_remote.ui.prompt import prompt_session
+
+            def model_ids() -> tuple[str, ...]:
+                current = (rs.model,) if rs.model else ()
+                return tuple(dict.fromkeys((*current, *st.cached_model_ids())))
+
+            editor = prompt_session(models=model_ids, color=output.use_color(sys.stdout))
+            input_fn = editor.prompt
+
+        repl = Repl(
+            client,
+            rs,
+            session=session,
+            save=save,
+            resumed=cont or cid is not None,
+            agent_factory=factory,
+            input_fn=input_fn,
+            out=sys.stdout,
+            err=sys.stderr,
+            enhanced=enhanced,
+            stream_agent=enhanced and not no_agent_stream,
+        )
+        repl.select_tools = select_tools
         repl.profile_for = profile_for
         repl.on_language = lambda code: warn_language(rs.model, profile_for(rs.model), code)
         repl.run()
-    if session:
+    if session and save:
         output.err().print(
             f"[dim]session {session.id} (resume: xlr sessions resume {session.id})[/]"
         )
 
 
-def _repl(client: XllamaClient, rs: ReplState, session: Session | None, factory: Any) -> Repl:
-    return Repl(client, rs, session=session, agent_factory=factory, out=sys.stdout, err=sys.stderr)
-
-
 @sessions_app.command("ls")
 def sessions_ls(as_json: JsonOpt = False) -> None:
     """List saved sessions, newest first."""
-    items = SessionStore().list()
+    try:
+        items = SessionStore().list()
+    except XlrError as exc:
+        fail(exc)
     if as_json:
         output.emit_json([i.__dict__ for i in items])
         return
@@ -372,11 +435,47 @@ def sessions_rm(session_id: str) -> None:
 def sessions_resume(
     ctx: typer.Context,
     session_id: Annotated[str | None, typer.Argument(help="Default: the latest session.")] = None,
+    pick: Annotated[
+        bool, typer.Option("--pick", help="Search and select a saved session.")
+    ] = False,
     tools: ToolsOpt = "read",
     cwd: CwdOpt = Path("."),
+    plain: PlainReplOpt = False,
+    no_agent_stream: NoAgentStreamOpt = False,
+    model: Annotated[
+        str | None, typer.Option("--model", "-m", help="Override the saved model.")
+    ] = None,
 ) -> None:
     """Reopen a saved session in the REPL."""
-    launch_repl(state(ctx), tools=tools, cwd=cwd, cont=session_id is None, cid=session_id)
+    if pick:
+        if session_id is not None:
+            fail(ConfigError("--pick cannot be combined with a session ID."))
+        if os.environ.get("TERM") == "dumb" or not all(
+            output.is_tty(stream) for stream in (sys.stdin, sys.stdout, sys.stderr)
+        ):
+            fail(ConfigError("--pick requires an interactive terminal."))
+        from xllama_remote.ui.session_picker import pick_session
+
+        try:
+            sessions = SessionStore().list()
+        except XlrError as exc:
+            fail(exc)
+        if not sessions:
+            output.out().print("No saved sessions.")
+            return
+        session_id = pick_session(sessions, color=output.use_color())
+        if session_id is None:
+            return
+    launch_repl(
+        state(ctx),
+        tools=tools,
+        cwd=cwd,
+        cont=session_id is None,
+        cid=session_id,
+        plain=plain,
+        no_agent_stream=no_agent_stream,
+        model=model,
+    )
 
 
 def trust_cmd(

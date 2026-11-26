@@ -68,6 +68,8 @@ def main(
         bool, typer.Option("--continue", "-c", help="REPL: continue the last session.")
     ] = False,
     no_save: Annotated[bool, typer.Option("--no-save", help="REPL: do not keep it.")] = False,
+    plain_repl: run.PlainReplOpt = False,
+    no_agent_stream: run.NoAgentStreamOpt = False,
     version: Annotated[
         bool,
         typer.Option("--version", callback=_version_callback, is_eager=True, help="Show version."),
@@ -84,6 +86,8 @@ def main(
             accept_edits=accept_edits,
             cont=cont,
             save=not no_save,
+            plain=plain_repl,
+            no_agent_stream=no_agent_stream,
         )
 
 

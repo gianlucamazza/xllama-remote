@@ -40,7 +40,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `harness/reasoning` | Inline `<think>` blocks from thinking models |
 | `harness/context` | Token estimate (chars/3) and the compaction ladder |
 | `harness/compaction` | `/compact`: the model summarizes older turns into one message |
-| `harness/sessions` | Append-only JSONL conversations under the platform data dir |
+| `harness/sessions` | JSONL conversations under the platform data dir, with append-only turns and atomic rewrites |
 | `harness/permissions` | Decides each tool call; enforced in code, never in the prompt |
 | `harness/tools/` | `read_file`, `list_dir`, `grep`, `write_file`, `edit_file`, `run_shell`, `get_current_time`; profiles |
 | `harness/tool_retrieval` | Trims a tool set larger than `max_tools` per turn (BM25) |
