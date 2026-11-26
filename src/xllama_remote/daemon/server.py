@@ -52,6 +52,11 @@ def bind_address(host: str, *, allow_lan: bool) -> Bind:
     accepted, since the Host allowlist names those (127.0.0.2 would bind and
     then refuse every request)."""
     raw = "127.0.0.1" if host == "localhost" else host.strip("[]")
+    if "%" in raw:
+        raise ConfigError(
+            f"{host}: a link-local address with a zone cannot be reached by a browser "
+            "(it sends Host without the zone); use the LAN's IPv4 or a ULA address."
+        )
     try:
         ip = ipaddress.ip_address(raw)
     except ValueError as exc:
@@ -68,11 +73,17 @@ def bind_address(host: str, *, allow_lan: bool) -> Bind:
             f"{host} is not a loopback address. The daemon can run tools as you: pass "
             "--allow-lan to listen on the LAN (see SECURITY.md), or keep the default."
         )
+    if ip.is_unspecified:  # before is_reserved: "::" is in the reserved ::/8
+        return Bind(canonical, lan=True, wildcard=True)
     if ip.is_multicast or ip.is_reserved:
         raise ConfigError(f"{host} is a multicast or reserved address; the daemon cannot bind it.")
-    if ip.is_unspecified:
-        return Bind(canonical, lan=True, wildcard=True)
-    if ip.is_global:
+    if ip.is_link_local:
+        raise ConfigError(
+            f"{host} is link-local; use the LAN's IPv4 address or an IPv6 ULA (fd00::/8)."
+        )
+    # 6to4 and Teredo wrap a public IPv4 address but are not "global" to ipaddress.
+    tunnels = (ipaddress.ip_network("2002::/16"), ipaddress.ip_network("2001::/32"))
+    if ip.is_global or any(ip in net for net in tunnels):
         raise ConfigError(
             f"{host} is a public address. Never expose the daemon to the internet: reach it "
             "through a private tunnel (Tailscale, WireGuard, SSH) instead."
@@ -90,6 +101,10 @@ def host_names(raw: object) -> tuple[str, ...]:
     names: list[str] = []
     for name in raw:
         value = name.strip().lower().rstrip(".")
+        if "%" in value:
+            raise ConfigError(
+                f"[daemon] allowed_hosts: {name!r} has a zone; browsers never send one."
+            )
         try:
             ip = ipaddress.ip_address(value.strip("[]"))
         except ValueError:
@@ -102,14 +117,23 @@ def host_names(raw: object) -> tuple[str, ...]:
 
 
 def allowed_hosts(bind: Bind, port: int, extra: tuple[str, ...]) -> frozenset[str]:
-    """``Host`` values the daemon answers to: the bound address, the names
-    in ``[daemon] allowed_hosts``, and loopback when it listens there."""
-    names = set(extra)
-    if bind.wildcard or not bind.lan:
-        names |= {"127.0.0.1", "localhost", "[::1]"}
-    if not bind.wildcard:
-        names.add(f"[{bind.address}]" if ":" in bind.address else bind.address)
-    return frozenset(f"{name}:{port}" for name in names)
+    """``Host`` values the daemon answers to. On loopback: the loopback names
+    only, whatever the config says. On the LAN: the bound address, the
+    names in ``[daemon] allowed_hosts``, and loopback for a wildcard bind.
+    This guards against DNS rebinding; it is not access control (any client
+    can send any Host), the token is."""
+    if not bind.lan:
+        names = {"127.0.0.1", "localhost", "[::1]"}
+    else:
+        names = set(extra)
+        if bind.wildcard:
+            names |= {"127.0.0.1", "localhost", "[::1]"}
+        else:
+            names.add(f"[{bind.address}]" if ":" in bind.address else bind.address)
+    hosts = {f"{name}:{port}" for name in names}
+    if port == 80:  # browsers leave the default port out of Host and Origin
+        hosts |= names
+    return frozenset(hosts)
 
 
 GRACE_S = 5  # seconds open connections get to finish once the daemon stops
@@ -189,9 +213,10 @@ def serve(
             "or addresses clients will use (this PC's LAN address, pc.local, a tailnet name)."
         )
     token_path = token_path or auth.default_path()
+    lan_secret: str | None = None
     if bind.lan:
         try:  # off loopback, the token must exist before anything listens
-            auth.read(token_path)
+            lan_secret = auth.read(token_path)
         except FileNotFoundError:
             raise ConfigError(
                 "Create the token first with `xlr daemon token`, then copy it to the "
@@ -209,7 +234,8 @@ def serve(
     handled = [signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])]
     previous = {sig: signal.signal(sig, _terminate) for sig in handled} if main else {}
     try:
-        secret = auth.ensure(token_path)
+        # On the LAN, the token just read: never a new one created meanwhile.
+        secret = lan_secret if lan_secret is not None else auth.ensure(token_path)
         sock = bind_socket(address, port)
         bound_port = sock.getsockname()[1]
         asgi = app_mod.build(

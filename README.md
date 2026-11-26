@@ -237,7 +237,7 @@ The xllama LAN API is **plain HTTP with no authentication**, to be used only on 
 
 Off-LAN access belongs on a **private tunnel** (Tailscale, SSH port-forward, or similar). **Never** expose the console port to the internet.
 
-The local daemon (`xlr daemon start`) runs tools as you. It listens on loopback unless you pass `--allow-lan` (an IP address, an existing token, never a public address; `0.0.0.0` only with `[daemon] allowed_hosts`), and it has no TLS: keep it on a trusted LAN or behind a tunnel.
+The local daemon (`xlr daemon start`) runs tools as you. It listens on loopback unless you pass `--allow-lan` (an IP address, an existing token, never a public address; `0.0.0.0` listens everywhere, public addresses included, and needs `[daemon] allowed_hosts`), and it has no TLS: keep it on a trusted LAN or behind a tunnel.
 
 See [`SECURITY.md`](SECURITY.md).
 

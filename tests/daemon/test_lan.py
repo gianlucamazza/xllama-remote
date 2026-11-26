@@ -174,3 +174,42 @@ def test_a_real_wildcard_bind_with_allowed_hosts(tmp_path: Path) -> None:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+def test_every_interface_on_ipv6_is_a_wildcard_too() -> None:
+    bind = bind_address("::", allow_lan=True)  # "::" sits in the reserved ::/8
+    assert bind == Bind("::", True, True)
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["fe80::1", "fe80::1%eth0", "169.254.1.2", "2002:808:808::1", "2001:0:4136:e378::1"],
+)
+def test_link_local_and_tunnelled_public_addresses_are_refused(host: str) -> None:
+    with pytest.raises(ConfigError):
+        bind_address(host, allow_lan=True)
+
+
+def test_configured_names_never_reach_a_loopback_daemon() -> None:
+    loopback = bind_address("127.0.0.1", allow_lan=False)
+    assert allowed_hosts(loopback, PORT, ("pc.local", "evil.example")) == app_mod.loopback_hosts(
+        PORT
+    )
+
+
+def test_port_80_also_answers_to_the_bare_name() -> None:
+    lan = bind_address("192.168.1.10", allow_lan=True)
+    assert allowed_hosts(lan, 80, ()) == {"192.168.1.10:80", "192.168.1.10"}
+
+
+def test_a_zone_in_allowed_hosts_is_refused() -> None:
+    with pytest.raises(ConfigError, match="zone"):
+        host_names(["fe80::1%eth0"])
+
+
+def test_a_bad_allowed_hosts_stops_a_lan_start(
+    runner: CliRunner, configured_env: str, isolated_config: Path
+) -> None:
+    isolated_config.write_text('[daemon]\nallowed_hosts = "not a list"\n')
+    lan = runner.invoke(app, ["daemon", "start", "--host", "192.168.1.10", "--allow-lan"])
+    assert lan.exit_code == 2 and "allowed_hosts" in cli_output(lan)

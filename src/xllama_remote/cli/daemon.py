@@ -122,7 +122,8 @@ def start_cmd(
     from xllama_remote.daemon.server import bind_address, host_names, serve
 
     def ready(state: state_mod.DaemonState) -> None:
-        where = f"http://{host}:{state.port}" if bind.lan else state.url
+        shown = f"[{bind.address}]" if ":" in bind.address else bind.address
+        where = f"http://{shown}:{state.port}" if bind.lan and not bind.wildcard else state.url
         output.err().print(
             f"xlr daemon on {where} · token in {state.token_path} · Ctrl+C stops it",
             markup=False,
@@ -140,7 +141,8 @@ def start_cmd(
     st = state(ctx)
     try:
         bind = bind_address(host, allow_lan=allow_lan)  # before the console config
-        extra = host_names(cfgmod.section("daemon").get("allowed_hosts"))
+        # The names matter only on the LAN; a loopback start ignores them.
+        extra = host_names(cfgmod.section("daemon").get("allowed_hosts")) if bind.lan else ()
         with st.client() as client:
             gate = ConsoleGate()
             client.compute_gate = gate.hold  # one console request at a time
