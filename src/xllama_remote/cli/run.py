@@ -6,9 +6,9 @@ from __future__ import annotations
 import sys
 import time
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import urlsplit
 
 import typer
@@ -41,12 +41,17 @@ from xllama_remote.harness.models import (
     empty_reply_note,
     reply_budget,
 )
-from xllama_remote.harness.runtime import ConversationState, SessionRuntime
+from xllama_remote.harness.permissions import ApprovalRequest
+from xllama_remote.harness.runtime import ConversationState, Runtime, SessionRuntime
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.turn import chat_turn, fit_chat
 from xllama_remote.ui import output, render
 from xllama_remote.ui.render import OutputFormat
 from xllama_remote.ui.repl import Repl, ReplState
+
+if TYPE_CHECKING:
+    from xllama_remote.api.client import XllamaClient
+    from xllama_remote.daemon.client import DaemonClient
 
 sessions_app = typer.Typer(help="Saved conversations.", no_args_is_help=True)
 
@@ -66,6 +71,11 @@ NoAgentStreamOpt = Annotated[
 ]
 
 
+NoDaemonOpt = Annotated[
+    bool, typer.Option("--no-daemon", help="Run in this process even if a daemon is up.")
+]
+
+
 NoAltScreenOpt = Annotated[
     bool,
     typer.Option(
@@ -78,6 +88,7 @@ NoAltScreenOpt = Annotated[
 def register(app: typer.Typer) -> None:
     app.command()(run)
     app.command(name="trust")(trust_cmd)
+    app.command(name="attach")(attach_cmd)
     app.add_typer(sessions_app, name="sessions")
 
 
@@ -121,14 +132,43 @@ def run(
     trust: Annotated[
         bool, typer.Option("--trust", help="Use tools in --cwd for this run without asking.")
     ] = False,
+    no_daemon: NoDaemonOpt = False,
 ) -> None:
     """Do one task. -t none is plain chat; other profiles let the model use tools here."""
     st = state(ctx)
     fmt = _format(output_format)
     tools = ensure_trust(cwd, tools, assume=trust)
     text = read_prompt(task)
-    session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
+    store = SessionStore()
     language = normalize(lang) or st.cfg().language
+    if tools != "none":
+        target = cid
+        if cont and cid is None:
+            latest = store.latest()
+            target = latest.id if latest else None
+        try:
+            # --yolo never goes through the daemon: over HTTP everything asks.
+            daemon = _daemon_for(no_daemon=no_daemon or yolo, save=True, session_id=target)
+        except XlrError as exc:
+            fail(exc)
+        if daemon is not None:
+            _attached_run(
+                st,
+                daemon,
+                store,
+                text,
+                target=target,
+                wanted=cont or cid is not None,
+                keep=save or cont or cid is not None,
+                model=model,
+                tools=tools,
+                cwd=cwd,
+                accept_edits=accept_edits,
+                language=language,
+                fmt=fmt,
+            )
+            return
+    session = open_session(store, cont=cont, cid=cid, save=save, model=model)
     try:
         with st.client() as probe:
             model = st.pick_model(probe, model, session_model=session.model if session else None)
@@ -199,6 +239,73 @@ def run(
         "usage": result.usage,
         "session": session.id if session else None,
         "messages": result.new_messages,
+    }
+    _emit_result(fmt, fields)
+    if result.stopped != "done":
+        raise typer.Exit(1)
+
+
+def _attached_run(
+    st: State,
+    daemon: DaemonClient,
+    store: SessionStore,
+    text: str,
+    *,
+    target: str | None,
+    wanted: bool,
+    keep: bool,
+    model: str | None,
+    tools: str,
+    cwd: Path,
+    accept_edits: bool,
+    language: str | None,
+    fmt: OutputFormat,
+) -> None:
+    """``xlr run`` with tools through the running daemon (#43). A run that
+    keeps nothing (no --save, -c or --cid) uses a session deleted afterwards."""
+    from xllama_remote.daemon.remote import RemoteRuntime
+
+    if wanted and target is None:
+        fail(XlrError("No saved session to continue. Use --save to start one."))
+    here = str(cwd.resolve())
+    mode = "accept-edits" if accept_edits else "default"
+    sid: str | None = None
+    try:
+        with st.client() as probe, closing(daemon):
+            loaded = store.load(target, lock=False) if target is not None else None
+            chosen = st.pick_model(probe, model, session_model=loaded.model if loaded else None)
+            warn_language(chosen, st.model_profile(probe, chosen), language)
+            if loaded is None:
+                sid = str(daemon.create(model=chosen, tools=tools, cwd=here, mode=mode)["id"])
+            else:
+                sid = loaded.id
+                daemon.update(sid, tools=tools, cwd=here, mode=mode)
+                if chosen != loaded.model:
+                    daemon.update(sid, model=chosen)
+            if language:
+                daemon.update(sid, language=language)
+            conversation = ConversationState(model=chosen, tools=tools, cwd=cwd.resolve())
+            remote: RemoteRuntime[ConversationState] = RemoteRuntime(
+                daemon, conversation, sid, approve=repl_approver(cwd), console=probe
+            )
+            remote.sync()
+            before = len(conversation.history)
+            try:
+                result = remote.agent_turn(text, on_event=render.event_printer(fmt, cwd=cwd))
+            finally:
+                if not keep:
+                    daemon.delete(sid)
+                    sid = None
+    except XlrError as exc:
+        fail(exc)
+    fields: dict[str, Any] = {
+        "final": result.final,
+        "stopped": result.stopped,
+        "steps": result.steps,
+        "model": result.model,
+        "usage": result.usage,
+        "session": sid,
+        "messages": conversation.history[before:],
     }
     _emit_result(fmt, fields)
     if result.stopped != "done":
@@ -320,9 +427,43 @@ def launch_repl(
     plain: bool = False,
     no_agent_stream: bool = False,
     no_alt_screen: bool = False,
+    no_daemon: bool = False,
+    require_daemon: bool = False,
 ) -> None:
-    """Interactive session (``xlr`` with no command, or ``xlr sessions resume``)."""
-    session = open_session(SessionStore(), cont=cont, cid=cid, save=save, model=model)
+    """Interactive session (``xlr`` with no command, ``xlr sessions resume``,
+    ``xlr attach``): through the running local daemon if there is one (#43),
+    otherwise in this process."""
+    store = SessionStore()
+    target = cid
+    if cont and cid is None:
+        try:
+            latest = store.latest()
+        except XlrError as exc:
+            fail(exc)
+        target = latest.id if latest else None
+    try:
+        daemon = _daemon_for(no_daemon=no_daemon, save=save, session_id=target)
+    except XlrError as exc:
+        fail(exc)
+    if daemon is None and require_daemon:
+        fail(ConfigError("No daemon is running: start one with `xlr daemon start`."))
+    if daemon is not None:
+        _attached_repl(
+            st,
+            daemon,
+            store,
+            target=target,
+            wanted=cont or cid is not None,
+            model=model,
+            tools=tools,
+            cwd=cwd,
+            accept_edits=accept_edits,
+            plain=plain,
+            no_agent_stream=no_agent_stream,
+            no_alt_screen=no_alt_screen,
+        )
+        return
+    session = open_session(store, cont=cont, cid=cid, save=save, model=model)
     mode = mode_for(accept_edits, False)
     tools = ensure_trust(cwd, tools)
     with st.client() as client, ExitStack() as stack:
@@ -344,15 +485,9 @@ def launch_repl(
             chosen = st.pick_model(client, model, session_model=session.model if session else None)
         except XlrError as exc:
             fail(exc)
-
-        def profile_for(model_id: str | None) -> ModelProfile:
-            return st.model_profile(client, model_id)
-
         rs = ReplState(model=chosen, tools=tools)
         rs.cwd = cwd.resolve()
-        prof = profile_for(chosen)
         rs.language = st.cfg().language
-        startup_notes = [n for n in (language_note(chosen, prof, rs.language),) if n]
         if session and save:  # -c --no-save reads the session without touching it
             try:
                 session.set_model(chosen)  # the header holds the model actually used
@@ -366,80 +501,225 @@ def launch_repl(
                 tools=s.tools,
                 cwd=cwd,
                 mode=mode,
-                profile=profile_for(s.model),
+                profile=st.model_profile(client, s.model),
                 max_tokens=s.max_tokens,
                 on_event=repl.agent_event,
                 extra_tools=hub.tools if hub is not None else [],
             )
 
-        enhanced = not plain and output.interactive()
-        input_fn: Callable[[str], str] = input
-        if enhanced:
-            from xllama_remote.ui.prompt import prompt_session
-
-            def model_ids() -> tuple[str, ...]:
-                current = (rs.model,) if rs.model else ()
-                return tuple(dict.fromkeys((*current, *st.cached_model_ids())))
-
-            editor = prompt_session(
-                models=model_ids,
-                color=output.use_color(sys.stdout),
-                toolbar=lambda: repl.status_line(),  # repl is built just below
-            )
-            input_fn = editor.prompt
-
-        repl = Repl(
+        repl = _build_repl(
+            st,
             client,
             rs,
             session=session,
             save=save,
             resumed=cont or cid is not None,
-            agent_factory=factory,
+            factory=factory,
             approve=repl_approver(cwd),
-            input_fn=input_fn,
-            out=sys.stdout,
-            err=sys.stderr,
-            enhanced=enhanced,
-            stream_agent=enhanced and not no_agent_stream,
+            select_tools=select_tools,
+            plain=plain,
+            no_agent_stream=no_agent_stream,
         )
-        repl.apply_profile(prof)  # the same rule as /model
-        repl.startup_notes = startup_notes
-        cfg = st.cfg()  # the profile's name only if the URL really came from it
-        repl.where = (
-            cfg.profile
-            if cfg.source == "profile" and cfg.profile
-            else urlsplit(cfg.base_url).hostname or ""
-        )
-        repl.select_tools = select_tools
-        repl.profile_for = profile_for
-        repl.list_models = lambda: st.models_or_empty(client, refresh=True)
-        repl.backend_kind = st.backend(client)
-        if enhanced:
-            from xllama_remote.ui.model_picker import pick_model
-
-            repl.pick_model = lambda rows: pick_model(
-                rows,
-                current=rs.model,
-                profile_for=profile_for,
-                color=output.use_color(sys.stdout),
-            )
-
-        def on_language(code: str | None) -> None:
-            note = language_note(rs.model, profile_for(rs.model), code)
-            if note:
-                repl.note(note)  # same look as the startup note
-
-        repl.on_language = on_language
-        from xllama_remote.ui.screen import alternate_screen
-
-        # Only the REPL itself: trust, picker and startup errors stay on the
-        # normal screen, and so does the "session … (resume: …)" line below.
-        with alternate_screen(sys.stdout, enabled=enhanced and not no_alt_screen):
-            repl.run()
+        _run_repl(repl, plain=plain, no_alt_screen=no_alt_screen)
     if session and save:
         output.err().print(
             f"[dim]session {session.id} (resume: xlr sessions resume {session.id})[/]"
         )
+
+
+def _daemon_for(*, no_daemon: bool, save: bool, session_id: str | None) -> DaemonClient | None:
+    """The running daemon to attach to, or None for the in-process path.
+
+    ``--no-save`` stays in this process (it writes nothing). ``--no-daemon``
+    refuses a session the daemon has open: two writers would fight over it."""
+    from xllama_remote.daemon import state as daemon_state
+    from xllama_remote.daemon.client import DaemonClient
+
+    if not save:
+        return None
+    if no_daemon:
+        running = daemon_state.read()
+        if running is not None and session_id is not None and session_id in running.sessions:
+            raise ConfigError(
+                f"Session {session_id} is open in the running daemon: drop --no-daemon to "
+                "attach to it, or close it there first."
+            )
+        return None
+    try:
+        return DaemonClient.discover()
+    except XlrError as exc:
+        raise ConfigError(
+            f"A daemon is running but cannot be used: {exc} (or --no-daemon)"
+        ) from exc
+
+
+def _attached_repl(
+    st: State,
+    daemon: DaemonClient,
+    store: SessionStore,
+    *,
+    target: str | None,
+    wanted: bool,
+    model: str | None,
+    tools: str,
+    cwd: Path,
+    accept_edits: bool,
+    plain: bool,
+    no_agent_stream: bool,
+    no_alt_screen: bool,
+) -> None:
+    """The REPL on a session of the running daemon: turns, approvals and
+    slash commands go through its API; trust is still asked here."""
+    from xllama_remote.daemon.remote import RemoteRuntime
+
+    if wanted and target is None:
+        fail(XlrError("No saved session to continue. Start one without -c."))
+    tools = ensure_trust(cwd, tools)
+    here = str(cwd.resolve())
+    mode = "accept-edits" if accept_edits else "default"
+    with st.client() as client, closing(daemon):
+        loaded: Session | None = None
+        try:
+            if target is not None:
+                loaded = store.load(target, lock=False)
+            chosen = st.pick_model(client, model, session_model=loaded.model if loaded else None)
+            if loaded is None:
+                sid = str(daemon.create(model=chosen, tools=tools, cwd=here, mode=mode)["id"])
+            else:
+                sid = loaded.id
+                daemon.update(sid, tools=tools, cwd=here, mode=mode)
+                if chosen != loaded.model:
+                    daemon.update(sid, model=chosen)
+            rs = ReplState(model=chosen, tools=tools)
+            rs.cwd = cwd.resolve()
+            rs.language = st.cfg().language
+            remote: RemoteRuntime[ReplState] = RemoteRuntime(
+                daemon, rs, sid, approve=repl_approver(cwd), console=client
+            )
+            remote.sync()
+        except XlrError as exc:
+            fail(exc)
+
+        def select_tools(profile: str) -> str:
+            if profile == "none":
+                return profile
+            try:
+                return ensure_trust(cwd, profile, allow_chat_fallback=True)
+            except typer.Abort:
+                return "none"
+
+        def no_factory(_s: ReplState) -> Agent:
+            raise AssertionError("the daemon runs the agent")  # pragma: no cover
+
+        repl = _build_repl(
+            st,
+            client,
+            rs,
+            session=loaded,
+            save=True,
+            resumed=loaded is not None,
+            factory=no_factory,
+            approve=None,
+            select_tools=select_tools,
+            plain=plain,
+            no_agent_stream=no_agent_stream,
+            runtime=remote,
+        )
+        repl.startup_notes.insert(0, f"attached to the local daemon ({daemon.base_url})")
+        _run_repl(repl, plain=plain, no_alt_screen=no_alt_screen)
+    output.err().print(f"[dim]session {sid} (resume: xlr sessions resume {sid})[/]")
+
+
+def _build_repl(
+    st: State,
+    client: XllamaClient,
+    rs: ReplState,
+    *,
+    session: Session | None,
+    save: bool,
+    resumed: bool,
+    factory: Callable[[ReplState], Agent],
+    approve: Callable[[ApprovalRequest], bool] | None,
+    select_tools: Callable[[str], str],
+    plain: bool,
+    no_agent_stream: bool,
+    runtime: Runtime[ReplState] | None = None,
+) -> Repl:
+    """The REPL and its chrome (editor, model picker, notes), for either runtime."""
+
+    def profile_for(model_id: str | None) -> ModelProfile:
+        return st.model_profile(client, model_id)
+
+    prof = profile_for(rs.model)
+    enhanced = not plain and output.interactive()
+    input_fn: Callable[[str], str] = input
+    if enhanced:
+        from xllama_remote.ui.prompt import prompt_session
+
+        def model_ids() -> tuple[str, ...]:
+            current = (rs.model,) if rs.model else ()
+            return tuple(dict.fromkeys((*current, *st.cached_model_ids())))
+
+        editor = prompt_session(
+            models=model_ids,
+            color=output.use_color(sys.stdout),
+            toolbar=lambda: repl.status_line(),  # repl is built just below
+        )
+        input_fn = editor.prompt
+
+    repl = Repl(
+        client,
+        rs,
+        session=session,
+        save=save,
+        resumed=resumed,
+        agent_factory=factory,
+        approve=approve,
+        input_fn=input_fn,
+        out=sys.stdout,
+        err=sys.stderr,
+        enhanced=enhanced,
+        stream_agent=enhanced and not no_agent_stream,
+        runtime=runtime,
+    )
+    repl.apply_profile(prof)  # the same rule as /model
+    repl.startup_notes = [n for n in (language_note(rs.model, prof, rs.language),) if n]
+    cfg = st.cfg()  # the profile's name only if the URL really came from it
+    repl.where = (
+        cfg.profile
+        if cfg.source == "profile" and cfg.profile
+        else urlsplit(cfg.base_url).hostname or ""
+    )
+    repl.select_tools = select_tools
+    repl.profile_for = profile_for
+    repl.list_models = lambda: st.models_or_empty(client, refresh=True)
+    repl.backend_kind = st.backend(client)
+    if enhanced:
+        from xllama_remote.ui.model_picker import pick_model
+
+        repl.pick_model = lambda rows: pick_model(
+            rows,
+            current=rs.model,
+            profile_for=profile_for,
+            color=output.use_color(sys.stdout),
+        )
+
+    def on_language(code: str | None) -> None:
+        note = language_note(rs.model, profile_for(rs.model), code)
+        if note:
+            repl.note(note)  # same look as the startup note
+
+    repl.on_language = on_language
+    return repl
+
+
+def _run_repl(repl: Repl, *, plain: bool, no_alt_screen: bool) -> None:
+    from xllama_remote.ui.screen import alternate_screen
+
+    # Only the REPL itself: trust, picker and startup errors stay on the
+    # normal screen, and so does the "session … (resume: …)" line after it.
+    with alternate_screen(sys.stdout, enabled=repl.enhanced and not no_alt_screen):
+        repl.run()
 
 
 @sessions_app.command("ls")
@@ -506,8 +786,9 @@ def sessions_resume(
     model: Annotated[
         str | None, typer.Option("--model", "-m", help="Override the saved model.")
     ] = None,
+    no_daemon: NoDaemonOpt = False,
 ) -> None:
-    """Reopen a saved session in the REPL."""
+    """Reopen a saved session in the REPL (through the daemon if one is running)."""
     if pick:
         if session_id is not None:
             fail(ConfigError("--pick cannot be combined with a session ID."))
@@ -535,6 +816,30 @@ def sessions_resume(
         no_agent_stream=no_agent_stream,
         no_alt_screen=no_alt_screen,
         model=model,
+        no_daemon=no_daemon,
+    )
+
+
+def attach_cmd(
+    ctx: typer.Context,
+    session_id: Annotated[str | None, typer.Argument(help="Default: the latest session.")] = None,
+    tools: ToolsOpt = "read",
+    cwd: CwdOpt = Path("."),
+    plain: PlainReplOpt = False,
+    no_agent_stream: NoAgentStreamOpt = False,
+    no_alt_screen: NoAltScreenOpt = False,
+) -> None:
+    """Open a session of the running daemon in the REPL (fails if none is running)."""
+    launch_repl(
+        state(ctx),
+        tools=tools,
+        cwd=cwd,
+        cont=session_id is None,
+        cid=session_id,
+        plain=plain,
+        no_agent_stream=no_agent_stream,
+        no_alt_screen=no_alt_screen,
+        require_daemon=True,
     )
 
 

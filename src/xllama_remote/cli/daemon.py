@@ -67,7 +67,7 @@ def _open_runtime(st: State, client: XllamaClient) -> OpenRuntime:
                     model=s.model,
                     tools=s.tools,
                     cwd=cwd,
-                    mode=mode_for(False, False),
+                    mode=mode_for(session.mode == "accept-edits", False),
                     profile=st.model_profile(client, s.model),
                     max_tokens=s.max_tokens,
                     extra_tools=hub.tools if hub is not None else [],

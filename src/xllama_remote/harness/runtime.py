@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Generic, TypeVar
+from typing import Any, Generic, Protocol, TypeVar
 
 from xllama_remote.api.client import RequestProgress, XllamaClient
 from xllama_remote.api.errors import XlrError
@@ -378,3 +378,61 @@ class SessionRuntime(Generic[S]):
         self.last_usage = model, usage
         self.note_context(usage)
         return ChatReply(text, model, usage, finish, budget)
+
+
+class SessionLike(Protocol):
+    @property
+    def id(self) -> str: ...
+
+
+class Runtime(Protocol[S]):
+    """What the REPL drives: a :class:`SessionRuntime` in this process, or a
+    client of the local daemon's session (``daemon/remote.RemoteRuntime``)."""
+
+    state: S
+    last_usage: tuple[str | None, dict[str, int]] | None
+    context_reported: int | None
+    profile_for: Callable[[str | None], ModelProfile] | None
+    list_models: Callable[[], Sequence[ModelInfo]] | None
+    backend_kind: str
+
+    @property
+    def client(self) -> XllamaClient | None: ...
+
+    @property
+    def session(self) -> SessionLike | None: ...
+
+    def apply_profile(self, prof: ModelProfile) -> None: ...
+    def model_choices(self) -> list[ModelChoice]: ...
+    def switch_model(self, requested: str) -> ModelSwitch: ...
+    def set_tools(self, profile: str) -> None: ...
+    def set_language(self, code: str | None) -> None: ...
+    def check_current(self) -> None: ...
+    def clear(self) -> None: ...
+    def compact(self, *, trim: bool) -> Compacted: ...
+    def context_tokens(self) -> tuple[int, bool]: ...
+    def note_context(self, usage: dict[str, int] | None) -> None: ...
+    def newly_full(self) -> bool: ...
+
+    def agent_turn(
+        self,
+        line: str,
+        *,
+        on_progress: Callable[[RequestProgress], None] | None = None,
+        on_delta: Callable[[StreamEvent], None] | None = None,
+        on_stream_rejected: Callable[[], None] | None = None,
+        on_answer: Callable[[str], None] | None = None,
+        on_event: Callable[[AgentEvent], None] | None = None,
+        cancel: CancelToken | None = None,
+        approve: Callable[[ApprovalRequest], bool | Decision] | None = None,
+    ) -> AgentResult: ...
+
+    def chat_turn(
+        self,
+        line: str,
+        *,
+        on_event: Callable[[StreamEvent], None] | None = None,
+        on_progress: Callable[[RequestProgress], None] | None = None,
+        on_end: Callable[[bool], None] | None = None,
+        cancel: CancelToken | None = None,
+    ) -> ChatReply: ...
