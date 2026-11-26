@@ -56,6 +56,14 @@ def _read_revision(path: Path) -> Revision | None:
         raise XlrError(f"Cannot read session {path.stem}: {exc}") from exc
 
 
+class SessionChanged(XlrError):
+    """Another process wrote the session since this one read it."""
+
+
+class InvalidSessionId(XlrError):
+    pass
+
+
 class SessionNotFound(XlrError):
     def __init__(self, session_id: str) -> None:
         super().__init__(f"No session {session_id!r}. Run `xlr sessions ls`.")
@@ -112,7 +120,7 @@ class Session:
 
     def _check_revision(self, expected: Revision | None) -> None:
         if _read_revision(self.path) != expected:
-            raise XlrError(f"Session {self.id} changed on disk. Exit and reopen the session.")
+            raise SessionChanged(f"Session {self.id} changed on disk. Exit and reopen the session.")
 
     def append(self, message: Message) -> None:
         self.extend([message])
@@ -220,7 +228,7 @@ class SessionStore:
 
     def _path(self, session_id: str) -> Path:
         if not session_id or any(c in session_id for c in "/\\.\0") or len(session_id) > 64:
-            raise XlrError(f"Invalid session id {session_id!r}.")
+            raise InvalidSessionId(f"Invalid session id {session_id!r}.")
         return self.root / f"{session_id}.jsonl"
 
     def create(

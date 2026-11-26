@@ -11,7 +11,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from xllama_remote import __version__
 from xllama_remote.api.errors import ConfigError, XlrError
@@ -36,6 +36,23 @@ def loopback_address(host: str) -> str:
             "it can run tools as you. LAN access is not available yet."
         )
     return canonical
+
+
+GRACE_S = 5  # seconds open connections get to finish once the daemon stops
+
+
+def _server_class(uvicorn: Any, service: Service | None) -> Any:
+    """Uvicorn waits for open connections before the app's shutdown runs, and
+    an event stream stays open while its turn runs. So turns are cancelled and
+    streams woken as soon as shutdown starts, not after the connections end."""
+
+    class Server(uvicorn.Server):  # type: ignore[misc]
+        async def shutdown(self, sockets: Any = None) -> None:
+            if service is not None:
+                service.begin_shutdown()
+            await super().shutdown(sockets=sockets)
+
+    return Server
 
 
 def _terminate(_signum: int, _frame: object) -> None:
@@ -98,8 +115,14 @@ def serve(
             service=service,
         )
         lifespan: Literal["on", "off"] = "on" if service is not None else "off"
-        config = uvicorn.Config(asgi, log_level="warning", access_log=False, lifespan=lifespan)
-        server = uvicorn.Server(config)
+        config = uvicorn.Config(
+            asgi,
+            log_level="warning",
+            access_log=False,
+            lifespan=lifespan,
+            timeout_graceful_shutdown=GRACE_S,
+        )
+        server = _server_class(uvicorn, service)(config)
         state = DaemonState(
             pid=os.getpid(),
             bind=address,

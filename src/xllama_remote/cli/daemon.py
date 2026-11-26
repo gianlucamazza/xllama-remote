@@ -60,35 +60,35 @@ def _open_runtime(st: State, client: XllamaClient) -> OpenRuntime:
         model = st.pick_model(client, None, session_model=session.model)
         prof = st.model_profile(client, model)
         stack = ExitStack()
-        hub = None
-        if tools != "none" and cwd is not None:
-            hub = stack.enter_context(new_mcp_hub(tools, cwd))
-
-        def factory(s: ConversationState) -> Agent:
-            assert cwd is not None  # tool sessions always have one (Service.create)
-            agent = make_agent(
-                client,
-                model=s.model,
-                tools=s.tools,
-                cwd=cwd,
-                mode=mode_for(False, False),
-                profile=st.model_profile(client, s.model),
-                max_tokens=s.max_tokens,
-                extra_tools=hub.tools if hub is not None else [],
-            )
-            agent.permissions.ask = None  # never the daemon's own terminal
-            return agent
-
-        state = ConversationState(model=model, tools=tools, cwd=cwd, language=st.cfg().language)
-        runtime = SessionRuntime(client, state, session=session, agent_factory=factory)
-        runtime.apply_profile(prof)
-        runtime.profile_for = lambda m: st.model_profile(client, m)
-        runtime.list_models = lambda: st.models_or_empty(client, refresh=True)
-        runtime.backend_kind = st.backend(client)
         try:
+            hub = None
+            if tools != "none" and cwd is not None:
+                hub = stack.enter_context(new_mcp_hub(tools, cwd))
+
+            def factory(s: ConversationState) -> Agent:
+                assert cwd is not None  # tool sessions always have one (Service.create)
+                agent = make_agent(
+                    client,
+                    model=s.model,
+                    tools=s.tools,
+                    cwd=cwd,
+                    mode=mode_for(False, False),
+                    profile=st.model_profile(client, s.model),
+                    max_tokens=s.max_tokens,
+                    extra_tools=hub.tools if hub is not None else [],
+                )
+                agent.permissions.ask = None  # never the daemon's own terminal
+                return agent
+
+            state = ConversationState(model=model, tools=tools, cwd=cwd, language=st.cfg().language)
+            runtime = SessionRuntime(client, state, session=session, agent_factory=factory)
+            runtime.apply_profile(prof)
+            runtime.profile_for = lambda m: st.model_profile(client, m)
+            runtime.list_models = lambda: st.models_or_empty(client, refresh=True)
+            runtime.backend_kind = st.backend(client)
             session.set_model(model)  # the header holds the model actually used
-        except XlrError:
-            stack.close()
+        except BaseException:
+            stack.close()  # the MCP servers it started, whatever failed after
             raise
         return runtime, stack.close
 

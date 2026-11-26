@@ -54,7 +54,11 @@ class Console:
 
 
 def _setup(
-    tmp_path: Path, console: Console, *, trusted: bool = True
+    tmp_path: Path,
+    console: Console,
+    *,
+    trusted: bool | Callable[[Path], bool] = True,
+    on_open_runtime: Callable[[Session], None] | None = None,
 ) -> tuple[TestClient, Service, SessionStore, list[list[str]]]:
     store = SessionStore(tmp_path / "sessions")
     client = XllamaClient(BASE_URL, transport=httpx.MockTransport(console))
@@ -63,6 +67,8 @@ def _setup(
     def open_runtime(
         session: Session,
     ) -> tuple[SessionRuntime[ConversationState], Callable[[], None]]:
+        if on_open_runtime is not None:
+            on_open_runtime(session)
         cwd = Path(session.cwd) if session.cwd else None
 
         def factory(s: ConversationState) -> Agent:
@@ -78,7 +84,8 @@ def _setup(
         return runtime, lambda: closed.append(session.id)
 
     published: list[list[str]] = []
-    service = Service(store, open_runtime, trusted=lambda _p: trusted, on_open=published.append)
+    check = trusted if callable(trusted) else (lambda _p: trusted)
+    service = Service(store, open_runtime, trusted=check, on_open=published.append)
     asgi = app_mod.build(
         token=TOKEN,
         bind="127.0.0.1",
@@ -160,16 +167,19 @@ def test_a_turn_streams_its_events_and_is_saved(tmp_path: Path) -> None:
     events = _events(http, sid)
     kinds = [e["type"] for _, e in events]
     assert kinds == ["turn", "text", "text", "done"]
-    assert [i for i, _ in events] == ["1-0", "1-1", "1-2", "1-3"]
+    epoch = service.epoch
+    assert [i for i, _ in events] == [f"{epoch}.1-{n}" for n in range(4)]
     assert events[-1][1]["final"] == "Ciao mondo"
     assert store.load(sid).messages[-1] == {"role": "assistant", "content": "Ciao mondo"}
     assert published == [[sid]]  # the state file lists the open session
     assert http.get(f"/v1/sessions/{sid}").json()["turn"] == {"number": 1, "running": False}
     # Replay from Last-Event-ID: only what came after it.
-    again = _events(http, sid, **{"last-event-id": "1-1"})
-    assert [i for i, _ in again] == ["1-2", "1-3"]
-    stale = _events(http, sid, **{"last-event-id": "0-5"})  # another turn: from the start
-    assert [i for i, _ in stale][0] == "1-0"
+    again = _events(http, sid, **{"last-event-id": f"{epoch}.1-1"})
+    assert [i for i, _ in again] == [f"{epoch}.1-2", f"{epoch}.1-3"]
+    # Another turn, or an id from before a restart (same turn number): all of it.
+    for stale in (f"{epoch}.0-5", "abcdef.1-1", "1-1", "junk"):
+        replay = _events(http, sid, **{"last-event-id": stale})
+        assert replay[0][0] == f"{epoch}.1-0"
     _wait_idle(service, sid)
 
 
@@ -327,3 +337,170 @@ def test_a_session_list_from_another_process_still_works(tmp_path: Path) -> None
 def test_endpoints_need_the_token(tmp_path: Path) -> None:
     http, _, _, _ = _setup(tmp_path, Console())
     assert http.get("/v1/sessions", headers={"authorization": ""}).status_code == 401
+
+
+def test_a_post_right_after_done_is_never_refused(tmp_path: Path) -> None:
+    http, service, _, _ = _setup(tmp_path, Console())
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    for n in range(30):
+        posted = http.post(f"/v1/sessions/{sid}/messages", json={"content": f"m{n}"})
+        assert posted.status_code == 202, posted.json()
+        assert _events(http, sid)[-1][1]["type"] == "done"
+        # The slot is free once "done" is visible, not a moment later.
+        assert service.busy is None
+        assert http.get(f"/v1/sessions/{sid}").json()["turn"]["running"] is False
+
+
+def test_event_readers_wait_on_the_loop_not_on_threads() -> None:
+    import asyncio
+
+    from xllama_remote.daemon.service import TurnLog
+
+    turn = TurnLog("e", 1)
+
+    async def main() -> list[int]:
+        readers = [asyncio.create_task(turn.next(0, 10)) for _ in range(100)]
+        await asyncio.sleep(0.05)
+        threads = threading.active_count()
+        threading.Thread(target=lambda: turn.add({"type": "text", "text": "x"})).start()
+        results = await asyncio.wait_for(asyncio.gather(*readers), 5)
+        assert threading.active_count() <= threads + 1
+        return [len(events) for events, _ in results]
+
+    assert asyncio.run(main()) == [1] * 100
+
+
+def test_shutdown_wakes_event_streams_at_once(tmp_path: Path) -> None:
+    import asyncio
+
+    stop = threading.Event()
+    http, service, _, _ = _setup(tmp_path, Console(lambda _r: _slow_stream(stop)))
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    http.post(f"/v1/sessions/{sid}/messages", json={"content": "go"})
+    turn = service.log_of(sid)
+    assert turn is not None
+
+    async def wait_quiet() -> float:
+        start = time.monotonic()
+        index = len(turn.events) + 1000  # nothing will reach it: only a wake helps
+        await turn.next(index, 10)
+        return time.monotonic() - start
+
+    async def main() -> float:
+        reader = asyncio.create_task(wait_quiet())
+        await asyncio.sleep(0.05)
+        await asyncio.to_thread(service.begin_shutdown)
+        return await reader
+
+    assert asyncio.run(main()) < 2
+    stop.set()
+    _wait_idle(service, sid)
+    assert service.closing
+    refused = http.post(f"/v1/sessions/{sid}/messages", json={"content": "more"})
+    assert refused.status_code == 503 and refused.json()["error"]["code"] == "shutting_down"
+
+
+def test_unknown_or_invalid_ids_are_404_in_json(tmp_path: Path) -> None:
+    http, _, _, _ = _setup(tmp_path, Console())
+    for method, path in (
+        ("GET", "/v1/sessions/a..b"),
+        ("POST", "/v1/sessions/a..b/messages"),
+        ("POST", "/v1/sessions/nope/cancel"),
+        ("POST", "/v1/sessions/nope/close"),
+        ("DELETE", "/v1/sessions/a..b"),
+    ):
+        reply = http.request(method, path, json={"content": "x"})
+        assert reply.status_code == 404, (method, path, reply.text)
+        assert reply.json()["error"]["code"] == "not_found"
+
+
+def test_a_config_error_while_opening_is_a_json_error(tmp_path: Path) -> None:
+    from xllama_remote.api.errors import ConfigError
+
+    def broken(_session: Session) -> None:
+        raise ConfigError("No model to use: pass -m ID.")
+
+    http, service, _, _ = _setup(tmp_path, Console(), on_open_runtime=broken)
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    reply = http.post(f"/v1/sessions/{sid}/messages", json={"content": "x"})
+    assert reply.status_code == 500
+    assert reply.json()["error"] == {
+        "code": "config_error",
+        "message": "No model to use: pass -m ID.",
+    }
+    assert service.sessions == {} and service.busy is None
+
+
+def test_a_session_deleted_while_it_opens_is_not_left_open(tmp_path: Path) -> None:
+    closed: list[str] = []
+
+    def delete_meanwhile(session: Session) -> None:
+        session.path.unlink()  # what DELETE does while the MCP servers start
+        closed.append(session.id)
+
+    http, service, _, published = _setup(tmp_path, Console(), on_open_runtime=delete_meanwhile)
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    reply = http.post(f"/v1/sessions/{sid}/messages", json={"content": "x"})
+    assert reply.status_code == 404
+    assert service.sessions == {} and published == [] and closed == [sid]
+
+
+def test_trust_and_the_folder_are_checked_again_on_every_turn(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    trust = {"ok": True}
+    http, service, _, _ = _setup(tmp_path, Console(), trusted=lambda _p: trust["ok"])
+    sid = http.post("/v1/sessions", json={"tools": "read", "cwd": str(work)}).json()["id"]
+    assert http.post(f"/v1/sessions/{sid}/messages", json={"content": "a"}).status_code == 202
+    _events(http, sid)
+    _wait_idle(service, sid)
+    trust["ok"] = False  # `xlr untrust`, or the folder removed from the config
+    untrusted = http.post(f"/v1/sessions/{sid}/messages", json={"content": "b"})
+    assert untrusted.status_code == 409 and untrusted.json()["error"]["code"] == "untrusted_cwd"
+    trust["ok"] = True
+    work.rename(tmp_path / "moved")
+    (tmp_path / "elsewhere").mkdir()
+    work.symlink_to(tmp_path / "elsewhere")  # the stored folder now points elsewhere
+    moved = http.post(f"/v1/sessions/{sid}/messages", json={"content": "c"})
+    assert moved.status_code == 409 and moved.json()["error"]["code"] == "cwd_moved"
+
+
+def test_a_session_changed_on_disk_is_reopened_by_the_next_message(tmp_path: Path) -> None:
+    http, service, store, _ = _setup(tmp_path, Console())
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    http.post(f"/v1/sessions/{sid}/messages", json={"content": "one"})
+    _events(http, sid)
+    _wait_idle(service, sid)
+    store.load(sid).extend([{"role": "user", "content": "from the REPL"}])  # another writer
+    http.post(f"/v1/sessions/{sid}/messages", json={"content": "two"})
+    last = _events(http, sid)[-1][1]
+    assert last["type"] == "error" and last["code"] == "session_changed"
+    _wait_idle(service, sid)
+    assert sid not in service.sessions
+    assert http.post(f"/v1/sessions/{sid}/messages", json={"content": "three"}).status_code == 202
+    assert _events(http, sid)[-1][1]["type"] == "done"
+    contents = [m.get("content") for m in store.load(sid).messages]
+    assert "from the REPL" in contents and contents[-1] == "hello"
+
+
+def test_close_forgets_the_open_session_but_keeps_the_file(tmp_path: Path) -> None:
+    http, service, store, published = _setup(tmp_path, Console())
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    http.post(f"/v1/sessions/{sid}/messages", json={"content": "x"})
+    _events(http, sid)
+    _wait_idle(service, sid)
+    assert http.post(f"/v1/sessions/{sid}/close").status_code == 204
+    assert sid not in service.sessions and published[-1] == []
+    assert store.load(sid).messages  # still saved
+
+
+def test_a_body_without_a_length_is_still_capped(tmp_path: Path) -> None:
+    http, _, _, _ = _setup(tmp_path, Console())
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+
+    def chunks() -> Iterator[bytes]:
+        for _ in range(20):
+            yield b"x" * 100_000
+
+    reply = http.post(f"/v1/sessions/{sid}/messages", content=chunks())
+    assert reply.status_code == 400 and "limited" in reply.json()["error"]["message"]

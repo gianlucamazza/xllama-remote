@@ -3,19 +3,26 @@
 
 The daemon is the writer of the session store while it runs. Each open
 session holds a :class:`SessionRuntime` (and its MCP hub). A turn runs on a
-worker thread and appends its events to a :class:`TurnLog`, which event
-streams read and replay from (``Last-Event-ID``).
+worker thread and appends its events to a :class:`TurnLog`; event streams
+await new events on the server's loop (no thread per subscriber) and replay
+from ``Last-Event-ID``.
 
 One turn at a time in the whole process: the console has one compute slot,
 so a turn on another session gets :class:`Busy` (503) instead of a second
 console request. A second turn on the same session is a :class:`Conflict`
 (409). Tool approvals are not routed yet (#42): without an approver a tool
 that needs asking is denied, as with no terminal.
+
+Locking: ``_lock`` guards only the in-memory tables (open sessions, who is
+running, who holds the console). Opening a session (model list, MCP servers)
+and closing one happen outside it.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import secrets
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -27,7 +34,13 @@ from xllama_remote.api.errors import XlrError
 from xllama_remote.harness.agent import AgentEvent
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.runtime import ConversationState, SessionRuntime
-from xllama_remote.harness.sessions import Session, SessionNotFound, SessionStore
+from xllama_remote.harness.sessions import (
+    InvalidSessionId,
+    Session,
+    SessionChanged,
+    SessionNotFound,
+    SessionStore,
+)
 from xllama_remote.harness.tools.registry import known_profile
 
 log = logging.getLogger(__name__)
@@ -72,31 +85,75 @@ class Busy(ServiceError):
         )
 
 
-class TurnLog:
-    """One turn's events, numbered ``<turn>-<seq>``; readers wait for more."""
+class ShuttingDown(ServiceError):
+    status, code = 503, "shutting_down"
 
-    def __init__(self, turn: int) -> None:
-        self.turn = turn
+    def __init__(self) -> None:
+        super().__init__("The daemon is stopping.")
+
+
+class TurnLog:
+    """One turn's events, numbered ``<epoch>.<turn>-<seq>``.
+
+    The epoch is random per daemon start, so an id a client kept from before
+    a restart never matches a new turn. Readers on an asyncio loop await
+    :meth:`next`; the worker thread wakes them with ``call_soon_threadsafe``."""
+
+    def __init__(self, epoch: str, turn: int) -> None:
+        self.prefix = f"{epoch}.{turn}"
         self.events: list[Event] = []
         self.done = False
-        self._cond = threading.Condition()
+        self._lock = threading.Lock()
+        self._waiters: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
 
     def add(self, event: Event) -> None:
-        with self._cond:
-            self.events.append({"id": f"{self.turn}-{len(self.events)}", **event})
-            self._cond.notify_all()
+        with self._lock:
+            self.events.append({"id": f"{self.prefix}-{len(self.events)}", **event})
+            self._wake()
 
     def finish(self) -> None:
-        with self._cond:
+        with self._lock:
             self.done = True
-            self._cond.notify_all()
+            self._wake()
 
-    def wait(self, after: int, timeout: float) -> tuple[list[Event], bool]:
-        """Events from index ``after`` (waiting up to ``timeout`` for one), and
-        whether the turn has ended."""
-        with self._cond:
-            self._cond.wait_for(lambda: len(self.events) > after or self.done, timeout)
+    def wake(self) -> None:
+        """Wake every reader (daemon shutdown)."""
+        with self._lock:
+            self._wake()
+
+    def _wake(self) -> None:
+        for loop, flag in self._waiters:
+            try:
+                loop.call_soon_threadsafe(flag.set)
+            except RuntimeError:  # that loop is closed: its reader is gone
+                pass
+
+    def since(self, after: int) -> tuple[list[Event], bool]:
+        with self._lock:
             return self.events[after:], self.done
+
+    async def next(self, after: int, timeout: float) -> tuple[list[Event], bool]:
+        """Events from index ``after``, waiting up to ``timeout`` for one."""
+        flag = asyncio.Event()
+        waiter = (asyncio.get_running_loop(), flag)
+        with self._lock:
+            if len(self.events) > after or self.done:
+                return self.events[after:], self.done
+            self._waiters.add(waiter)
+        try:
+            await asyncio.wait_for(flag.wait(), timeout)
+        except TimeoutError:
+            pass
+        finally:
+            with self._lock:
+                self._waiters.discard(waiter)
+        return self.since(after)
+
+    def start_after(self, last_event_id: str | None) -> int:
+        """The index to replay from: after ``last_event_id`` if it is one of
+        this turn's ids, else from the start."""
+        prefix, _, seq = (last_event_id or "").rpartition("-")
+        return int(seq) + 1 if prefix == self.prefix and seq.isdigit() else 0
 
 
 @dataclass
@@ -108,10 +165,7 @@ class OpenSession:
     log: TurnLog | None = None
     worker: threading.Thread | None = None
     cancel: CancelToken | None = None
-
-    @property
-    def running(self) -> bool:
-        return self.worker is not None and self.worker.is_alive()
+    running: bool = False  # set and cleared under Service._lock
 
 
 # open_runtime(session) -> (runtime, close): built by the CLI layer, which knows
@@ -129,6 +183,15 @@ class Service:
     on_open: Callable[[list[str]], None] | None = None
     sessions: dict[str, OpenSession] = field(default_factory=dict)
     busy: str | None = None
+    closing: bool = False
+    epoch: str = field(default_factory=lambda: secrets.token_hex(3))
+    # Turn numbers count across the whole daemon, so a session closed and
+    # opened again never reuses an event id.
+    turns: int = 0
+    # The last turn of a session that is no longer open (closed, or dropped
+    # after "changed on disk"), so a client that subscribes late still sees
+    # how it ended.
+    last_logs: dict[str, TurnLog] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
     # -- sessions ----------------------------------------------------------
@@ -148,11 +211,7 @@ class Service:
         if tools != "none":
             if where is None:
                 raise BadRequest("A session with tools needs a cwd (the folder they act in).")
-            if not self.trusted(Path(where)):
-                raise BadRequest(
-                    f"{where} is not a trusted folder for tools; run `xlr trust {where}` "
-                    "or create the session with tools none.",
-                )
+            self._check_folder(where)
         session = self.store.create(model=model, cwd=where, tools=tools)
         return self._header(session)
 
@@ -160,12 +219,13 @@ class Service:
         session = self._load(session_id, lock=False)
         out = self._header(session)
         out["messages"] = session.messages
-        current = self.sessions.get(session_id)
-        out["turn"] = (
-            {"number": current.turn, "running": current.running}
-            if current and current.turn
-            else None
-        )
+        with self._lock:
+            current = self.sessions.get(session_id)
+            out["turn"] = (
+                {"number": current.turn, "running": current.running}
+                if current and current.turn
+                else None
+            )
         return out
 
     def delete(self, session_id: str) -> None:
@@ -173,18 +233,29 @@ class Service:
             current = self.sessions.get(session_id)
             if current is not None and current.running:
                 raise Conflict("turn_running", "A turn is running; cancel it first.")
+            # The file goes while the lock is held, so a post cannot reopen it
+            # in between (_open re-checks the file before inserting).
+            self._delete_file(session_id)
+            self.last_logs.pop(session_id, None)
             if current is not None:
                 del self.sessions[session_id]
                 self._opened()
         if current is not None:
             current.close()
-        try:
-            self.store.delete(session_id)
-        except SessionNotFound as exc:
-            raise NotFound(str(exc)) from exc
 
-    def open_ids(self) -> list[str]:
-        return list(self.sessions)
+    def close_session(self, session_id: str) -> None:
+        """Forget the open session (and stop its MCP servers); the file stays.
+        The next message opens it again from disk."""
+        with self._lock:
+            current = self.sessions.get(session_id)
+            if current is not None:
+                if current.running:
+                    raise Conflict("turn_running", "A turn is running; cancel it first.")
+                self._forget(current)
+        if current is None:
+            self._load(session_id, lock=False)  # 404 for an unknown id
+            return
+        current.close()
 
     # -- turns -------------------------------------------------------------
 
@@ -194,79 +265,158 @@ class Service:
             raise BadRequest('Send {"content": "<text>"} with some text.')
         if len(content) > MAX_MESSAGE_CHARS:
             raise BadRequest(f"A message is limited to {MAX_MESSAGE_CHARS} characters.")
+        current = self._open(session_id)
         with self._lock:
-            current = self._open(session_id)
+            if self.closing:
+                raise ShuttingDown()
+            if self.sessions.get(session_id) is not current:
+                raise Conflict("session_closed", "The session was closed; send again.")
             if current.running:
                 raise Conflict("turn_running", "A turn is already running on this session.")
             if self.busy is not None:
                 raise Busy(self.busy)
-            self.busy = session_id
-            current.turn += 1
-            turn_log = TurnLog(current.turn)
-            current.log, current.cancel = turn_log, CancelToken()
+            state = current.runtime.state
+            if state.agent and state.cwd is not None:
+                self._check_folder(str(state.cwd))  # trust can change after creation
+            self.turns += 1
+            current.turn = self.turns
+            turn_log = TurnLog(self.epoch, current.turn)
+            cancel = CancelToken()
             worker = threading.Thread(
                 target=self._run,
-                args=(current, content, turn_log, current.cancel),
+                args=(current, content, turn_log, cancel),
                 name=f"xlr-turn-{session_id}",
                 daemon=True,
             )
-            current.worker = worker
-            worker.start()
+            current.log, current.cancel, current.worker = turn_log, cancel, worker
+            current.running, self.busy = True, session_id
+            try:
+                worker.start()
+            except BaseException:
+                current.running, self.busy = False, None
+                raise
             return current.turn
 
     def cancel(self, session_id: str) -> None:
-        current = self.sessions.get(session_id)
-        if current is None or not current.running or current.cancel is None:
+        with self._lock:
+            current = self.sessions.get(session_id)
+            token = current.cancel if current is not None and current.running else None
+        if token is None:
+            self._load(session_id, lock=False)  # 404 for an unknown id
             raise Conflict("no_turn", "No turn is running on this session.")
-        current.cancel.cancel()
+        token.cancel()
 
     def log_of(self, session_id: str) -> TurnLog | None:
         """The current (or last) turn's log; None before the first turn."""
         self._load(session_id, lock=False)  # 404 for an unknown id
-        current = self.sessions.get(session_id)
-        return current.log if current else None
-
-    def shutdown(self, timeout: float = 10.0) -> None:
-        """Cancel running turns, wait for them, close every session."""
         with self._lock:
+            current = self.sessions.get(session_id)
+            return current.log if current else self.last_logs.get(session_id)
+
+    def begin_shutdown(self) -> None:
+        """Refuse new turns, cancel running ones and wake every event stream,
+        so open connections end and the server can stop."""
+        with self._lock:
+            self.closing = True
             open_sessions = list(self.sessions.values())
-            self.sessions.clear()
         for current in open_sessions:
             if current.cancel is not None:
                 current.cancel.cancel()
+            if current.log is not None:
+                current.log.wake()
+
+    def shutdown(self, timeout: float = 10.0) -> None:
+        """Stop everything: cancel turns, wait for them, close every session.
+        A turn still running after ``timeout`` (a tool that ignores the cancel)
+        keeps its session open; the process is about to exit anyway."""
+        self.begin_shutdown()
+        with self._lock:
+            open_sessions = list(self.sessions.values())
         for current in open_sessions:
             if current.worker is not None:
                 current.worker.join(timeout)
+        with self._lock:
+            idle = [c for c in open_sessions if not c.running]
+            for current in idle:
+                self.sessions.pop(current.id, None)
+        for current in idle:
             current.close()
 
     # -- internals ---------------------------------------------------------
 
+    def _check_folder(self, where: str) -> None:
+        path = Path(where)
+        if not path.is_dir() or path.resolve() != path:
+            raise Conflict(
+                "cwd_moved",
+                f"The session's folder {where} is gone or now points elsewhere.",
+            )
+        if not self.trusted(path):
+            raise Conflict(
+                "untrusted_cwd",
+                f"{where} is not a trusted folder for tools; run `xlr trust {where}`.",
+            )
+
     def _load(self, session_id: str, *, lock: bool = True) -> Session:
         try:
             return self.store.load(session_id, lock=lock)
-        except SessionNotFound as exc:
+        except (SessionNotFound, InvalidSessionId) as exc:
+            raise NotFound(str(exc)) from exc
+
+    def _delete_file(self, session_id: str) -> None:
+        try:
+            self.store.delete(session_id)
+        except (SessionNotFound, InvalidSessionId) as exc:
             raise NotFound(str(exc)) from exc
 
     def _open(self, session_id: str) -> OpenSession:
-        current = self.sessions.get(session_id)
+        with self._lock:
+            current = self.sessions.get(session_id)
         if current is not None:
             return current
         session = self._load(session_id)
-        if (session.tools or "none") != "none" and session.cwd is None:
-            raise Conflict(
-                "no_cwd",
-                "This session has no recorded folder for its tools (an older xlr "
-                "rewrote it); open it in the REPL, or create a new one.",
-            )
-        runtime, close = self.open_runtime(session)
-        current = OpenSession(session_id, runtime, close)
-        self.sessions[session_id] = current
+        tools = session.tools or "none"
+        if tools != "none":
+            if session.cwd is None:
+                raise Conflict(
+                    "no_cwd",
+                    "This session has no recorded folder for its tools (an older xlr "
+                    "rewrote it); open it in the REPL, or create a new one.",
+                )
+            self._check_folder(session.cwd)
+        runtime, close = self.open_runtime(session)  # slow: models, MCP servers
+        opened = OpenSession(session_id, runtime, close)
+        with self._lock:
+            existing = self.sessions.get(session_id)
+            gone = not session.path.exists()  # deleted while it was opening
+            closing = self.closing
+            if existing is None and not gone and not closing:
+                self.sessions[session_id] = opened
+                self.last_logs.pop(session_id, None)
+                self._opened()
+                return opened
+        close()  # lost a race: another post opened it, or it went away
+        if existing is not None:
+            return existing
+        if closing:
+            raise ShuttingDown()
+        raise NotFound(f"No session {session_id!r}.")
+
+    def _forget(self, current: OpenSession) -> None:
+        """Drop an open session from the table (``_lock`` held); keep its last turn."""
+        del self.sessions[current.id]
+        if current.log is not None:
+            self.last_logs[current.id] = current.log
         self._opened()
-        return current
 
     def _opened(self) -> None:
-        if self.on_open is not None:
+        """Publish the open ids (called with ``_lock`` held)."""
+        if self.on_open is None:
+            return
+        try:
             self.on_open(list(self.sessions))
+        except XlrError:
+            log.exception("could not publish the open sessions")
 
     @staticmethod
     def _header(session: Session) -> dict[str, Any]:
@@ -289,15 +439,21 @@ class Service:
                 turn.add({"type": "text", "text": event.text})
 
         def on_event(event: AgentEvent) -> None:
+            if event.kind == "reasoning":  # without streaming: one shape for clients
+                turn.add({"type": "reasoning", "text": event.message})
+                return
             turn.add({"type": event.kind, "message": event.message, **event.data})
 
+        changed = False
+        end: Event
         try:
             turn.add({"type": "turn", "model": runtime.state.model, "tools": runtime.state.tools})
             if runtime.state.agent:
                 result = runtime.agent_turn(
                     content, on_delta=on_delta, on_event=on_event, cancel=cancel
                 )
-                done: Event = {
+                end = {
+                    "type": "done",
                     "final": result.final,
                     "stopped": result.stopped,
                     "steps": result.steps,
@@ -306,23 +462,35 @@ class Service:
                 }
             else:
                 reply = runtime.chat_turn(content, on_event=on_delta, cancel=cancel)
-                done = {
+                end = {
+                    "type": "done",
                     "final": reply.text,
                     "stopped": "done",
                     "finish_reason": reply.finish_reason,
                     "model": reply.model,
                     "usage": reply.usage,
                 }
-            turn.add({"type": "done", **done})
         except TurnCancelled:
-            turn.add({"type": "cancelled", "message": "The turn was cancelled; nothing saved."})
+            end = {"type": "cancelled", "message": "The turn was cancelled; nothing saved."}
         except XlrError as exc:
-            turn.add({"type": "error", "message": str(exc)})
+            # Before the turn (check_current) or when saving it (wrapped).
+            changed = isinstance(exc, SessionChanged) or isinstance(exc.__cause__, SessionChanged)
+            end = {"type": "error", "message": str(exc)}
+            if changed:
+                end["code"] = "session_changed"
+                end["message"] += " The next message reopens it from disk."
         except Exception as exc:  # a bug must end the turn, not the daemon
             log.exception("turn failed")
-            turn.add({"type": "error", "message": f"internal error: {type(exc).__name__}"})
-        finally:
-            with self._lock:
-                if self.busy == current.id:
-                    self.busy = None
-            turn.finish()
+            end = {"type": "error", "message": f"internal error: {type(exc).__name__}"}
+        drop = False
+        with self._lock:  # free the slot before saying so: a post right after works
+            current.running = False
+            if self.busy == current.id:
+                self.busy = None
+            if changed and self.sessions.get(current.id) is current:
+                self._forget(current)
+                drop = True
+        turn.add(end)
+        turn.finish()
+        if drop:
+            current.close()
