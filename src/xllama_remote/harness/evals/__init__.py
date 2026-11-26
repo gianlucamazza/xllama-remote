@@ -42,6 +42,7 @@ from xllama_remote.harness.evals import stats
 from xllama_remote.harness.evals.extra_tools import EXTRA
 from xllama_remote.harness.models import reply_budget
 from xllama_remote.harness.permissions import Permissions
+from xllama_remote.harness.reasoning import strip as strip_reasoning
 from xllama_remote.harness.tools import get_tools
 from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
 
@@ -418,7 +419,8 @@ def _one(
                 temperature=temp,
                 seed=options.get("seed"),
             )
-            reply = done.content or ""
+            # As on the agent path: servers without reasoning_content inline <think>.
+            reply = strip_reasoning(done.content or "")
             usage = done.usage
     except Exception as exc:  # an eval records failures, it does not stop on them
         error = f"{exc.__class__.__name__}: {exc}"

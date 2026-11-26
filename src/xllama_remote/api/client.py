@@ -511,6 +511,10 @@ class XllamaClient:
                 finish = _str_or_none(choice.get("finish_reason")) or finish
         except (httpx.RemoteProtocolError, httpx.ReadError) as exc:
             raise StreamTruncatedError("".join(partial)) from exc
+        except httpx.TimeoutException:
+            if partial:  # keep what arrived, as for a dropped connection
+                raise StreamTruncatedError("".join(partial)) from None
+            raise  # nothing yet: the timeout error (and its hint) is the right one
         if not reader.done:
             raise StreamTruncatedError("".join(partial))
         yield StreamEvent(finish_reason=finish, model=model, usage=usage, tool_calls=calls.calls())

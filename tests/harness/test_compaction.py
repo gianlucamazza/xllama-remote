@@ -134,3 +134,27 @@ def test_transcript_leaves_environment_blocks_out() -> None:
 
     text = compaction.transcript([environment.message(None), {"role": "user", "content": "hi"}])
     assert text == "User: hi"
+
+
+def test_repl_model_switch_with_a_bad_override_keeps_the_session() -> None:
+    from xllama_remote.api.errors import ConfigError
+
+    def profile_for(model: str | None) -> object:
+        raise ConfigError(f'[models."{model}"] n_ctx must be a whole number >= 256, not 10.')
+
+    lines = iter(["/model bad", "/exit"])
+    out, err = io.StringIO(), io.StringIO()
+    state = ReplState(model="good", tools="none")
+    with XllamaClient(BASE_URL) as client:
+        repl = Repl(
+            client,
+            state,
+            session=None,
+            agent_factory=lambda s: None,  # type: ignore[arg-type,return-value]
+            input_fn=lambda _p: next(lines),
+            out=out,
+            err=err,
+        )
+        repl.profile_for = profile_for
+        repl.run()  # reaches /exit instead of ending on the error
+    assert state.model == "good" and "model unchanged" in err.getvalue()
