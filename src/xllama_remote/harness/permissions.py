@@ -131,7 +131,9 @@ class Permissions:
     sandbox_read: list[Path] = field(default_factory=list)  # extra read-only paths in it
     allow_web: tuple[str, ...] = ()  # domain patterns web_fetch reaches without asking
     allow_search: bool = False  # web_search without asking
-    approve: Callable[[ApprovalRequest], bool] | None = None
+    # A richer answer than ``ask``: True/False, or a Decision with its own reason
+    # (the daemon says why: no answer in time, no client connected).
+    approve: Callable[[ApprovalRequest], bool | Decision] | None = None
 
     def __post_init__(self) -> None:
         self.cwd = self.cwd.resolve()
@@ -289,11 +291,14 @@ class Permissions:
 
     def _ask(self, request: ApprovalRequest) -> Decision:
         if self.approve is not None:
-            allowed = self.approve(request)
+            answer = self.approve(request)
+            if isinstance(answer, Decision):
+                return answer
+            allowed = answer
         elif self.ask is not None:
             allowed = self.ask(request.summary)
         else:
             return Decision(False, "needs approval, but there is no interactive terminal")
         if allowed:
-            return Decision(True, "approved by user")
-        return Decision(False, "declined by user")
+            return Decision(True, "approved by the user")
+        return Decision(False, "declined by the user")
