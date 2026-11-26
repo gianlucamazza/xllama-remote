@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 TICK_S = 0.25  # how often a waiting turn looks at its cancel check
+UNBOUND = ""  # the holder when a thread not bound to a session uses the console
 
 
 class ConsoleGate:
@@ -44,7 +45,8 @@ class ConsoleGate:
 
     @contextmanager
     def hold(self) -> Iterator[None]:
-        owner = getattr(self._local, "owner", None) or "(daemon)"
+        """Not re-entrant: a thread that holds it must not ask again."""
+        owner = getattr(self._local, "owner", None) or UNBOUND
         check: Callable[[], None] | None = getattr(self._local, "check", None)
         ticket = object()
         with self._cond:

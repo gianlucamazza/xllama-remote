@@ -21,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlsplit
@@ -94,6 +94,21 @@ class EndpointGuard:
                 await response(scope, receive, send)
             return
         await self.app(scope, receive, send)
+
+
+class _ReleasingResponse(StreamingResponse):
+    """A stream that gives the lease back even if its body never runs
+    (the client left before the first byte)."""
+
+    def __init__(self, content: AsyncIterator[str], release: Callable[[], None], **kw: Any):
+        super().__init__(content, **kw)
+        self._release = release
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._release()
 
 
 CLIENT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -188,7 +203,17 @@ def _service_routes(service: Service) -> list[Route]:
         session_id = request.path_params["session_id"]
         turn_log = await asyncio.to_thread(service.log_of, session_id)
         client = _client(request)
-        service.check_controller(session_id, client)  # 409 before the stream starts
+        if turn_log is None:
+            await asyncio.to_thread(service.check_controller, session_id, client)
+        else:  # the lease is taken here, so a loser gets 409, not an empty 200
+            await asyncio.to_thread(service.attach, session_id, client)
+        released = False
+
+        def release() -> None:
+            nonlocal released
+            if turn_log is not None and not released:
+                released = True
+                service.detach(session_id, client)
 
         def frame(event: dict[str, Any]) -> str:
             body = {k: v for k, v in event.items() if k != "id"}
@@ -199,10 +224,6 @@ def _service_routes(service: Service) -> list[Route]:
             if turn_log is None:
                 return
             index = turn_log.start_after(request.headers.get("last-event-id"))
-            try:  # the controller lease lives as long as this stream (ADR 0001)
-                service.attach(session_id, client)
-            except ServiceError:
-                return  # another client took the session in between
             turn_log.attach()  # a reader: a pending approval can still be answered
             try:
                 pending = turn_log.pending_before(index)
@@ -219,10 +240,11 @@ def _service_routes(service: Service) -> list[Route]:
                         yield ": keepalive\n\n"  # also tells a dead client from a quiet turn
             finally:
                 turn_log.detach()
-                service.detach(session_id, client)
+                release()
 
-        return StreamingResponse(
+        return _ReleasingResponse(
             stream(),
+            release,
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )

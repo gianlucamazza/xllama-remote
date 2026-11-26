@@ -82,9 +82,11 @@ class Busy(ServiceError):
     status, code = 503, "busy"
 
     def __init__(self, session_id: str) -> None:
+        # "" is a request not bound to a session (daemon/gate.UNBOUND).
+        who = f"Another session ({session_id})" if session_id else "Another request"
         super().__init__(
-            f"Another session ({session_id}) is generating; the console has one slot.",
-            busy_session=session_id,
+            f"{who} is using the console; it has one slot.",
+            busy_session=session_id or None,
         )
 
 
@@ -243,8 +245,14 @@ OpenRuntime = Callable[[Session], tuple[SessionRuntime[ConversationState], Calla
 
 @dataclass
 class Lease:
+    """Who controls a session. Taken by the client that posts a turn or opens
+    its event stream; held while that client streams, while its turn runs,
+    and for ``reconnect_grace_s`` after both end (a phone that loses Wi-Fi
+    gets its session, and its pending approval, back; nobody else does)."""
+
     client: str
     streams: int = 0
+    held_until: float = 0.0  # monotonic; the grace after the last stream or turn
 
 
 ANONYMOUS = "anonymous"  # a client that sends no X-Xlr-Client
@@ -279,35 +287,66 @@ class Service:
 
     # -- controllers ---------------------------------------------------------
 
+    def _lease_active(self, session_id: str, lease: Lease) -> bool:
+        if lease.streams > 0 or time.monotonic() < lease.held_until:
+            return True
+        current = self.sessions.get(session_id)  # a bool read; no _lock needed
+        return current is not None and current.running
+
     def _check_controller(self, session_id: str, client: str) -> None:
-        """Only the controller may act on a session it holds (``_lock`` held)."""
+        """Only the controller may act on a session it holds (``_leases_lock``)."""
         lease = self.leases.get(session_id)
-        if lease is not None and lease.streams > 0 and lease.client != client:
+        if lease is None or lease.client == client:
+            return
+        if self._lease_active(session_id, lease):
             raise Conflict(
                 "controller_attached",
                 "Another client is attached to this session; it is in use.",
             )
+        del self.leases[session_id]  # expired: free again
 
     def check_controller(self, session_id: str, client: str) -> None:
-        with self._lock:
+        with self._leases_lock:
             self._check_controller(session_id, client)
+
+    def claim(self, session_id: str, client: str) -> bool:
+        """Make ``client`` the controller (409 if another holds the session).
+        True when this call created the lease (so a failed post can drop it)."""
+        with self._leases_lock:
+            self._check_controller(session_id, client)
+            created = session_id not in self.leases
+            lease = self.leases.setdefault(session_id, Lease(client))
+            lease.held_until = max(lease.held_until, time.monotonic() + self.reconnect_grace_s)
+            return created
+
+    def _unclaim(self, session_id: str, client: str) -> None:
+        with self._leases_lock:
+            lease = self.leases.get(session_id)
+            if lease is not None and lease.client == client and lease.streams == 0:
+                del self.leases[session_id]
 
     def attach(self, session_id: str, client: str) -> None:
         """An event stream opened: ``client`` becomes (or stays) the controller."""
-        with self._lock:
+        with self._leases_lock:
             self._check_controller(session_id, client)
             lease = self.leases.setdefault(session_id, Lease(client))
-            lease.client = client
             lease.streams += 1
 
     def detach(self, session_id: str, client: str) -> None:
-        with self._lock:
+        with self._leases_lock:
             lease = self.leases.get(session_id)
             if lease is None or lease.client != client:
                 return
             lease.streams -= 1
             if lease.streams <= 0:
-                del self.leases[session_id]
+                lease.streams = 0
+                lease.held_until = time.monotonic() + self.reconnect_grace_s
+
+    def _turn_ended(self, session_id: str) -> None:
+        with self._leases_lock:
+            lease = self.leases.get(session_id)
+            if lease is not None:
+                lease.held_until = max(lease.held_until, time.monotonic() + self.reconnect_grace_s)
 
     def __post_init__(self) -> None:
         if self.approval_timeout_s <= 0 or self.reconnect_grace_s <= 0:
@@ -321,6 +360,9 @@ class Service:
     # how it ended.
     last_logs: dict[str, TurnLog] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
+    # Only for ``leases``, so the event loop never waits on ``_lock`` (held
+    # across disk writes by other threads).
+    _leases_lock: threading.Lock = field(default_factory=threading.Lock)
 
     # -- sessions ----------------------------------------------------------
 
@@ -357,8 +399,8 @@ class Service:
         return out
 
     def delete(self, session_id: str, client: str = ANONYMOUS) -> None:
+        self.check_controller(session_id, client)
         with self._lock:
-            self._check_controller(session_id, client)
             current = self.sessions.get(session_id)
             if current is not None and current.running:
                 raise Conflict("turn_running", "A turn is running; cancel it first.")
@@ -375,8 +417,8 @@ class Service:
     def close_session(self, session_id: str, client: str = ANONYMOUS) -> None:
         """Forget the open session (and stop its MCP servers); the file stays.
         The next message opens it again from disk."""
+        self.check_controller(session_id, client)
         with self._lock:
-            self._check_controller(session_id, client)
             current = self.sessions.get(session_id)
             if current is not None:
                 if current.running:
@@ -395,46 +437,50 @@ class Service:
             raise BadRequest('Send {"content": "<text>"} with some text.')
         if len(content) > MAX_MESSAGE_CHARS:
             raise BadRequest(f"A message is limited to {MAX_MESSAGE_CHARS} characters.")
-        self.check_controller(session_id, client)  # before the slow open
-        current = self._open(session_id)
-        with self._lock:
-            self._check_controller(session_id, client)
-            if self.closing:
-                raise ShuttingDown()
-            if self.sessions.get(session_id) is not current:
-                raise Conflict("session_closed", "The session was closed; send again.")
-            if current.running:
-                raise Conflict("turn_running", "A turn is already running on this session.")
-            holder = self.gate.holder
-            if holder is not None:
-                # A new turn waits for nobody: a turn already running reaches
-                # the console in order, a new one is told to retry.
-                raise Busy(holder)
-            state = current.runtime.state
-            if state.agent and state.cwd is not None:
-                self._check_folder(str(state.cwd))  # trust can change after creation
-            self.turns += 1
-            current.turn = self.turns
-            turn_log = TurnLog(self.epoch, current.turn)
-            cancel = CancelToken()
-            worker = threading.Thread(
-                target=self._run,
-                args=(current, content, turn_log, cancel),
-                name=f"xlr-turn-{session_id}",
-                daemon=True,
-            )
-            current.log, current.cancel, current.worker = turn_log, cancel, worker
-            current.running = True
-            try:
-                worker.start()
-            except BaseException:
-                current.running = False
-                raise
-            return current.turn
+        created = self.claim(session_id, client)  # the poster controls the turn
+        try:
+            current = self._open(session_id)
+            with self._lock:
+                if self.closing:
+                    raise ShuttingDown()
+                if self.sessions.get(session_id) is not current:
+                    raise Conflict("session_closed", "The session was closed; send again.")
+                if current.running:
+                    raise Conflict("turn_running", "A turn is already running on this session.")
+                holder = self.gate.holder
+                if holder is not None:
+                    # A new turn waits for nobody: a turn already running reaches
+                    # the console in order, a new one is told to retry.
+                    raise Busy(holder)
+                state = current.runtime.state
+                if state.agent and state.cwd is not None:
+                    self._check_folder(str(state.cwd))  # trust can change after creation
+                self.turns += 1
+                current.turn = self.turns
+                turn_log = TurnLog(self.epoch, current.turn)
+                cancel = CancelToken()
+                worker = threading.Thread(
+                    target=self._run,
+                    args=(current, content, turn_log, cancel),
+                    name=f"xlr-turn-{session_id}",
+                    daemon=True,
+                )
+                current.log, current.cancel, current.worker = turn_log, cancel, worker
+                current.running = True
+                try:
+                    worker.start()
+                except BaseException:
+                    current.running = False
+                    raise
+                return current.turn
+        except BaseException:
+            if created:  # a refused post leaves nobody holding the session
+                self._unclaim(session_id, client)
+            raise
 
     def cancel(self, session_id: str, client: str = ANONYMOUS) -> None:
+        self.check_controller(session_id, client)
         with self._lock:
-            self._check_controller(session_id, client)
             current = self.sessions.get(session_id)
             token = current.cancel if current is not None and current.running else None
             pending = current.pending if current is not None else None
@@ -451,8 +497,8 @@ class Service:
         """The controller's answer to an approval (``POST …/approvals/{id}``)."""
         if not isinstance(allow, bool):
             raise BadRequest('Send {"allow": true} or {"allow": false}.')
+        self.check_controller(session_id, client)
         with self._lock:
-            self._check_controller(session_id, client)
             current = self.sessions.get(session_id)
             pending = current.pending if current is not None else None
             last = current.log if current is not None else self.last_logs.get(session_id)
@@ -715,6 +761,7 @@ class Service:
         finally:
             self.gate.unbind()
         drop = False
+        self._turn_ended(current.id)  # first: the controller keeps it for the grace
         with self._lock:  # free the session before saying so: a post right after works
             current.running = False
             if changed and self.sessions.get(current.id) is current:

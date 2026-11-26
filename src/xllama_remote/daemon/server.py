@@ -8,7 +8,8 @@ import os
 import signal
 import socket
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
@@ -51,6 +52,21 @@ def _server_class(uvicorn: Any, service: Service | None) -> Any:
             if service is not None:
                 service.begin_shutdown()
             await super().shutdown(sockets=sockets)
+
+        @contextmanager
+        def capture_signals(self) -> Iterator[None]:
+            # Uvicorn shuts down gracefully on SIGINT and SIGTERM only. A closed
+            # terminal (SIGHUP) takes the same path, instead of an exception
+            # raised into the event loop from a signal handler.
+            hup = getattr(signal, "SIGHUP", None)
+            main = threading.current_thread() is threading.main_thread()
+            previous = signal.signal(hup, self.handle_exit) if hup and main else None
+            try:
+                with super().capture_signals():
+                    yield
+            finally:
+                if previous is not None and hup is not None:
+                    signal.signal(hup, previous)
 
     return Server
 
