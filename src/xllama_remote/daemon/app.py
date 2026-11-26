@@ -20,7 +20,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Iterable
+import re
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlsplit
@@ -34,7 +35,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from xllama_remote import __version__
 from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.daemon import auth
-from xllama_remote.daemon.service import BadRequest, Busy, Service, ServiceError
+from xllama_remote.daemon.service import ANONYMOUS, BadRequest, Busy, Service, ServiceError
 
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
 SINGLE = ("host", "origin", "authorization")
@@ -95,6 +96,35 @@ class EndpointGuard:
         await self.app(scope, receive, send)
 
 
+class _ReleasingResponse(StreamingResponse):
+    """A stream that gives the lease back even if its body never runs
+    (the client left before the first byte)."""
+
+    def __init__(self, content: AsyncIterator[str], release: Callable[[], None], **kw: Any):
+        super().__init__(content, **kw)
+        self._release = release
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self._release()
+
+
+CLIENT_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def _client(request: Request) -> str:
+    """``X-Xlr-Client``: a random id per CLI process or browser tab (ADR 0001).
+    Clients that send none share one identity, which suits a lone curl."""
+    raw = request.headers.get("x-xlr-client")
+    if raw is None:
+        return ANONYMOUS
+    if not CLIENT_ID.fullmatch(raw):
+        raise BadRequest("X-Xlr-Client must be 1–64 letters, digits, '-' or '_'.")
+    return raw
+
+
 async def _json_body(request: Request) -> dict[str, Any]:
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > MAX_BODY:
@@ -134,36 +164,56 @@ def _service_routes(service: Service) -> list[Route]:
     async def one(request: Request) -> Response:
         session_id = request.path_params["session_id"]
         if request.method == "DELETE":
-            await asyncio.to_thread(service.delete, session_id)
+            await asyncio.to_thread(service.delete, session_id, _client(request))
             return Response(status_code=204)
         return JSONResponse(await asyncio.to_thread(service.get, session_id))
 
     async def messages(request: Request) -> Response:
         session_id = request.path_params["session_id"]
         body = await _json_body(request)
-        turn = await asyncio.to_thread(service.post, session_id, body.get("content"))
+        turn = await asyncio.to_thread(
+            service.post, session_id, body.get("content"), _client(request)
+        )
         events = f"/v1/sessions/{session_id}/events"
         return JSONResponse({"turn": turn, "events": events}, status_code=202)
 
     async def cancel(request: Request) -> Response:
-        await asyncio.to_thread(service.cancel, request.path_params["session_id"])
+        await asyncio.to_thread(service.cancel, request.path_params["session_id"], _client(request))
         return Response(status_code=202)
 
     async def approval(request: Request) -> Response:
         body = await _json_body(request)
         params = request.path_params
         await asyncio.to_thread(
-            service.answer, params["session_id"], params["approval_id"], body.get("allow")
+            service.answer,
+            params["session_id"],
+            params["approval_id"],
+            body.get("allow"),
+            _client(request),
         )
         return Response(status_code=204)
 
     async def close(request: Request) -> Response:
-        await asyncio.to_thread(service.close_session, request.path_params["session_id"])
+        await asyncio.to_thread(
+            service.close_session, request.path_params["session_id"], _client(request)
+        )
         return Response(status_code=204)
 
     async def events(request: Request) -> Response:
         session_id = request.path_params["session_id"]
         turn_log = await asyncio.to_thread(service.log_of, session_id)
+        client = _client(request)
+        if turn_log is None:
+            await asyncio.to_thread(service.check_controller, session_id, client)
+        else:  # the lease is taken here, so a loser gets 409, not an empty 200
+            await asyncio.to_thread(service.attach, session_id, client)
+        released = False
+
+        def release() -> None:
+            nonlocal released
+            if turn_log is not None and not released:
+                released = True
+                service.detach(session_id, client)
 
         def frame(event: dict[str, Any]) -> str:
             body = {k: v for k, v in event.items() if k != "id"}
@@ -190,9 +240,11 @@ def _service_routes(service: Service) -> list[Route]:
                         yield ": keepalive\n\n"  # also tells a dead client from a quiet turn
             finally:
                 turn_log.detach()
+                release()
 
-        return StreamingResponse(
+        return _ReleasingResponse(
             stream(),
+            release,
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )

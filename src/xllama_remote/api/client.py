@@ -14,10 +14,11 @@ Contract notes (xllama ``docs/api-endpoint.md``):
 from __future__ import annotations
 
 import json
+import math
 import random
 import time
 from collections.abc import Callable, Generator, Iterator, Sequence
-from contextlib import closing
+from contextlib import AbstractContextManager, closing, nullcontext
 from dataclasses import dataclass
 from typing import Any, Literal, Self
 from urllib.parse import urlsplit, urlunsplit
@@ -111,6 +112,9 @@ def origin_of(base_url: str) -> str:
     return urlunsplit((parts.scheme, parts.netloc, path, "", ""))
 
 
+RETRY_CHECK_S = 0.25  # a busy-retry wait looks at its cancel check this often
+
+
 class XllamaClient:
     """Synchronous client for xllama's LAN API.
 
@@ -142,6 +146,13 @@ class XllamaClient:
             follow_redirects=False,
             transport=transport,
         )
+        # Entered around every request that uses the console's compute slot
+        # (chat, embeddings, images). The local daemon sets it to serve one
+        # request at a time across its sessions (ADR 0001); None elsewhere.
+        self.compute_gate: Callable[[], AbstractContextManager[object]] | None = None
+
+    def _gated(self) -> AbstractContextManager[object]:
+        return self.compute_gate() if self.compute_gate is not None else nullcontext()
 
     def close(self) -> None:
         self._client.close()
@@ -173,8 +184,11 @@ class XllamaClient:
         body: object | None = None,
         *,
         on_progress: ProgressCallback | None = None,
+        check: Callable[[], None] | None = None,
     ) -> httpx.Response:
-        """Send with busy-retry; the response is opened in streaming mode."""
+        """Send with busy-retry; the response is opened in streaming mode.
+        ``check`` runs during retry waits too, so a cancelled turn stops
+        waiting for a busy console (and gives the daemon's gate back)."""
         delays = self.retry.delays()
         while True:
             request = self._build(method, url, body)
@@ -200,9 +214,19 @@ class XllamaClient:
                     delay = max(delay, _retry_after(response))
                     if on_progress:
                         on_progress(RequestProgress("retry", response.status_code, delay))
-                    self.retry.sleep(delay)
+                    self._wait(delay, check)
                     continue
             raise error
+
+    def _wait(self, delay: float, check: Callable[[], None] | None) -> None:
+        if check is None:
+            self.retry.sleep(delay)
+            return
+        steps = max(1, math.ceil(delay / RETRY_CHECK_S))
+        for _ in range(steps):
+            check()
+            self.retry.sleep(delay / steps)
+        check()
 
     def _json(
         self,
@@ -211,8 +235,9 @@ class XllamaClient:
         body: object | None = None,
         *,
         on_progress: ProgressCallback | None = None,
+        check: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
-        response = self._send(method, url, body, on_progress=on_progress)
+        response = self._send(method, url, body, on_progress=on_progress, check=check)
         try:
             if on_progress:
                 on_progress(RequestProgress("waiting"))
@@ -287,11 +312,15 @@ class XllamaClient:
         messages: Sequence[Message],
         *,
         on_progress: ProgressCallback | None = None,
+        check: Callable[[], None] | None = None,
         **options: Any,
     ) -> Completion:
         """``POST /v1/chat/completions`` without streaming."""
         body = self.chat_body(messages, stream=False, **options)
-        payload = self._json("POST", self._url("chat/completions"), body, on_progress=on_progress)
+        with self._gated():
+            payload = self._json(
+                "POST", self._url("chat/completions"), body, on_progress=on_progress, check=check
+            )
         return parse_completion(payload)
 
     def stream(
@@ -310,29 +339,33 @@ class XllamaClient:
         stop reading, e.g. a cancelled turn (``harness/cancel``).
         """
         body = self.chat_body(messages, stream=True, **options)
-        response = self._send("POST", self._url("chat/completions"), body, on_progress=on_progress)
-        try:
-            if on_progress:
-                on_progress(RequestProgress("waiting"))
-            ctype = response.headers.get("content-type", "").split(";")[0].strip().lower()
-            if ctype != "text/event-stream":
-                response.read()
-                done = parse_completion(parse_json_object(response.text))
-                yield StreamEvent(
-                    text=done.content or "",
-                    finish_reason=done.finish_reason,
-                    model=done.model,
-                    usage=done.usage,
-                    tool_calls=done.tool_calls,
-                    reasoning=done.reasoning or "",
-                    from_json=True,
-                )
-                return
-            yield from self._iter_sse(response, on_progress=on_progress, check=check)
-        except httpx.HTTPError as exc:
-            raise map_httpx_error(exc) from exc
-        finally:
-            response.close()
+        # The gate is held for the whole reply (until the generator closes).
+        with self._gated():
+            response = self._send(
+                "POST", self._url("chat/completions"), body, on_progress=on_progress, check=check
+            )
+            try:
+                if on_progress:
+                    on_progress(RequestProgress("waiting"))
+                ctype = response.headers.get("content-type", "").split(";")[0].strip().lower()
+                if ctype != "text/event-stream":
+                    response.read()
+                    done = parse_completion(parse_json_object(response.text))
+                    yield StreamEvent(
+                        text=done.content or "",
+                        finish_reason=done.finish_reason,
+                        model=done.model,
+                        usage=done.usage,
+                        tool_calls=done.tool_calls,
+                        reasoning=done.reasoning or "",
+                        from_json=True,
+                    )
+                    return
+                yield from self._iter_sse(response, on_progress=on_progress, check=check)
+            except httpx.HTTPError as exc:
+                raise map_httpx_error(exc) from exc
+            finally:
+                response.close()
 
     def stream_completion(
         self,
@@ -508,7 +541,8 @@ class XllamaClient:
             body["model"] = model
         if dimensions:
             body["dimensions"] = dimensions
-        return self._json("POST", self._url("embeddings"), body)
+        with self._gated():
+            return self._json("POST", self._url("embeddings"), body)
 
     def image(self, prompt: str, *, steps: int = 1, seed: int | None = None) -> dict[str, Any]:
         """``POST /v1/images/generations`` (SD-Turbo, ``steps`` 1–4)."""
@@ -517,7 +551,8 @@ class XllamaClient:
         body: dict[str, Any] = {"prompt": prompt, "steps": steps}
         if seed is not None:
             body["seed"] = seed
-        return self._json("POST", self._url("images/generations"), body)
+        with self._gated():
+            return self._json("POST", self._url("images/generations"), body)
 
     def preference(
         self,

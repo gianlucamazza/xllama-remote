@@ -235,7 +235,8 @@ class Agent:
                 if self.on_stream_rejected:
                     self.on_stream_rejected()
                 self._emit("info", "Backend rejected agent streaming. Switching to full replies.")
-        return self.client.complete(fitted, on_progress=self.on_progress, **options)
+        check = self.cancel.check if self.cancel is not None else None
+        return self.client.complete(fitted, on_progress=self.on_progress, check=check, **options)
 
     def run(
         self, task: str, history: list[Message] | None = None, *, language: str | None = None
