@@ -217,7 +217,7 @@ def read_prompt(parts: list[str] | str | None) -> str:
 
 def tty_approver() -> Any:
     """An approval callback on an interactive terminal, else None (deny)."""
-    if not (output.is_tty(sys.stdin) and output.is_tty(sys.stderr)):
+    if not output.can_ask():
         return None
 
     def ask(summary: str) -> bool:
@@ -228,7 +228,7 @@ def tty_approver() -> Any:
 
 
 def repl_approver(cwd: Path | None = None) -> Callable[[ApprovalRequest], bool] | None:
-    if not (output.is_tty(sys.stdin) and output.is_tty(sys.stderr)):
+    if not output.can_ask():
         return None
 
     def ask(request: ApprovalRequest) -> bool:
@@ -474,7 +474,7 @@ def ensure_trust(
     if trust_mod.is_trusted(here, cfgmod.trusted_dirs()):
         return tools
     home = trust_mod.is_home(here)
-    if not (output.is_tty(sys.stdin) and output.is_tty(sys.stderr)):
+    if not output.can_ask():
         hint = "pass --trust, or run `xlr trust` in that folder once"
         error = ConfigError(f"{here} is not a trusted folder for tools; {hint} (or use -t none).")
         if allow_chat_fallback:

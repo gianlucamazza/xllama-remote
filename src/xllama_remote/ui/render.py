@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 import time
@@ -285,7 +284,7 @@ class ReplStream:
         self.noted = False
         self.thinking_midline = False
         # On a terminal the "thinking…" mark is erased when the answer starts.
-        self.transient = output.is_tty(err) and os.environ.get("TERM") != "dumb"
+        self.transient = output.can_redraw(err)
         self.dim = self.transient and output.use_color(err)
         self.mark_shown = False
 
