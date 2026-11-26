@@ -76,9 +76,9 @@ def test_home_offers_no_always_and_rejects_it(
 ) -> None:
     from xllama_remote.cli.common import ensure_trust
 
-    labels = _prompted(monkeypatch, ["a", "o"])
+    labels = _prompted(monkeypatch, ["a", "always", "o"])
     assert ensure_trust(Path.home(), "read") == "read"
-    assert "always" not in labels[0] and len(labels) == 2  # "a" was asked again
+    assert "always" not in labels[0] and len(labels) == 3  # "a" and "always" asked again
     assert trusted_dirs() == []
 
 
