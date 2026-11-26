@@ -243,6 +243,8 @@ def eval_cmd(
         "language_match",
         "prompt_tokens_cached",
         "completion_tokens_reasoning",
+        "empty_replies",
+        "abstention",
     )
     if repeat > 1:
         keys = (*keys, "pass_all_trials")

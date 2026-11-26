@@ -112,6 +112,7 @@ class AgentResult:
     # The last request's usage alone: its prompt is the conversation as sent,
     # so prompt + completion is the context the run leaves behind.
     last_usage: dict[str, int] = field(default_factory=dict)
+    finish_reason: str | None = None  # the last request's (stop, length, tool_calls)
 
 
 def _stream_rejected(error: ApiError) -> bool:
@@ -256,9 +257,12 @@ class Agent:
         model = self.model
 
         last_usage: dict[str, int] = {}
+        finish: str | None = None
 
         def result(final: str, step: int, stopped: Stopped) -> AgentResult:
-            return AgentResult(final, step, stopped, messages, added, usage, model, last_usage)
+            return AgentResult(
+                final, step, stopped, messages, added, usage, model, last_usage, finish
+            )
 
         if self.web is not None:
             self.web.begin(task, base)
@@ -299,6 +303,7 @@ class Agent:
             for name, value in done.usage.items():
                 usage[name] = usage.get(name, 0) + value
             last_usage = dict(done.usage)
+            finish = done.finish_reason
             message = done.as_message()
             if isinstance(message.get("content"), str) and not done.reasoning:
                 # Fallback for servers that do not separate reasoning yet.

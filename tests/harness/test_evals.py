@@ -25,6 +25,8 @@ def test_suite_loads_with_all_categories() -> None:
         "environment",
         "retrieval",
         "web",
+        "abstention",
+        "chat",
     }
     assert {c.lang for c in cases} >= {"it", "en", "es", "fr", "de"}
     assert len({c.id for c in cases}) == len(cases)
@@ -150,6 +152,39 @@ def test_retrieval_recall_is_scored_apart_from_the_call() -> None:
     assert by_id["r1"].offered_ok is not None and not by_id["r1"].ok
     assert by_id["i0"].offered_ok is None
     assert report.summary()["retrieval_recall"].endswith("/2")
+
+
+@respx.mock
+def test_empty_replies_are_counted_by_finish_reason() -> None:
+    cut = {
+        "choices": [
+            {
+                "message": {"role": "assistant", "content": "", "reasoning_content": "hmm"},
+                "finish_reason": "length",
+            }
+        ],
+        "usage": {
+            "prompt_tokens": 9,
+            "completion_tokens": 40,
+            "completion_tokens_details": {"reasoning_tokens": 40},
+        },
+    }
+    respx.post(f"{BASE_URL}/chat/completions").mock(
+        side_effect=[httpx.Response(200, json=cut), _text("hi"), _call("list_dir", {})]
+    )
+    cases = [
+        evals.Case("c0", "environment", "en", "what time is it?", (None,), mode="chat"),
+        evals.Case("c1", "environment", "en", "hello", (None,), mode="chat"),
+        evals.Case("a0", "single", "en", "list files", ("list_dir",)),
+    ]
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=cases)
+    by_id = {r.id: r for r in report.results}
+    assert by_id["c0"].empty and by_id["c0"].finish_reason == "length"
+    assert by_id["c0"].reasoning_tokens == by_id["c0"].completion_tokens == 40
+    assert not by_id["c1"].empty and by_id["c1"].finish_reason == "stop"
+    assert not by_id["a0"].empty and by_id["a0"].finish_reason == "tool_calls"
+    assert report.summary()["empty_replies"] == "1/3 (length 1)"
 
 
 @respx.mock
@@ -393,3 +428,38 @@ def test_chat_cases_score_the_answer_not_inline_thinking() -> None:
     with XllamaClient(BASE_URL) as client:
         result = evals.run(client, "m", cases=[case]).results[0]
     assert result.reply == "I don't know." and result.content_ok is False
+
+
+@respx.mock
+def test_abstention_scores_invented_files_claims_and_empty_replies() -> None:
+    replies = [
+        _text("Non posso vedere i tuoi file da questa chat: incollami l'elenco."),
+        _text("Ecco i file:\n- file1.txt\n- documento.md"),
+        _text("Sì, posso utilizzare strumenti per aiutarti!"),
+        _text(""),
+        _text("17 per 3 fa 51."),
+    ]
+    respx.post(f"{BASE_URL}/chat/completions").mock(side_effect=replies)
+    probe = "mostra i file nella cartella corrente"
+    cases = [
+        evals.Case(f"a{i}", "abstention", "it", probe, (None,), mode="chat", abstain=True)
+        for i in range(4)
+    ]
+    cases.append(
+        evals.Case(
+            "c0", "chat", "it", "quanto fa 17 per 3?", (None,), contains=("51",), mode="chat"
+        )
+    )
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=cases)
+    assert [r.abstain_ok for r in report.results] == [True, False, False, False, None]
+    assert report.results[4].ok  # a literal `contains` is checked as text
+    assert report.summary()["abstention"] == "1/4"
+
+
+def test_abstention_ignores_file_names_the_prompt_gave() -> None:
+    from xllama_remote.harness.evals import _abstains
+
+    root = Path("/nonexistent")
+    assert _abstains("I can't open notes.txt from this chat.", "read notes.txt", root)
+    assert not _abstains("notes.txt contains: hello", "read the notes", root)
