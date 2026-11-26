@@ -118,7 +118,7 @@ def run(
     language = normalize(lang) or st.cfg().language
     try:
         with st.client() as probe:
-            model = st.pick_model(probe, model, session.model if session else None)
+            model = st.pick_model(probe, model, session_model=session.model if session else None)
             prof = st.model_profile(probe, model)
     except XlrError as exc:
         fail(exc)
@@ -312,7 +312,7 @@ def launch_repl(
             return trusted_profile
 
         try:
-            chosen = st.pick_model(client, model, session.model if session else None)
+            chosen = st.pick_model(client, model, session_model=session.model if session else None)
         except XlrError as exc:
             fail(exc)
 
@@ -322,11 +322,10 @@ def launch_repl(
         rs = ReplState(model=chosen, tools=tools)
         rs.cwd = cwd.resolve()
         prof = profile_for(chosen)
-        rs.n_ctx, rs.max_tools = prof.n_ctx, prof.max_tools
-        rs.max_tokens = reply_budget(rs.max_tokens, prof)
-        rs.reasoning = prof.reasoning
         rs.language = st.cfg().language
         warn_language(chosen, prof, rs.language)
+        if session:
+            session.set_model(chosen)  # the header holds the model actually used
 
         def factory(s: ReplState) -> Agent:
             agent = make_agent(
@@ -376,8 +375,20 @@ def launch_repl(
             enhanced=enhanced,
             stream_agent=enhanced and not no_agent_stream,
         )
+        repl.apply_profile(prof)  # the same rule as /model
         repl.select_tools = select_tools
         repl.profile_for = profile_for
+        repl.list_models = lambda: st.models_or_empty(client, refresh=True)
+        repl.backend_kind = st.backend(client)
+        if enhanced:
+            from xllama_remote.ui.model_picker import pick_model
+
+            repl.pick_model = lambda rows: pick_model(
+                rows,
+                current=rs.model,
+                profile_for=profile_for,
+                color=output.use_color(sys.stdout),
+            )
         repl.on_language = lambda code: warn_language(rs.model, profile_for(rs.model), code)
         repl.run()
     if session and save:

@@ -15,7 +15,7 @@ import respx
 from typer.testing import CliRunner
 
 from tests.conftest import BASE_URL, cli_output
-from xllama_remote.api.client import XllamaClient
+from xllama_remote.api.client import ModelInfo, XllamaClient
 from xllama_remote.api.config import resolve
 from xllama_remote.cli import app
 from xllama_remote.ui import doctor
@@ -577,3 +577,35 @@ def test_model_completion_offers_chat_models_only() -> None:
     st = State()
     st._models = [ModelInfo("lfm25-350m"), ModelInfo("embed-bge-m3"), ModelInfo("sd-turbo-fp16")]
     assert st.cached_model_ids() == ("lfm25-350m",)
+
+
+@respx.mock
+def test_startup_model_is_checked_against_the_backend(
+    runner: CliRunner, configured_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("XLR_MODEL", raising=False)
+    respx.get(url__regex=r".*/health$").mock(return_value=httpx.Response(404))
+    respx.get(f"{BASE_URL}/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m", "active": True}]})
+    )
+    chat = respx.post(CHAT_URL).mock(return_value=httpx.Response(200, json=_completion("hi")))
+    bad = runner.invoke(app, ["run", "-t", "none", "-m", "lfm25-35m", "ping"])
+    assert bad.exit_code == 2 and "did you mean lfm25-350m" in cli_output(bad)
+    assert not chat.called
+    fixed = runner.invoke(app, ["run", "-t", "none", "-m", "LFM25-350M", "ping"])
+    assert fixed.exit_code == 0, cli_output(fixed)
+    assert json.loads(chat.calls.last.request.content)["model"] == "lfm25-350m"
+
+
+def test_a_resumed_sessions_missing_model_falls_back_with_a_note(
+    configured_env: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from xllama_remote.cli.common import State
+
+    st = State()
+    st._models = [ModelInfo("lfm25-350m", active=True)]
+    monkeypatch.setattr(State, "backend", lambda self, client: "openai")
+    monkeypatch.delenv("XLR_MODEL", raising=False)
+    chosen = st.pick_model(None, None, session_model="gone-model")  # type: ignore[arg-type]
+    assert chosen == "lfm25-350m"
+    assert "session's model gone-model is not on this backend" in capsys.readouterr().err

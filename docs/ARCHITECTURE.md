@@ -80,6 +80,10 @@ Tests mirror the layers: `tests/api`, `tests/harness`, `tests/cli`, plus `tests/
 4. For each proposed call: validate → permissions → `pre_tool` hooks → run → truncate → `post_tool` hooks → `tool` message.
 5. Guards: `--max-steps`, identical consecutive calls (doom loop), malformed-call budget, `context_length_exceeded` recovery.
 
+### Model selection
+
+`harness/model_choice.py` holds the rules, with no I/O: `validate(id, listed, backend)` accepts only a chat model the backend lists (case fixed, embedding/image models refused, catalogue-only xllama models pointed to `xlr model pull`, close ids suggested; an empty list cannot be checked and is accepted with a note), `default_model` picks the active chat model else the first, `choices` builds the picker rows. `State.pick_model` applies them at startup (`-m` and the config's model must be valid; a resumed session's missing model falls back with a note); `Repl.switch_model` is the only way the REPL changes model and moves every dependent field with it (`apply_profile`: n_ctx, max_tools, reply budget, reasoning, temperature; the context figure; the session header). `ui/picker.py` is the searchable list behind both `sessions resume --pick` and bare `/model`.
+
 ### Prompt reuse
 
 llama.cpp and xllama keep the KV cache of the previous request and evaluate only where the new prompt differs; hybrid models (LFM2) can only go back to a saved checkpoint, so a difference early in the prompt costs everything after it. The harness keeps requests append-only:

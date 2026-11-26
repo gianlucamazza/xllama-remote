@@ -23,8 +23,8 @@ from xllama_remote.api.client import ModelInfo, RetryPolicy, XllamaClient
 from xllama_remote.api.config import ResolvedConfig
 from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.harness import mcp as mcp_mod
+from xllama_remote.harness import model_choice, sandbox
 from xllama_remote.harness import models as models_mod
-from xllama_remote.harness import sandbox
 from xllama_remote.harness import trust as trust_mod
 from xllama_remote.harness.agent import Agent, AgentEvent
 from xllama_remote.harness.hooks import HookSpec
@@ -109,8 +109,9 @@ class State:
         except XlrError as exc:
             fail(exc)
 
-    def models(self, client: XllamaClient) -> list[ModelInfo]:
-        if self._models is None:
+    def models(self, client: XllamaClient, *, refresh: bool = False) -> list[ModelInfo]:
+        """``/v1/models``, cached; ``refresh`` re-reads it (the active model changes)."""
+        if self._models is None or refresh:
             self._models = client.list_models()
         return self._models
 
@@ -118,17 +119,38 @@ class State:
         """Chat models for /model completion (embedding and image models left out)."""
         return tuple(m.id for m in self._models or () if catalog.is_chat(m.id, m.raw))
 
-    def pick_model(self, client: XllamaClient, *candidates: str | None) -> str:
-        """First explicit choice, else the active chat model, else the first chat model.
+    def pick_model(
+        self, client: XllamaClient, explicit: str | None, *, session_model: str | None = None
+    ) -> str:
+        """The model to start with (``harness/model_choice`` rules).
 
-        Embedding and image models are skipped (``catalog.is_chat``)."""
-        for candidate in (*candidates, self.cfg().model):
-            if candidate:
-                return candidate
-        listed = [m for m in self.models(client) if catalog.is_chat(m.id, m.raw)]
-        chosen = next((m.id for m in listed if m.active), None) or (
-            listed[0].id if listed else None
-        )
+        ``-m``, then a resumed session's model, then the config's; else the
+        active chat model, else the first one. An explicit or configured id the
+        backend does not serve is an error with a hint; a session's model that
+        is gone (deleted, renamed) falls back to the default with a note, so the
+        conversation can still be resumed."""
+        listed = self._safe_models(client)
+        backend = self.backend(client)
+        for candidate, source in (
+            (explicit, "-m"),
+            (session_model, "session"),
+            (None if explicit else self.cfg().model, "config"),
+        ):
+            if not candidate:
+                continue
+            verdict = model_choice.validate(candidate, listed, backend)
+            if verdict.ok and verdict.model:
+                if verdict.note and listed:
+                    output.err().print(f"[dim]{verdict.note}[/]", highlight=False)
+                return verdict.model
+            if source == "session":
+                output.err().print(
+                    f"[yellow]note:[/] the session's model {verdict.note}; using the default.",
+                    highlight=False,
+                )
+                continue
+            fail(ConfigError(f"Model {verdict.note}."))
+        chosen = model_choice.default_model(listed)
         if chosen is None:
             fail(ConfigError("No model to use: pass -m ID (see `xlr model ls`)."))
         return chosen
@@ -140,6 +162,13 @@ class State:
                 model_id, backend=self.backend(client), client=client, entry=entry
             )
         return self._profiles[model_id]
+
+    def models_or_empty(self, client: XllamaClient, *, refresh: bool = False) -> list[ModelInfo]:
+        """Like ``models`` but never fails (an empty list: nothing to check against)."""
+        try:
+            return self.models(client, refresh=refresh)
+        except XlrError:
+            return []
 
     def _safe_models(self, client: XllamaClient) -> list[ModelInfo]:
         """Best effort: metadata must never make a command fail."""
