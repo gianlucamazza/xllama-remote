@@ -97,7 +97,16 @@ def _builtin() -> dict[str, Tool]:
     from xllama_remote.harness.web import tools as web_tools
 
     tools = [*builtin.ALL, *web_tools.ALL]
-    return {t.name: replace(t, doc=SEARCH_TERMS.get(t.name, t.doc)) for t in tools}
+
+    def words(name: str, fallback: str) -> str:
+        # Once each: a repeated word would weigh more in BM25 by accident.
+        return (
+            " ".join(dict.fromkeys(SEARCH_TERMS[name].split()))
+            if name in SEARCH_TERMS
+            else fallback
+        )
+
+    return {t.name: replace(t, doc=words(t.name, t.doc)) for t in tools}
 
 
 PROFILES: dict[str, tuple[str, ...]] = {

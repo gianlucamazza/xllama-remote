@@ -32,12 +32,17 @@
   - client-side grammars / JSON schema: xllama exposes none (it constrains tool calls from the model's own template), and studies find constraints fix format errors, not wrong tool choices;
   - `cache_prompt` and other llama.cpp request flags: xllama ignores them and reuses the prefix on its own.
 
-- **Retrieval in the user's language**: the built-in tools carry everyday words in it/es/fr/de/pt (`harness/tools/keywords.py`, in `Tool.doc`: indexed by BM25, never sent). Measured offline (selection only, `max_tools` 6): the 12 new built-in `retrieval` cases (`profile: all`) went 7/12 → 12/12, the 23 MCP-style cases stayed 17/23 (a first draft with function words like "che" dropped one: "che tempo fa" pulled in the clock). Live on LFM2.5-1.2B: "cerca online ultime news su anthropic stocks" with `/tools all` now calls `web_search`.
+- **Retrieval in the user's language**: the built-in tools carry everyday words in it/es/fr/de/pt (`harness/tools/keywords.py`, in `Tool.doc`: indexed by BM25, never sent). Measured offline (selection only, `max_tools` 6): the 12 new built-in `retrieval` cases (`profile: all`) went 4/12 → 12/12, the 23 MCP-style cases stayed 17/23 (a first draft with function words like "che" dropped one: "che tempo fa" pulled in the clock; "data", "tag", "now" were dropped as common English). `run_shell` and `write_file` cases pass even without the words, because zero-score ties fill the free slots in profile order. An independent probe of 55 prompts in five languages: 39/55 → 54/55, no regressions. Live on LFM2.5-1.2B: "cerca online ultime news su anthropic stocks" with `/tools all` now calls `web_search`.
 
 ## Next
 
 - **Web tools on the console models**: run the `web` cases and `--variant web` (now the default profile when `[web]` is set) on lfm25-8b-a1b and the other console models, and tune from there. Browsers and JavaScript pages stay with MCP (Playwright).
 
+- **Tool retrieval, next steps** (from current practice: Anthropic's tool search recommends "keywords that match how users describe tasks", which is what `keywords.py` does; ToolRet, Toolshed and Tool2Vec show enriched documents and query context help any retriever), cheapest first:
+  - accent folding and light stemming (Snowball it/es/fr/de/pt) in `harness/bm25.tokens`, so "cercami", "météo"/"meteo" and German compounds match;
+  - the query from the last user turn plus the previous one or two at lower weight, and tools called in recent turns kept in the set (fewer set changes, so fewer full re-prefills: chat templates render tools at the start of the prompt);
+  - generated example requests per tool and language (offline, by a larger model) instead of hand-kept word lists;
+  - hybrid BM25 + a small multilingual embedding model on the client CPU (multilingual-e5-small 118M or EmbeddingGemma-300m), fused by reciprocal rank, if the per-language recall still shows misses. A model-driven `search_tools` meta-tool only as a fallback: every search costs a full generation on the single slot.
 - **Semantic tool retrieval**, only if MCP use shows BM25 misses that matter: embeddings from a backend with a separate embedding endpoint. Not on xllama, where embeddings share the single resident session with chat.
 
 ## Asks for the xllama server

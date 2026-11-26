@@ -9,8 +9,10 @@ model never sees it, so requests and their cached prefix do not change.
 
 Keep each list to everyday content words a user would write (verbs and
 nouns, with the common inflections), never function words ("che", "what",
-"qué", "ici"): with nine tools, a word only one tool lists weighs a lot, and
+"qué", "ici") and no word that is common English in another sense ("data",
+"tag", "now"): with nine tools, a word only one tool lists weighs a lot;
 "che ore sono" in get_current_time pulled the clock into "che tempo fa".
+Repeats are removed when the words are attached (registry._builtin).
 """
 
 from __future__ import annotations
@@ -81,11 +83,11 @@ SEARCH_TERMS: dict[str, str] = {
         "lê mostra abre ver conteúdo arquivo"
     ),
     "get_current_time": (
-        "time date now today clock day hour "
-        "ora ore data adesso oggi orologio giorno "
+        "time date today clock day hour "
+        "ora ore adesso oggi orologio giorno "
         "hora fecha ahora hoy reloj día "
         "heure date maintenant aujourd'hui horloge jour "
-        "uhrzeit datum jetzt heute uhr tag spät "
-        "hora horas data agora hoje relógio dia"
+        "uhrzeit datum jetzt heute uhr spät "
+        "hora horas agora hoje relógio dia"
     ),
 }
