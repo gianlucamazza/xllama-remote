@@ -33,10 +33,10 @@ These come from reviewing the issues against `main` (b458a06) and from an indepe
 
 - **Generation lock.** The lock is held **per console request**, not per turn: a turn waiting 300 s on an approval must not block every other session. A turn that is already running and reaches its next step while another session holds the lock **waits in FIFO order**. Only a *new* `POST …/messages` arriving while the lock is held gets `503`. The lock is released when xlr's request to the console ends, including when xlr closes it on cancel. A streamed tool proposal can keep the console busy after that close (xllama#594: the server notices a gone client only on the plain chat path). The next request then meets the console's 503, which xlr already retries before a reply starts. Prefix reuse is kept when the same session runs its turns back to back; interleaved sessions pay a re-prefill, which is the cost of B.
 - **Controller lease.** Every client sends a random client id (`X-Xlr-Client`, generated once per CLI process or browser tab). The first client to open `GET …/events` on a session takes the controller lease. The open SSE stream renews it with a keepalive comment every 15 s. The lease ends when the stream closes or a keepalive write fails, and a half-open connection fails within two keepalives. The same client id can re-attach at once and take its own lease back. Another id gets `409` while the lease lives.
-- **Status codes**, which settle #44's "409/503":
-  - `409` with `{"error": "turn_running" | "controller_attached" | "approval_resolved"}`. Do not retry.
-  - `503` with `Retry-After` and `{"error": "busy", "busy_session": "<id>"}`: a new turn while the generation lock is held. Retry later.
-  - `401` with `WWW-Authenticate: Bearer`: bad or missing token. `403`: failed `Host`/`Origin` check.
+- **Status codes**, which settle #44's "409/503". Every error has one shape, `{"error": {"code": "<code>", "message": "<text>", ...}}` (the OpenAI style the xllama API uses too), with extra fields where noted:
+  - `409`, code `turn_running`, `controller_attached` or `approval_resolved`. Do not retry.
+  - `503` with `Retry-After`, code `busy` and `"busy_session": "<id>"`: a new turn while the generation lock is held. Retry later.
+  - `401` with `WWW-Authenticate: Bearer` (`unauthorized`): bad or missing token. `403` (`forbidden_host`): failed `Host`/`Origin` check. `400` (`duplicate_header`): `Host`, `Origin` or `Authorization` sent twice.
   - `404`: unknown session or approval id.
 - **Token file and endpoint hardening.**
   - *Proposal:* the token lives only in a `0600` file under the platform config dir, with no OS keyring in v1 (one more dependency, and it fails on headless sessions). This narrows the "file or OS keyring" wording of #38, #40 and #43. The owner confirms when #40 lands.
