@@ -39,8 +39,9 @@ from xllama_remote.harness.models import (
     empty_reply_note,
     reply_budget,
 )
+from xllama_remote.harness.runtime import ConversationState, SessionRuntime
 from xllama_remote.harness.sessions import Session, SessionStore
-from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
+from xllama_remote.harness.turn import chat_turn, fit_chat
 from xllama_remote.ui import output, render
 from xllama_remote.ui.render import OutputFormat
 from xllama_remote.ui.repl import Repl, ReplState
@@ -152,25 +153,40 @@ def run(
             reasoning=prof.reasoning,
         )
         return
-    history = list(session.messages) if session else []
+    conversation = ConversationState(
+        model=model,
+        tools=tools,
+        max_tokens=max_tokens,
+        language=language,
+        cwd=cwd.resolve(),
+        max_tools=prof.max_tools,
+    )
     try:
         with st.client() as client, mcp_hub(tools, cwd) as hub:
-            agent = make_agent(
+
+            def factory(s: ConversationState) -> Agent:
+                return make_agent(
+                    client,
+                    model=s.model,
+                    tools=s.tools,
+                    cwd=cwd,
+                    mode=mode_for(accept_edits, yolo),
+                    profile=prof,
+                    max_steps=max_steps,
+                    max_tokens=s.max_tokens,
+                    on_event=render.event_printer(fmt, cwd=cwd),
+                    extra_tools=hub.tools,
+                )
+
+            runtime = SessionRuntime(
                 client,
-                model=model,
-                tools=tools,
-                cwd=cwd,
-                mode=mode_for(accept_edits, yolo),
-                profile=prof,
-                max_steps=max_steps,
-                max_tokens=max_tokens,
-                on_event=render.event_printer(fmt, cwd=cwd),
-                extra_tools=hub.tools,
+                conversation,
+                session=session,
+                # No approve: the permission engine's own terminal y/N
+                # (permissions(): ask=tty_approver()) answers, as before.
+                agent_factory=factory,
             )
-            agent.tools = offered_tools(agent.tools, text, max_tools=prof.max_tools)
-            result = agent.run(text, history=history, language=language)
-        if session:
-            session.extend(result.new_messages)
+            result = runtime.agent_turn(text)
     except XlrError as exc:
         fail(exc)
     fields: dict[str, Any] = {
@@ -342,7 +358,7 @@ def launch_repl(
                 fail(exc)
 
         def factory(s: ReplState) -> Agent:
-            agent = make_agent(
+            return make_agent(
                 client,
                 model=s.model,
                 tools=s.tools,
@@ -353,8 +369,6 @@ def launch_repl(
                 on_event=repl.agent_event,
                 extra_tools=hub.tools if hub is not None else [],
             )
-            agent.permissions.approve = repl_approver(agent.permissions.cwd)
-            return agent
 
         enhanced = not plain and output.interactive()
         input_fn: Callable[[str], str] = input
@@ -379,6 +393,7 @@ def launch_repl(
             save=save,
             resumed=cont or cid is not None,
             agent_factory=factory,
+            approve=repl_approver(cwd),
             input_fn=input_fn,
             out=sys.stdout,
             err=sys.stderr,

@@ -51,8 +51,9 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `harness/web/` | `web_search` (SearXNG / Brave providers) and `web_fetch`: pinned public-only GET, trafilatura extraction, BM25 passages, URL provenance |
 | `harness/mcp` | MCP client (official SDK, optional extra): servers from `[mcp.servers.*]`, tools in the same registry |
 | `harness/agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |
+| `harness/runtime` | `SessionRuntime`: one conversation without a terminal (state, model switch, `/clear`, `/compact`, agent and chat turns, saving, approvals through a callback). The REPL and `xlr run` drive it; the planned local daemon (#38) would hold one per open session |
 | `harness/evals/` | `xlr model eval`: the case suite, variants, reports and comparisons |
-| `ui/repl` | Multi-turn chat with slash commands and an agent mode |
+| `ui/repl` | Draws a `SessionRuntime` and reads keys: slash commands, streaming, footer, pickers |
 | `ui/doctor` | Config → TCP → `/health` → `/v1/models` → one-token chat |
 | `ui/render` | Streamed replies and agent events for humans and scripts (`-o`) |
 | `ui/output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |

@@ -1,0 +1,365 @@
+# SPDX-License-Identifier: MIT
+"""One conversation without a terminal: its state, model switch, turns and saving.
+
+The REPL and ``xlr run`` drive a :class:`SessionRuntime`. A later process (the
+local daemon, ADR 0001) can hold one per open conversation. Nothing here prints:
+progress, tokens and agent events go to the callbacks the caller passes, and
+problems come back as values (:class:`ModelSwitch`) or exceptions.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from contextlib import closing
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Generic, TypeVar
+
+from xllama_remote.api.client import ModelInfo, RequestProgress, StreamEvent, XllamaClient
+from xllama_remote.api.errors import XlrError
+from xllama_remote.harness import model_choice
+from xllama_remote.harness.agent import Agent, AgentResult
+from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
+from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
+from xllama_remote.harness.model_choice import ModelChoice
+from xllama_remote.harness.models import ModelProfile, reply_budget
+from xllama_remote.harness.permissions import ApprovalRequest
+from xllama_remote.harness.reasoning import ThinkSplitter
+from xllama_remote.harness.sessions import Session
+from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
+
+Message = dict[str, Any]
+REPLY_TOKENS = 512  # the reply budget before reply_budget() adjusts it per model
+
+
+@dataclass
+class ConversationState:
+    """What a conversation needs between turns (no display settings)."""
+
+    model: str | None
+    tools: str = "read"
+    max_tokens: int = 512
+    history: list[Message] = field(default_factory=list)
+    language: str | None = None
+    cwd: Path | None = None
+    max_tools: int = 6
+    n_ctx: int = 2048
+    reasoning: bool = False  # the model thinks before answering (reply budget, notes)
+    full_noted: bool = False  # "history no longer fits" said since the last compaction
+    temperature: float | None = None  # the model profile's; None = the backend's default
+
+    @property
+    def agent(self) -> bool:
+        return self.tools != "none"
+
+
+@dataclass(frozen=True)
+class ModelSwitch:
+    """The outcome of :meth:`SessionRuntime.switch_model`.
+
+    ``error`` is set when the model stayed as it was. ``notes`` and
+    ``warnings`` are for the user, in the order they should be shown."""
+
+    model: str | None
+    previous: str | None
+    error: str = ""
+    notes: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        return not self.error
+
+
+@dataclass(frozen=True)
+class ChatReply:
+    text: str
+    model: str | None
+    usage: dict[str, int]
+    finish_reason: str | None
+    budget: int  # the reply budget the request used (for the "hit max_tokens" note)
+
+
+@dataclass(frozen=True)
+class Compacted:
+    before: str  # describe() of the history before and after
+    after: str
+    summary: str | None  # None for a trim
+
+
+class NotCompacted(Exception):
+    """The summary request failed; the history is unchanged."""
+
+
+S = TypeVar("S", bound=ConversationState)
+
+
+class SessionRuntime(Generic[S]):
+    """A conversation's state and the only code that changes it.
+
+    ``session`` is the writer (None: in memory). ``agent_factory`` builds the
+    agent for one turn from the current state; ``approve`` answers the
+    permission engine's questions, and without it a question is denied."""
+
+    def __init__(
+        self,
+        client: XllamaClient,
+        state: S,
+        *,
+        session: Session | None,
+        agent_factory: Callable[[S], Agent],
+        approve: Callable[[ApprovalRequest], bool] | None = None,
+        save: bool = True,
+    ) -> None:
+        self.client = client
+        self.state = state
+        self.session = session if save else None
+        self.agent_factory = agent_factory
+        self.approve = approve
+        self.profile_for: Callable[[str | None], ModelProfile] | None = None
+        # The backend's model list (re-read: the active model changes) and
+        # kind; None when the caller does not provide them (tests, scripts).
+        self.list_models: Callable[[], Sequence[ModelInfo]] | None = None
+        self.backend_kind = "openai"
+        self.last_usage: tuple[str | None, dict[str, int]] | None = None
+        # Context in use as the backend counted it: the last request's prompt +
+        # reply. None until a turn completes, and after clear, compaction or a
+        # turn that stopped early (the history changed without a count).
+        self.context_reported: int | None = None
+        if session:
+            state.history = list(session.messages)
+
+    # -- model and settings ------------------------------------------------
+
+    def apply_profile(self, prof: ModelProfile) -> None:
+        """Context, tools, reply budget, reasoning and temperature from a profile:
+        one rule at startup and on a model switch."""
+        st = self.state
+        st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
+        st.max_tokens = reply_budget(REPLY_TOKENS, prof)
+        st.reasoning = prof.reasoning
+        st.temperature = prof.temperature
+
+    def model_choices(self) -> list[ModelChoice]:
+        """The models a switch can pick from ([] when the backend lists none)."""
+        listed = list(self.list_models()) if self.list_models is not None else []
+        return model_choice.choices(listed, self.backend_kind)
+
+    def switch_model(self, requested: str) -> ModelSwitch:
+        """The only way a conversation changes model (``harness/model_choice`` rules).
+
+        On any problem the model stays as it was. On success every piece of
+        state that depends on the model follows it, and the session records it
+        so clear, compaction and resume keep it."""
+        st = self.state
+        previous = st.model
+        listed = self.list_models() if self.list_models is not None else None
+        verdict = model_choice.validate(requested, listed, self.backend_kind)
+        if not verdict.ok or verdict.model is None:
+            return ModelSwitch(previous, previous, error=f"{verdict.note} (model unchanged)")
+        model = verdict.model
+        prof = None
+        if self.profile_for is not None:
+            try:
+                prof = self.profile_for(model)
+            except XlrError as exc:  # e.g. a bad [models."<id>"] override
+                return ModelSwitch(previous, previous, error=f"{exc} (model unchanged)")
+        if self.session:
+            try:  # first: if the header cannot be written, nothing has changed
+                self.session.set_model(model)
+            except XlrError as exc:
+                return ModelSwitch(previous, previous, error=f"{exc} (model unchanged)")
+        if prof is not None:
+            self.apply_profile(prof)
+        st.model = model
+        st.full_noted = False
+        self.context_reported = None  # the old model's count says nothing now
+        notes = [verdict.note] if verdict.note else []
+        resident = any(m.id == model and m.active for m in listed or ())
+        if self.backend_kind == "xllama" and model != previous and not resident:
+            notes.append(
+                "the console loads it now; the first reply takes longer and "
+                "the cached prompt is rebuilt"
+            )
+        warnings = []
+        if prof is not None and st.agent and not prof.tools:
+            warnings.append(
+                f"{model} is not known to support tool calls: /tools none for plain "
+                f'chat, or set [models."{model}"] tools = true if it does'
+            )
+        return ModelSwitch(model, previous, notes=tuple(notes), warnings=tuple(warnings))
+
+    def set_tools(self, profile: str) -> None:
+        self.state.tools = profile
+
+    def set_language(self, code: str | None) -> None:
+        self.state.language = code
+
+    # -- history -----------------------------------------------------------
+
+    def check_current(self) -> None:
+        """Raise if another process changed the saved session since it was read."""
+        if self.session:
+            self.session.check_current()
+
+    def clear(self) -> None:
+        if self.session:
+            self.session.rewrite([])
+        self.state.history = []
+        self.state.full_noted = False
+        self.last_usage = None
+        self.context_reported = None
+
+    def compact(self, *, trim: bool) -> Compacted:
+        """Summarize older turns (or drop them with ``trim``) and save the result.
+
+        Raises :class:`NotCompacted` when the summary request fails."""
+        st = self.state
+        before = describe(st.history)
+        self.check_current()
+        summary = None
+        if trim:
+            history = fit(st.history, n_ctx=st.n_ctx // 2, reserve=0, keep_tool_results=1)
+        else:
+            try:
+                done = compact(
+                    self.client,
+                    st.history,
+                    model=st.model,
+                    n_ctx=st.n_ctx,
+                    max_tokens=max(SUMMARY_TOKENS, st.max_tokens),
+                    language=st.language,
+                )
+            except (CompactionError, XlrError) as exc:
+                raise NotCompacted(str(exc)) from exc
+            history, summary = done.messages, done.summary
+        if self.session:
+            self.session.rewrite(history)
+        st.history = history
+        st.full_noted = False
+        self.context_reported = None  # until the next turn is counted
+        return Compacted(before, describe(st.history), summary)
+
+    def context_tokens(self) -> tuple[int, bool]:
+        """Tokens the conversation takes, and whether the backend reported them.
+
+        After a turn: that turn's prompt plus reply, as the backend counted them
+        (system prompt, tool definitions and environment blocks included). Before
+        the first one: the client-side estimate of the history, which leaves
+        those out."""
+        if self.context_reported is not None:
+            return self.context_reported, True
+        st = self.state
+        return (estimate_tokens(st.history) if st.history else 0), False
+
+    def note_context(self, usage: dict[str, int] | None) -> None:
+        prompt = (usage or {}).get("prompt_tokens")
+        self.context_reported = (
+            prompt + usage.get("completion_tokens", 0) if prompt and usage else None
+        )
+
+    def newly_full(self) -> bool:
+        """True once when older turns start being left out of requests."""
+        st = self.state
+        budget = st.n_ctx - reply_reserve(st.max_tokens)
+        if st.full_noted or estimate_tokens(st.history) <= budget:
+            return False
+        st.full_noted = True
+        return True
+
+    def _save(self, messages: list[Message], model: str | None) -> None:
+        if self.session:
+            try:
+                self.session.extend(messages, model=model)
+            except (XlrError, KeyboardInterrupt) as exc:
+                detail = str(exc) or "interrupted"
+                raise XlrError(f"Turn not saved or added to the conversation: {detail}") from exc
+
+    # -- turns -------------------------------------------------------------
+
+    def agent_turn(
+        self,
+        line: str,
+        *,
+        on_progress: Callable[[RequestProgress], None] | None = None,
+        on_delta: Callable[[StreamEvent], None] | None = None,
+        on_stream_rejected: Callable[[], None] | None = None,
+        on_answer: Callable[[str], None] | None = None,
+    ) -> AgentResult:
+        """One agent turn. ``on_answer`` sees the final text before it is saved,
+        so it is shown even if saving fails."""
+        st = self.state
+        self.check_current()
+        agent = self.agent_factory(st)
+        if self.approve is not None:
+            agent.permissions.approve = self.approve
+        if on_progress is not None:
+            agent.on_progress = on_progress
+        if on_delta is not None:
+            agent.on_delta = on_delta
+        if on_stream_rejected is not None:
+            agent.on_stream_rejected = on_stream_rejected
+        agent.tools = offered_tools(agent.tools, line, max_tools=st.max_tools)
+        result = agent.run(line, history=st.history, language=st.language)
+        if on_answer is not None:
+            on_answer(result.final)
+        model = result.model or st.model
+        self._save(result.new_messages, model)
+        st.history = result.messages
+        if result.stopped == "done":
+            self.last_usage = model, result.usage
+        self.note_context(result.last_usage if result.stopped == "done" else None)
+        return result
+
+    def chat_turn(
+        self,
+        line: str,
+        *,
+        on_event: Callable[[StreamEvent], None] | None = None,
+        on_progress: Callable[[RequestProgress], None] | None = None,
+        on_end: Callable[[bool], None] | None = None,
+    ) -> ChatReply:
+        """One plain-chat turn, streamed. ``on_event`` gets each piece with text
+        or reasoning; ``on_end(complete)`` runs when the stream ends, also on an
+        error, before anything is saved. Nothing is saved when the stream fails."""
+        st = self.state
+        self.check_current()
+        built, added = chat_turn(st.history, line, language=st.language, cwd=st.cwd)
+        messages, budget = fit_chat(
+            built, n_ctx=st.n_ctx, max_tokens=st.max_tokens, reasoning=st.reasoning
+        )
+        splitter = ThinkSplitter()
+        pieces: list[str] = []
+        finish = None
+        model = st.model
+        usage: dict[str, int] = {}
+        complete = False
+        try:
+            stream = self.client.stream(
+                messages,
+                model=st.model,
+                max_tokens=budget,
+                temperature=st.temperature,
+                on_progress=on_progress,
+            )
+            with closing(stream) as events:
+                for event in events:
+                    if event.text:
+                        pieces += [t for thinking, t in splitter.feed(event.text) if not thinking]
+                    if on_event is not None and (event.reasoning or event.text):
+                        on_event(event)
+                    finish = event.finish_reason or finish
+                    model = event.model or model
+                    usage = event.usage or usage
+            complete = True
+        finally:
+            pieces += [t for thinking, t in splitter.flush() if not thinking]
+            if on_end is not None:
+                on_end(complete)
+        text = "".join(pieces).strip()
+        reply = {"role": "assistant", "content": text}
+        self._save([*added, reply], model)
+        st.history += [*added, reply]
+        self.last_usage = model, usage
+        self.note_context(usage)
+        return ChatReply(text, model, usage, finish, budget)

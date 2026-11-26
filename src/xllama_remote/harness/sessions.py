@@ -97,6 +97,9 @@ class Session:
     model: str | None = None
     created: float = field(default_factory=time.time)
     messages: list[Message] = field(default_factory=list)
+    # Header keys this version does not use, kept on rewrite so a newer
+    # version's fields (e.g. a session's working directory) survive.
+    extra: dict[str, Any] = field(default_factory=dict)
     _revision: Revision | None = field(default=None, init=False, repr=False)
     _truncate_at: int | None = field(default=None, init=False, repr=False)
 
@@ -160,9 +163,14 @@ class Session:
     def rewrite(self, messages: list[Message]) -> None:
         """Replace the stored history (`/compact`, `/clear`)."""
         expected = self._revision
-        records: list[dict[str, Any]] = [
-            {"type": "session", "id": self.id, "model": self.model, "created": self.created}
-        ]
+        header = {
+            **self.extra,
+            "type": "session",
+            "id": self.id,
+            "model": self.model,
+            "created": self.created,
+        }
+        records: list[dict[str, Any]] = [header]
         records.extend({"type": "message", "message": message} for message in messages)
         data = (
             "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n"
@@ -248,6 +256,8 @@ class SessionStore:
             if record.get("type") == "session":
                 session.model = record.get("model")
                 session.created = float(record.get("created") or session.created)
+                known = ("type", "id", "model", "created")
+                session.extra = {k: v for k, v in record.items() if k not in known}
             elif record.get("type") == "message" and isinstance(record.get("message"), dict):
                 session.messages.append(record["message"])
             elif record.get("type") == "turn":
