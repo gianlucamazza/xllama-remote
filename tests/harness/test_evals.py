@@ -94,7 +94,9 @@ def test_compare_counts_content_failures() -> None:
             {"id": "x", "tool_ok": True, "args_ok": None, "content_ok": False, "error": None}
         ]
     }
-    assert evals.compare(now, base) == {"passed": "1 → 0", "fixed": [], "broken": ["x"]}
+    diff = evals.compare(now, base)
+    assert diff["passed"] == "1 → 0" and diff["fixed"] == [] and diff["broken"] == ["x"]
+    assert diff["discordant"] == {"gained": 0, "lost": 1}
 
 
 def test_extra_tools_are_mcp_shaped_and_never_run(tmp_path: Path) -> None:
@@ -178,3 +180,73 @@ def test_variant_help_names_every_variant() -> None:
 
     listed = {v.strip(" .") for v in VARIANT_HELP.split(":", 1)[1].split(",")}
     assert listed == set(VARIANTS)
+
+
+def _row(case: str, ok: bool, trial: int = 0) -> dict[str, object]:
+    return {
+        "id": case,
+        "tool_ok": ok,
+        "args_ok": None,
+        "content_ok": None,
+        "error": None,
+        "trial": trial,
+    }
+
+
+@respx.mock
+def test_repeat_sends_one_seed_per_trial_and_reports_pass_all() -> None:
+    cases = [evals.Case("a", "single", "en", "read notes.txt", ("read_file",))]
+    route = respx.post(f"{BASE_URL}/chat/completions").mock(
+        side_effect=[_call("read_file", {"path": "notes.txt"}), _text("no"), _call("read_file", {})]
+    )
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=cases, repeat=3, seed=7)
+    seeds = [json.loads(c.request.content)["seed"] for c in route.calls]
+    assert seeds == [7, 8, 9]
+    assert [r.trial for r in report.results] == [0, 1, 2]
+    summary = report.summary()
+    assert summary["trials"] == 3 and summary["pass_all_trials"] == "0/1"
+    assert summary["pass_rate"] == round(2 / 3, 3)  # read_file passed twice (no args expected)
+
+
+def test_compare_is_paired_and_flags_noise() -> None:
+    same = {"results": [_row(f"c{i}", i % 2 == 0, t) for i in range(20) for t in range(3)]}
+    diff = evals.compare(same, same)
+    assert diff["within_noise"] and diff["p_value"] == 1.0 and diff["pass_rate_change"] == 0
+    better = {"results": [_row(f"c{i}", True, t) for i in range(20) for t in range(3)]}
+    diff = evals.compare(better, same)
+    assert diff["discordant"] == {"gained": 30, "lost": 0}
+    assert not diff["within_noise"] and diff["p_value"] < 0.001
+    assert len(diff["fixed"]) == 10 and diff["broken"] == []
+
+
+def test_compare_reads_reports_without_trials() -> None:
+    old = {"results": [{"id": "x", "tool_ok": True, "error": None}]}
+    assert evals.compare(old, old)["cases"] == 1
+
+
+def test_mcnemar_exact_matches_the_binomial() -> None:
+    from xllama_remote.harness.evals.stats import mcnemar_exact
+
+    assert mcnemar_exact(0, 0) == 1.0
+    assert abs(mcnemar_exact(0, 5) - 0.0625) < 1e-9  # 2 * 0.5**5
+    assert mcnemar_exact(3, 3) == 1.0
+
+
+@respx.mock
+def test_chat_cases_are_fitted_to_the_context() -> None:
+    long_turns = [{"role": "user", "content": "x " * 3000}, {"role": "assistant", "content": "ok"}]
+    case = evals.Case(
+        "e",
+        "environment",
+        "en",
+        "what time is it?",
+        (None,),
+        mode="chat",
+        history=tuple(long_turns),
+    )
+    route = respx.post(f"{BASE_URL}/chat/completions").mock(return_value=_text("noon"))
+    with XllamaClient(BASE_URL) as client:  # no profile: the 2048-token default n_ctx
+        evals.run(client, "m", cases=[case])
+    sent = json.loads(route.calls[0].request.content)["messages"]
+    assert sum(len(str(m.get("content"))) for m in sent) < 6000  # the long turn was dropped

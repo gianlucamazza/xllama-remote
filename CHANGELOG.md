@@ -59,7 +59,9 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 - **Eval suite v1** (`xlr model eval`, 114 cases, `--save/--compare/--variant/--only`):
   - categories: single, irrelevance (12 of its cases are short turns such as "ciao", "ok", "grazie"), multiturn, missing_param, environment (content checks, agent and chat modes), retrieval (23 cases whose tool is one of 12 MCP-style `extra_tools`) and web (12);
   - metrics: `retrieval_recall`, `text_instead_of_call` and `language_match` (the `[eval]` extra);
-  - variants: `extra-tools`, `web`, language and environment placements.
+  - variants: `extra-tools`, `web`, language and environment placements;
+  - `--repeat N` and `--seed` (trial t sends seed + t): pass rate with a 95% bootstrap interval over cases, and pass^k (cases that passed every trial);
+  - `--compare` is paired per case: McNemar's exact p-value on the trials that flipped, an interval for the change, "within noise" when it includes zero; fixed/broken only for cases whose pass rate moved by ≥0.5.
 - **Tests:** live contract tests (`tests/live`, gated by `XLR_LIVE_BASE_URL`). MIT licence.
 
 ### Changed
@@ -106,7 +108,8 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
   - `config set` keeps the other keys in the config file;
   - the trust prompt in the home directory offers only once/no (it used to accept "always" and silently not save it);
   - `xlr model eval --compare` counted content-check failures as passes;
-  - the `--variant` help lists every variant.
+  - the `--variant` help lists every variant;
+  - eval chat cases skipped the context fit the REPL and `run` apply; the three paths now share `turn.fit_chat`.
   - `xlr config set --help` and `config profile add --help` crashed on `[/v1]` (Rich markup); a test now renders every command's help.
 
 ### Security

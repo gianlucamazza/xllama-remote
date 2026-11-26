@@ -35,13 +35,14 @@ from typing import Any
 
 from xllama_remote import __version__
 from xllama_remote.api.client import XllamaClient
-from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.agent import DEFAULT_N_CTX, Agent
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT
+from xllama_remote.harness.evals import stats
 from xllama_remote.harness.evals.extra_tools import EXTRA
 from xllama_remote.harness.models import reply_budget
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.tools import get_tools
-from xllama_remote.harness.turn import chat_messages, offered_tools
+from xllama_remote.harness.turn import chat_messages, fit_chat, offered_tools
 
 SUITE = "v1"
 # Named options measured against each other; never model-specific patches.
@@ -117,6 +118,7 @@ class CaseResult:
     reply: str = ""
     offered: list[str] = field(default_factory=list)
     offered_ok: bool | None = None  # an expected tool was offered (None: no call expected)
+    trial: int = 0  # 0..repeat-1; reports before --repeat have one trial
 
     @property
     def ok(self) -> bool:
@@ -137,6 +139,8 @@ class EvalReport:
     xlr_version: str
     started: str
     results: list[CaseResult] = field(default_factory=list)
+    trials: int = 1
+    seed: int | None = None  # trial t sends seed + t
 
     def summary(self) -> dict[str, Any]:
         def rate(items: list[CaseResult]) -> str:
@@ -165,12 +169,46 @@ class EvalReport:
             )
             if self.results
             else 0,
+            **rates(self.results, self.trials),
         }
 
     def as_dict(self) -> dict[str, Any]:
         data = asdict(self)
         data["summary"] = self.summary()
         return data
+
+
+def _ok(r: dict[str, Any]) -> bool:
+    """CaseResult.ok on a report row (content checks included)."""
+    return bool(
+        r["tool_ok"]
+        and r.get("args_ok") is not False
+        and r.get("content_ok") is not False
+        and r.get("error") is None
+    )
+
+
+def _per_case(rows: list[dict[str, Any]]) -> dict[str, list[bool]]:
+    """Case id → pass/fail per trial, in trial order."""
+    out: dict[str, list[bool]] = defaultdict(list)
+    for r in sorted(rows, key=lambda r: r.get("trial", 0)):
+        out[r["id"]].append(_ok(r))
+    return out
+
+
+def rates(results: list[CaseResult], trials: int) -> dict[str, Any]:
+    """pass^1 with a 95% interval over cases, and pass^k when there are k > 1 trials."""
+    per = _per_case([asdict(r) for r in results])
+    values = [sum(v) / len(v) for v in per.values()]
+    low, high = stats.bootstrap_mean(values)
+    out: dict[str, Any] = {
+        "trials": trials,
+        "pass_rate": round(sum(values) / len(values), 3) if values else 0.0,
+        "pass_rate_ci95": [round(low, 3), round(high, 3)],
+    }
+    if trials > 1:
+        out["pass_all_trials"] = f"{sum(all(v) for v in per.values())}/{len(per)}"
+    return out
 
 
 def _fixture(root: Path) -> None:
@@ -230,7 +268,14 @@ def run(
     cases: list[Case] | None = None,
     on_result: Callable[[CaseResult], None] | None = None,
     agent_options: dict[str, Any] | None = None,
+    repeat: int = 1,
+    seed: int | None = 0,
 ) -> EvalReport:
+    """Run the suite ``repeat`` times; trial ``t`` sends ``seed + t``.
+
+    A seed lowers the variance but does not make a run repeatable: llama.cpp
+    logits depend on batch shape, and a cached prefix is evaluated differently
+    from a fresh one. Hence trials and intervals, not one score."""
     if variant not in VARIANTS:
         raise ValueError(f"unknown variant {variant!r}; known: {', '.join(VARIANTS)}")
     report = EvalReport(
@@ -240,17 +285,26 @@ def run(
         client.base_url,
         __version__,
         datetime.now().isoformat(timespec="seconds"),
+        trials=repeat,
+        seed=seed,
     )
     judge = _LanguageJudge()
+    suite = cases if cases is not None else load_cases()
     with tempfile.TemporaryDirectory(prefix="xlr-eval-") as tmp:
         root = Path(tmp)
-        _fixture(root)
-        for case in cases if cases is not None else load_cases():
-            options = {**(agent_options or {}), "variant": variant}
-            result = _one(client, model, case, root, judge, options)
-            report.results.append(result)
-            if on_result:
-                on_result(result)
+        _fixture(root)  # read-only for the cases, so every trial shares it
+        for trial in range(repeat):
+            for case in suite:
+                options = {
+                    **(agent_options or {}),
+                    "variant": variant,
+                    "seed": None if seed is None else seed + trial,
+                }
+                result = _one(client, model, case, root, judge, options)
+                result.trial = trial
+                report.results.append(result)
+                if on_result:
+                    on_result(result)
     return report
 
 
@@ -321,8 +375,19 @@ def _one(
                 mirror=variant.get("mirror"),
             )
             temp = prof.temperature if prof is not None else None
-            budget = reply_budget(256, prof)
-            done = client.complete(messages, model=model, max_tokens=budget, temperature=temp)
+            messages, budget = fit_chat(
+                messages,
+                n_ctx=prof.n_ctx if prof is not None else DEFAULT_N_CTX,
+                max_tokens=reply_budget(256, prof),
+                reasoning=bool(prof and prof.reasoning),
+            )
+            done = client.complete(
+                messages,
+                model=model,
+                max_tokens=budget,
+                temperature=temp,
+                seed=options.get("seed"),
+            )
             reply = done.content or ""
     except Exception as exc:  # an eval records failures, it does not stop on them
         error = f"{exc.__class__.__name__}: {exc}"
@@ -382,23 +447,31 @@ def save(report: EvalReport, directory: Path | None = None) -> Path:
 
 
 def compare(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
-    """Per-category pass counts and the cases whose outcome changed."""
+    """Paired comparison on the cases both reports ran.
 
-    def ok_by_id(report: dict[str, Any]) -> dict[str, bool]:
-        # Same rule as CaseResult.ok (content checks included).
-        return {
-            r["id"]: bool(
-                r["tool_ok"]
-                and r.get("args_ok") is not False
-                and r.get("content_ok") is not False
-                and r.get("error") is None
-            )
-            for r in report["results"]
-        }
-
-    now, before = ok_by_id(current), ok_by_id(baseline)
+    ``discordant`` counts trial pairs (same case, same trial index) that only
+    one report passed; ``p_value`` is McNemar's exact test on them. The
+    interval is for the mean per-case difference in pass rate. A case is
+    listed as fixed or broken only when its pass rate moved by at least 0.5.
+    """
+    now, before = _per_case(current["results"]), _per_case(baseline["results"])
+    common = sorted(set(now) & set(before))
+    gained = lost = 0
+    for case in common:
+        for a, b in zip(now[case], before[case], strict=False):
+            gained += a and not b
+            lost += b and not a
+    diffs = {c: sum(now[c]) / len(now[c]) - sum(before[c]) / len(before[c]) for c in common}
+    low, high = stats.bootstrap_mean(list(diffs.values()))
+    mean = sum(diffs.values()) / len(diffs) if diffs else 0.0
     return {
-        "passed": f"{sum(before.values())} → {sum(now.values())}",
-        "fixed": sorted(k for k in now if now[k] and before.get(k) is False),
-        "broken": sorted(k for k in now if not now[k] and before.get(k) is True),
+        "passed": f"{sum(map(sum, before.values()))} → {sum(map(sum, now.values()))}",
+        "cases": len(common),
+        "pass_rate_change": round(mean, 3),
+        "change_ci95": [round(low, 3), round(high, 3)],
+        "discordant": {"gained": gained, "lost": lost},
+        "p_value": round(stats.mcnemar_exact(gained, lost), 4),
+        "within_noise": low <= 0 <= high,
+        "fixed": sorted(c for c, d in diffs.items() if d >= 0.5),
+        "broken": sorted(c for c, d in diffs.items() if d <= -0.5),
     }

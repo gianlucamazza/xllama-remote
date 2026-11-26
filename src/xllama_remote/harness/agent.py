@@ -120,8 +120,10 @@ class Agent:
         language_style: Style | None = None,
         language_mirror: bool | None = None,
         web: Web | None = None,
+        seed: int | None = None,
     ) -> None:
         self.web = web
+        self.seed = seed  # evals: one per trial; None = the backend's default
         self.language_style = language_style
         self.language_mirror = language_mirror
         self.profile = profile
@@ -183,6 +185,7 @@ class Agent:
             model=self.model,
             max_tokens=self.last_budget,
             temperature=self.temperature,
+            seed=self.seed,
             tools=schemas or None,
             tool_choice=tool_choice if schemas else None,
         )

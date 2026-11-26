@@ -82,6 +82,13 @@ Tests mirror the layers: `tests/api`, `tests/harness`, `tests/cli`, plus `tests/
 
 What the harness does **not** do: guess the user's language, route tools by keywords, or retry replies that claim an action. Those are measured by the eval (`text_instead_of_call`, `language_match`) and, where they are server defects, filed upstream (xllama #563–#566).
 
+## Measuring
+
+`xlr model eval` (`harness/evals/`) runs the suite through the same `harness/turn` path users run; agent cases stop after the first call, chat cases go through the same `fit_chat` as the REPL. A seed lowers the variance but does not make a run repeatable (llama.cpp logits depend on batch shape, and a cached prefix is evaluated differently from a fresh one), so the unit is a set of trials, not one score:
+
+- `--repeat N`: trial t sends `seed + t`; the summary has the mean per-case pass rate (pass^1) with a 95% percentile bootstrap interval over cases (not the normal approximation, which is too narrow below a few hundred items) and, for N > 1, the cases that passed every trial (pass^k, as in τ-bench).
+- `--compare`: paired on the cases both reports ran. McNemar's exact test on trial pairs that only one report passed, a bootstrap interval for the mean per-case difference, `within_noise` when it contains zero (`harness/evals/stats.py`, no dependencies, fixed resampling seed).
+
 ## MCP client
 
 `harness/mcp.py` uses the official Python SDK (`mcp`, optional extra), whose `Client` speaks stdio and Streamable HTTP. The SDK is async, so one event loop on a background thread owns every connection for the life of a run or REPL session (`McpHub`), and the sync agent loop calls into it with a timeout. At start it lists each server's tools, with pagination, and turns them into `Tool`s:

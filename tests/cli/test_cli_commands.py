@@ -348,3 +348,31 @@ def test_every_command_help_renders(runner: CliRunner) -> None:
     for path in walk(typer.main.get_command(app), []):
         result = runner.invoke(app, [*path, "--help"])
         assert result.exit_code == 0, (path, result.output)
+
+
+@respx.mock
+def test_model_eval_repeat_prints_interval_and_noise_verdict(
+    runner: CliRunner, configured_env: str, tmp_path: Path
+) -> None:
+    respx.get(f"{BASE_URL}/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m", "active": True}]})
+    )
+    respx.get(url__regex=r".*/health$").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+    msg = {"role": "assistant", "content": "Ciao!"}
+    respx.post(f"{BASE_URL}/chat/completions").mock(
+        return_value=httpx.Response(
+            200, json={"choices": [{"message": msg, "finish_reason": "stop"}]}
+        )
+    )
+    args = ["model", "eval", "--only", "irrelevance", "--repeat", "2"]
+    first = runner.invoke(app, [*args, "--json"])
+    assert first.exit_code == 0, cli_output(first)
+    data = json.loads(first.stdout)
+    assert data["trials"] == 2 and data["summary"]["pass_all_trials"].endswith("/26")
+    baseline = tmp_path / "base.json"
+    baseline.write_text(first.stdout)
+    second = runner.invoke(app, [*args, "--compare", str(baseline)])
+    assert second.exit_code == 0, cli_output(second)
+    assert "95% CI" in second.stdout and "within noise" in second.stdout

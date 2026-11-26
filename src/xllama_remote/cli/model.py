@@ -161,6 +161,11 @@ def eval_cmd(
     only: Annotated[
         str | None, typer.Option("--only", help="Run one category, e.g. irrelevance.")
     ] = None,
+    repeat: Annotated[
+        int,
+        typer.Option("--repeat", min=1, max=20, help="Trials per case (pass^1 interval, pass^k)."),
+    ] = 1,
+    seed: Annotated[int, typer.Option("--seed", help="Trial t sends seed + t.")] = 0,
     as_json: JsonOpt = False,
 ) -> None:
     """Measure tool use on a model with the fixed suite (single, irrelevance, multi-turn…)."""
@@ -195,6 +200,8 @@ def eval_cmd(
                 cases=cases,
                 on_result=show,
                 agent_options=options,
+                repeat=repeat,
+                seed=seed,
             )
     except XlrError as exc:
         fail(exc)
@@ -208,14 +215,34 @@ def eval_cmd(
         return
     summary = data["summary"]
     out = output.out()
+    low, high = summary["pass_rate_ci95"]
+    trials = f", {repeat} trials" if repeat > 1 else ""
     out.print(
-        f"{model} [{variant}] suite {report.suite}: {summary['passed']}/{summary['total']}",
+        f"{model} [{variant}] suite {report.suite}: {summary['passed']}/{summary['total']}"
+        f" (pass rate {summary['pass_rate']:.0%}, 95% CI {low:.0%}–{high:.0%}{trials})",
         markup=False,
     )
-    keys = ("by_category", "retrieval_recall", "text_instead_of_call", "language_match")
+    keys: tuple[str, ...] = (
+        "by_category",
+        "retrieval_recall",
+        "text_instead_of_call",
+        "language_match",
+    )
+    if repeat > 1:
+        keys = (*keys, "pass_all_trials")
     for key in (*keys, "median_seconds"):
         out.print(f"  {key}: {summary[key]}", markup=False)
     if "compare" in data:
-        out.print(f"  vs baseline: {data['compare']}", markup=False)
+        cmp = data["compare"]
+        lo, hi = cmp["change_ci95"]
+        verdict = "within noise" if cmp["within_noise"] else "outside noise"
+        out.print(
+            f"  vs baseline: {cmp['passed']} passed; pass rate {cmp['pass_rate_change']:+.0%}"
+            f" (95% CI {lo:+.0%}…{hi:+.0%}, {verdict}; McNemar p={cmp['p_value']})",
+            markup=False,
+        )
+        for key in ("fixed", "broken"):
+            if cmp[key]:
+                out.print(f"  {key}: {', '.join(cmp[key])}", markup=False)
     if "saved_to" in data:
         out.print(f"  saved: {data['saved_to']}", markup=False)
