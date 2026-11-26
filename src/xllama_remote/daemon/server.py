@@ -18,18 +18,21 @@ from xllama_remote.daemon.state import DaemonState, Instance
 
 
 def loopback_address(host: str) -> str:
-    """``host`` as a loopback address, or ConfigError (``--allow-lan`` is #45)."""
+    """``host`` as 127.0.0.1 or ::1, or ConfigError (``--allow-lan`` is #45).
+
+    Only the two names the Host allowlist knows: another loopback spelling
+    (127.0.0.2, ::ffff:127.0.0.1) would bind, then refuse every request."""
     address = "127.0.0.1" if host == "localhost" else host
     try:
-        loopback = ipaddress.ip_address(address).is_loopback
+        canonical = str(ipaddress.ip_address(address))
     except ValueError:
-        loopback = False
-    if not loopback:
+        canonical = ""
+    if canonical not in ("127.0.0.1", "::1"):
         raise ConfigError(
-            f"The daemon binds only to loopback addresses (127.0.0.1, ::1), not {host!r}: "
+            f"The daemon binds only to loopback (127.0.0.1, ::1 or localhost), not {host!r}: "
             "it can run tools as you. LAN access is not available yet."
         )
-    return address
+    return canonical
 
 
 def _terminate(_signum: int, _frame: object) -> None:
@@ -40,8 +43,12 @@ def bind_socket(address: str, port: int) -> socket.socket:
     family = socket.AF_INET6 if ":" in address else socket.AF_INET
     sock = socket.socket(family, socket.SOCK_STREAM)
     try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if os.name == "posix":  # on Windows it would let another process share the port
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind((address, port))
+        # Listen now: a client that reads the state file may connect before
+        # Uvicorn serves, and must queue rather than be refused.
+        sock.listen(128)
     except OSError as exc:
         sock.close()
         raise XlrError(f"Cannot listen on {address}:{port}: {exc.strerror or exc}") from exc
@@ -67,6 +74,13 @@ def serve(
     instance = Instance(state_dir)
     instance.acquire()  # before the socket: a second start fails on the lock
     sock: socket.socket | None = None
+    # SIGTERM and SIGHUP (a closed terminal) end the process with a
+    # SystemExit, so the ``finally`` removes the state file. Uvicorn handles
+    # them while it serves and raises them again after its shutdown, which
+    # lands here too. Ctrl+C is a KeyboardInterrupt.
+    main = threading.current_thread() is threading.main_thread()
+    handled = [signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])]
+    previous = {sig: signal.signal(sig, _terminate) for sig in handled} if main else {}
     try:
         token_path = token_path or auth.default_path()
         secret = auth.ensure(token_path)
@@ -90,17 +104,10 @@ def serve(
         instance.publish(state)
         if on_ready is not None:
             on_ready(state)
-        # Uvicorn shuts down on SIGINT/SIGTERM, then raises the signal again
-        # with the handlers it found. Make SIGTERM a SystemExit so the
-        # ``finally`` below removes the state file (SIGINT is KeyboardInterrupt).
-        main = threading.current_thread() is threading.main_thread()
-        previous = signal.signal(signal.SIGTERM, _terminate) if main else None
-        try:
-            server.run(sockets=[sock])
-        finally:
-            if previous is not None:
-                signal.signal(signal.SIGTERM, previous)
+        server.run(sockets=[sock])
     finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
         if sock is not None:
             sock.close()
         instance.release()

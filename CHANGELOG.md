@@ -11,7 +11,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 
 ### Added
 
-- `xlr daemon start|status|token` (#40, optional `[daemon]` extra): the first step of the local runtime daemon. HTTP on a loopback address only (`[daemon] port`, default 8434; `--port 0` picks one). Every request needs a bearer token from a `0600` file in the config dir. `Host`/`Origin` must name the daemon (`403` otherwise), and a missing token gets `401` with `WWW-Authenticate: Bearer`. Only one instance runs at a time (a lock held while it runs), and a state file (pid, bind, port, token path) tells other processes where it is. It answers `GET /health` only so far.
+- `xlr daemon start|status|token` (#40, optional `[daemon]` extra): the first step of the local runtime daemon. HTTP on a loopback address only (`[daemon] port`, default 8434; `--port 0` picks one). Every request needs a bearer token from a `0600` file in the config dir. `Host`/`Origin` must name the daemon (`403` otherwise), and a missing token gets `401` with `WWW-Authenticate: Bearer`. Only one instance runs at a time (a lock held while it runs). A state file (pid, bind, port, token path) tells other processes where it is, and it counts only while that lock is held, so a file left by a killed daemon is never mistaken for a live one. SIGTERM, SIGHUP and Ctrl+C all remove it. It answers `GET /health` only so far.
 - **Inline TUI** (prompt_toolkit + Rich; `--plain-repl` for the basic input):
   - an editor where Enter sends, Alt+Enter adds a line, paste spans lines, history search works and Tab completes commands, profiles, languages and chat models;
   - agent turns stream their text (`--no-agent-stream` waits for whole replies); Ctrl+C clears the draft or cancels the turn;

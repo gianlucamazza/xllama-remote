@@ -3,12 +3,20 @@
 
 from __future__ import annotations
 
+import json
 import os
+import signal
 import stat
+import subprocess
+import sys
+import time
 from pathlib import Path
 
+import httpx
 import pytest
-from starlette.testclient import TestClient
+
+pytest.importorskip("starlette", reason="the [daemon] extra")
+from starlette.testclient import TestClient  # noqa: E402
 from typer.testing import CliRunner
 
 from tests.conftest import cli_output
@@ -93,7 +101,9 @@ def test_the_host_check_comes_before_the_token() -> None:
     assert reply.status_code == 403 and "www-authenticate" not in reply.headers
 
 
-@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.5", "::", "example.com"])
+@pytest.mark.parametrize(
+    "host", ["0.0.0.0", "192.168.1.5", "::", "example.com", "127.0.0.2", "::ffff:127.0.0.1"]
+)
 def test_only_loopback_binds(host: str) -> None:
     with pytest.raises(ConfigError, match="loopback"):
         loopback_address(host)
@@ -102,6 +112,7 @@ def test_only_loopback_binds(host: str) -> None:
 def test_loopback_names() -> None:
     assert loopback_address("localhost") == "127.0.0.1"
     assert loopback_address("::1") == "::1"
+    assert loopback_address("0:0:0:0:0:0:0:1") == "::1"  # canonical, as the allowlist has it
 
 
 def test_a_second_instance_is_refused(tmp_path: Path) -> None:
@@ -124,16 +135,43 @@ def test_a_second_instance_is_refused(tmp_path: Path) -> None:
     second.release()
 
 
-def test_a_state_file_of_a_dead_process_is_ignored(tmp_path: Path) -> None:
+def test_a_state_file_nobody_holds_is_stale_even_with_a_live_pid(tmp_path: Path) -> None:
+    # A killed daemon leaves the file; its pid may belong to another process now.
+    state = {"pid": os.getpid(), "bind": "127.0.0.1", "port": PORT, "token_path": "t"}
+    (tmp_path / "daemon.json").write_text(json.dumps({**state, "version": "0"}))
+    assert state_mod.read(tmp_path) is None
+    assert not (tmp_path / "daemon.json").exists()
+
+
+@pytest.mark.parametrize(
+    "raw", [{"pid": 0}, {"pid": -1}, {"pid": "1"}, {"port": 0}, {"bind": 1}, [], "x"]
+)
+def test_a_malformed_state_file_is_not_a_daemon(tmp_path: Path, raw: object) -> None:
+    base = {
+        "pid": os.getpid(),
+        "bind": "127.0.0.1",
+        "port": PORT,
+        "token_path": "t",
+        "version": "0",
+    }
     instance = state_mod.Instance(tmp_path)
     instance.acquire()
-    instance.publish(
-        state_mod.DaemonState(
-            pid=2**22 + 1, bind="127.0.0.1", port=PORT, token_path="t", version="0"
-        )
-    )
     try:
+        data = {**base, **raw} if isinstance(raw, dict) else raw
+        (tmp_path / "daemon.json").write_text(json.dumps(data))
         assert state_mod.read(tmp_path) is None
+    finally:
+        instance.release()
+
+
+def test_a_newer_state_file_is_still_read(tmp_path: Path) -> None:
+    instance = state_mod.Instance(tmp_path)
+    instance.acquire()
+    try:
+        data = {"pid": os.getpid(), "bind": "::1", "port": PORT, "token_path": "t", "version": "9"}
+        (tmp_path / "daemon.json").write_text(json.dumps({**data, "future": True}))
+        found = state_mod.read(tmp_path)
+        assert found is not None and found.url == f"http://[::1]:{PORT}"
     finally:
         instance.release()
 
@@ -155,3 +193,173 @@ def test_cli_token_prints_the_path_never_the_token(runner: CliRunner, tmp_path: 
     before = path.read_text()
     assert runner.invoke(app, ["daemon", "token", "--rotate"]).exit_code == 0
     assert path.read_text() != before
+
+
+def _call(
+    asgi: object, scope: dict[str, object], first: dict[str, object]
+) -> list[dict[str, object]]:
+    import asyncio
+
+    sent: list[dict[str, object]] = []
+
+    async def receive() -> dict[str, object]:
+        return first
+
+    async def send(message: dict[str, object]) -> None:
+        sent.append(message)
+
+    asyncio.run(asgi(scope, receive, send))  # type: ignore[operator]
+    return sent
+
+
+def _asgi() -> object:
+    return app_mod.build(
+        token=TOKEN, bind="127.0.0.1", port=PORT, allowed_hosts=app_mod.loopback_hosts(PORT)
+    )
+
+
+@pytest.mark.parametrize(
+    ("extra", "status"),
+    [
+        ([("host", "evil:1")], 400),  # a second Host after ours
+        ([("authorization", "Bearer x")], 400),
+        ([("origin", "null")], 403),
+        ([], 200),
+    ],
+)
+def test_ambiguous_or_opaque_headers_are_refused(extra: list[tuple[str, str]], status: int) -> None:
+    headers = [("host", f"127.0.0.1:{PORT}"), ("authorization", f"Bearer {TOKEN}"), *extra]
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/health",
+        "raw_path": b"/health",
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(k.encode(), v.encode()) for k, v in headers],
+        "http_version": "1.1",
+        "scheme": "http",
+        "server": ("127.0.0.1", PORT),
+        "client": ("127.0.0.1", 1),
+    }
+    sent = _call(_asgi(), scope, {"type": "http.request", "body": b"", "more_body": False})
+    assert sent[0]["status"] == status
+
+
+def test_a_request_without_host_is_refused() -> None:
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/health",
+        "raw_path": b"/health",
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(b"authorization", f"Bearer {TOKEN}".encode())],
+        "http_version": "1.0",
+        "scheme": "http",
+        "server": ("127.0.0.1", PORT),
+        "client": ("127.0.0.1", 1),
+    }
+    sent = _call(_asgi(), scope, {"type": "http.request", "body": b"", "more_body": False})
+    assert sent[0]["status"] == 403
+
+
+def test_websockets_are_checked_too() -> None:
+    scope = {"type": "websocket", "path": "/", "headers": [(b"host", b"evil.example")]}
+    sent = _call(_asgi(), scope, {"type": "websocket.connect"})
+    assert sent == [{"type": "websocket.close", "code": 1008}]
+
+
+def test_two_first_starts_agree_on_one_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "daemon-token"
+    real_read = auth.read
+    calls = 0
+
+    def racing_read(p: Path) -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 1:  # the other process creates the file right after our miss
+            other = auth._temp_with(p, "o" * 43)
+            os.link(other, p)
+            other.unlink()
+            raise FileNotFoundError(p)
+        return real_read(p)
+
+    monkeypatch.setattr(auth, "read", racing_read)
+    assert auth.ensure(path) == "o" * 43
+    assert path.read_text().strip() == "o" * 43
+    assert [p.name for p in tmp_path.iterdir()] == ["daemon-token"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file types")
+def test_a_token_path_that_is_not_a_regular_file_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "daemon-token"
+    os.mkfifo(path, 0o600)
+    with pytest.raises(XlrError, match="not a regular file"):
+        auth.ensure(path)
+    path.unlink()
+    target = tmp_path / "elsewhere"
+    auth.ensure(target)
+    path.symlink_to(target)
+    with pytest.raises(XlrError, match="Cannot read"):
+        auth.ensure(path)  # O_NOFOLLOW
+
+
+@pytest.mark.skipif(
+    os.name != "posix" or getattr(os, "getuid", lambda: 0)() == 0,
+    reason="needs a non-root POSIX user",
+)
+def test_an_unwritable_config_dir_is_an_error_not_a_traceback(tmp_path: Path) -> None:
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0o500)
+    try:
+        with pytest.raises(XlrError, match="Cannot create the daemon token"):
+            auth.ensure(locked / "cfg" / "daemon-token")
+    finally:
+        locked.chmod(0o700)
+
+
+def test_without_the_extra_start_says_how_to_install(monkeypatch: pytest.MonkeyPatch) -> None:
+    from xllama_remote.daemon import server
+
+    monkeypatch.setitem(sys.modules, "uvicorn", None)
+    with pytest.raises(ConfigError, match=r"xllama-remote\[daemon\]"):
+        server.serve("127.0.0.1", 0)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals")
+@pytest.mark.parametrize("sig", ["SIGTERM", "SIGINT", "SIGHUP"])
+def test_a_real_daemon_serves_and_cleans_up_on_every_stop_signal(tmp_path: Path, sig: str) -> None:
+    env = {
+        **os.environ,
+        "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+        "XDG_RUNTIME_DIR": str(tmp_path / "run"),
+    }
+    (tmp_path / "run").mkdir(mode=0o700)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "xllama_remote", "daemon", "start", "--port", "0"],
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+    )
+    state_file = tmp_path / "run" / "xlr" / "daemon.json"
+    try:
+        for _ in range(200):
+            if state_file.exists():
+                break
+            time.sleep(0.05)
+        state = json.loads(state_file.read_text())
+        token = (tmp_path / "cfg" / "xlr" / "daemon-token").read_text().strip()
+        url = f"http://127.0.0.1:{state['port']}/health"
+        # Right after the state file appears: the socket already listens.
+        assert httpx.get(url, headers={"authorization": f"Bearer {token}"}).status_code == 200
+        assert httpx.get(url).status_code == 401
+        proc.send_signal(getattr(signal, sig))
+        assert proc.wait(timeout=10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    assert not state_file.exists()

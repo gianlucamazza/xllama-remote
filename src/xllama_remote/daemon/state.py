@@ -1,17 +1,18 @@
 # SPDX-License-Identifier: MIT
 """Which daemon is running: a lock held for its lifetime and a state file.
 
-The lock (``daemon.lock``) is the single-instance guard: a second start fails
-while it is held, and a crashed daemon leaves no stale lock (the OS releases
-it). The state file (``daemon.json``: pid, bind, port, token path, open
-sessions) is what other processes read to find the daemon."""
+The lock (``daemon.lock``) is the truth: a second start fails while it is held,
+and the OS releases it when the daemon dies, however it dies. The state file
+(``daemon.json``: pid, bind, port, token path, open sessions) says where the
+daemon is; :func:`read` trusts it only while the lock is held, so a file left
+by a killed daemon (and a pid reused since) is never taken for a live one."""
 
 from __future__ import annotations
 
 import json
 import os
 import secrets
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from filelock import FileLock, Timeout
@@ -39,14 +40,8 @@ class DaemonState:
         return f"http://{host}:{self.port}"
 
 
-def pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True  # it exists, owned by someone else
-    return True
+def _lock(directory: Path) -> FileLock:
+    return FileLock(directory / "daemon.lock")
 
 
 class Instance:
@@ -54,7 +49,7 @@ class Instance:
 
     def __init__(self, directory: Path | None = None) -> None:
         self.dir = directory or default_dir()
-        self.lock = FileLock(self.dir / "daemon.lock")
+        self.lock = _lock(self.dir)
         self.path = self.dir / "daemon.json"
 
     def acquire(self) -> None:
@@ -75,6 +70,8 @@ class Instance:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(asdict(state), fh)
             os.replace(temp, self.path)
+        except OSError as exc:
+            raise XlrError(f"Cannot write the daemon state {self.path}: {exc}") from exc
         finally:
             temp.unlink(missing_ok=True)
 
@@ -83,12 +80,40 @@ class Instance:
         self.lock.release()
 
 
+def _parse(raw: object) -> DaemonState | None:
+    if not isinstance(raw, dict):
+        return None
+    known = {f.name for f in fields(DaemonState)}
+    values = {k: v for k, v in raw.items() if k in known}  # a newer daemon may write more
+    try:
+        state = DaemonState(**values)
+    except TypeError:
+        return None
+    pid, port = state.pid, state.port
+    if not (isinstance(pid, int) and pid > 0 and isinstance(port, int) and 0 < port < 65536):
+        return None
+    if not isinstance(state.bind, str) or not isinstance(state.token_path, str):
+        return None
+    return state
+
+
 def read(directory: Path | None = None) -> DaemonState | None:
-    """The running daemon's state, or None (no file, or its process is gone)."""
-    path = (directory or default_dir()) / "daemon.json"
+    """The running daemon's state, or None when no daemon holds the lock."""
+    directory = directory or default_dir()
+    path = directory / "daemon.json"
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        state = DaemonState(**raw)
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError):
         return None
-    return state if pid_alive(state.pid) else None
+    lock = _lock(directory)
+    try:
+        lock.acquire(timeout=0)
+    except Timeout:
+        return _parse(raw)  # held: a daemon is running
+    except OSError:
+        return None
+    try:  # free: the file is what a killed daemon left behind
+        path.unlink(missing_ok=True)
+    finally:
+        lock.release()
+    return None
