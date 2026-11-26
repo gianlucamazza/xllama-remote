@@ -344,11 +344,11 @@ def make_agent(
     extra_tools: list[Tool] | None = None,
 ) -> Agent:
     """An agent with the ``tools`` profile plus ``extra_tools`` (MCP), if any."""
+    web = web_settings()
     try:
-        tool_list = get_tools("all" if tools == "auto" else tools)
+        tool_list = get_tools("all" if tools == "auto" else tools, web=web.in_profiles)
     except ValueError as exc:
         fail(XlrError(str(exc)))
-    web = web_settings()
     if web.provider is None:  # never offer a tool that cannot work
         tool_list = [t for t in tool_list if t.name != "web_search"]
     if tools != "none":

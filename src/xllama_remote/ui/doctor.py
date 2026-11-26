@@ -68,6 +68,8 @@ def web_check(settings: WebSettings, *, extractor: bool | None = None) -> Check:
     key, so doctor never spends API quota."""
     readable = extract.available() if extractor is None else extractor
     fetch = "web_fetch ready" if readable else "web_fetch needs the [web] extra"
+    if settings.in_profiles:
+        fetch += " (default profiles)"
     hint = "" if readable else extract.INSTALL_HINT
     provider = settings.provider
     if provider is None:

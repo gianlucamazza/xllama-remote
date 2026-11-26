@@ -95,7 +95,8 @@ PROFILES: dict[str, tuple[str, ...]] = {
     "read": ("list_dir", "read_file", "grep", "get_current_time"),
     "edit": ("list_dir", "read_file", "grep", "write_file", "edit_file", "get_current_time"),
     "shell": ("list_dir", "read_file", "run_shell", "get_current_time"),
-    # Network on request only: "read" stays the default.
+    # Without a [web] section the network is on request only; with one,
+    # get_tools(..., web=True) adds the web tools to WEB_JOINS.
     "web": ("list_dir", "read_file", "web_search", "web_fetch", "get_current_time"),
     "all": (
         "list_dir",
@@ -110,11 +111,18 @@ PROFILES: dict[str, tuple[str, ...]] = {
     ),
 }
 WEB_TOOLS = ("web_search", "web_fetch")  # their results may vouch for a URL (provenance)
+WEB_JOINS = ("read", "edit", "shell")  # profiles the web tools join when [web] is set up
 
 
-def get_tools(profile: str) -> list[Tool]:
+def get_tools(profile: str, *, web: bool = False) -> list[Tool]:
+    """The tools of ``profile``; ``web`` adds the web tools to the WEB_JOINS profiles."""
     if profile not in PROFILES:
         known = ", ".join(PROFILES)
         raise ValueError(f"Unknown tool profile {profile!r} (known: {known}).")
+    names = list(PROFILES[profile])
+    if web and profile in WEB_JOINS:
+        # Before get_current_time, as in the "web" profile: small models are order-sensitive.
+        at = names.index("get_current_time")
+        names[at:at] = WEB_TOOLS
     table = _builtin()
-    return [table[name] for name in PROFILES[profile]]
+    return [table[name] for name in names]

@@ -123,7 +123,7 @@ enabled = true
 
 ### Web tools
 
-`-t web` (or `/tools web`) offers `web_search` and `web_fetch` next to the read tools; `all` has them too, `read` (the default) does not. They run on this machine:
+Once `[web]` is in your config, `web_search` and `web_fetch` join the `read` (default), `edit` and `shell` profiles; `web_search` only with a `search` provider. `in_profiles = false` keeps them on request: `-t web` (or `/tools web`) and `all` always have them. They run on this machine:
 
 ```toml
 [web]
@@ -132,11 +132,13 @@ searxng_url = "http://192.168.1.10:8888"   # your instance, with json in search.
 # brave_api_key_env = "BRAVE_API_KEY"      # Brave Search API; the key stays in the environment
 allow_search = false                       # true: searches run without asking
 allow_domains = ["docs.python.org", "*.wikipedia.org"]  # fetched without asking
+# in_profiles = false                     # web tools only with -t web / all
 ```
 
 - `web_search` asks before each query (it leaves your machine) unless `allow_search`.
 - `web_fetch` runs without asking only for a URL that is in the conversation (you typed it, or `web_search`/`web_fetch` returned it) on an `allow_domains` host; anything else asks and says when the URL is new. It reaches public internet addresses only (never this machine, the console or your LAN), follows redirects itself (a redirect to another host outside `allow_domains` asks), reads text and HTML up to `max_bytes` (2 MB), and honours robots.txt for URLs the model found.
 - A page comes back as the passages that best match the call's `query` (BM25), within the 1500-character tool result, not as a model summary.
+- Two more tools cost small models a little: on LFM2.5-1.2B the suite went from 85/114 to 81/114 with them on every case, the losses in irrelevance and retrieval. Set `in_profiles = false` if that matters more than the web.
 - Pages that need JavaScript or a login: use an MCP browser server (for example Playwright's) through `[mcp.servers]`.
 
 ## Commands

@@ -197,7 +197,11 @@ def test_settings() -> None:
     assert isinstance(parsed.provider, search.Searxng) and parsed.allow_search
     assert parsed.allow_domains == ("docs.python.org", "*.wikipedia.org")
     assert isinstance(settings.parse({"search": "brave"}).provider, search.Brave)
+    # A [web] section puts the web tools in the default profiles; in_profiles opts out.
+    assert parsed.in_profiles and not settings.parse({}).in_profiles
+    assert not settings.parse({"search": "brave", "in_profiles": False}).in_profiles
     for bad in (
+        {"in_profiles": "yes"},
         {"search": "google"},
         {"search": "searxng"},
         {"allow_search": "yes"},
