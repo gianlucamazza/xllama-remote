@@ -10,11 +10,12 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 from prompt_toolkit.enums import DEFAULT_BUFFER
-from prompt_toolkit.filters import has_focus
+from prompt_toolkit.filters import Condition, has_focus
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.key_binding.bindings.completion import generate_completions
 from prompt_toolkit.output import ColorDepth
+from prompt_toolkit.styles import Style
 
 from xllama_remote.harness.language import NAMES
 from xllama_remote.harness.tools.registry import ALIASES, PROFILES
@@ -56,8 +57,16 @@ class SlashCompleter(Completer):
                 yield Completion(choice, start_position=-len(argument))
 
 
+def starts_command(text: str) -> bool:
+    """The menu opens by itself only for slash commands, never inside a prompt."""
+    return text.lstrip().startswith("/") and "\n" not in text
+
+
 def prompt_session(
-    *, models: Callable[[], Sequence[str]] = tuple, color: bool = True
+    *,
+    models: Callable[[], Sequence[str]] = tuple,
+    color: bool = True,
+    toolbar: Callable[[], str] | None = None,
 ) -> PromptSession[str]:
     keys = KeyBindings()
     completer = SlashCompleter(models)
@@ -88,8 +97,13 @@ def prompt_session(
     session: PromptSession[str] = PromptSession(
         history=InMemoryHistory(),
         completer=completer,
-        complete_while_typing=False,
-        enable_history_search=True,
+        # prompt_toolkit turns completion-while-typing off while prefix history
+        # search is on, so the two take turns: the menu for "/…", Up searches
+        # history for anything else (Ctrl+R works either way).
+        complete_while_typing=Condition(lambda: starts_command(session.default_buffer.text)),
+        bottom_toolbar=(lambda: f" {toolbar()} ") if toolbar is not None else None,
+        style=Style.from_dict({"bottom-toolbar": "noreverse bg:default fg:ansibrightblack"}),
+        enable_history_search=Condition(lambda: not starts_command(session.default_buffer.text)),
         key_bindings=keys,
         color_depth=None if color else ColorDepth.DEPTH_1_BIT,
     )
