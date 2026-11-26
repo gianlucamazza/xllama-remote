@@ -236,6 +236,7 @@ See [`SECURITY.md`](SECURITY.md).
 - [`docs/MISSION.md`](docs/MISSION.md) — why this client exists
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — components, data flow, compatibility
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — what is done and what is next
+- [`docs/adr/`](docs/adr/) — architecture decisions (0001: local runtime daemon)
 - [`SECURITY.md`](SECURITY.md) — threat model, what each tool can reach
 - [`CHANGELOG.md`](CHANGELOG.md) — changes per release
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — development setup

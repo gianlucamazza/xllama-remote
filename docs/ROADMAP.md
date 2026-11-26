@@ -36,6 +36,8 @@
 
 ## Next
 
+- **Local runtime daemon** ([ADR 0001](adr/0001-local-daemon.md), #38–#47): `xlr daemon` on loopback with HTTP+SSE and an always-required bearer token. It keeps several sessions open, each with one controller, and runs one console request at a time. The CLI attaches to it automatically (`--no-daemon` opts out), `--allow-lan` is opt-in, and a thin web client lets a phone continue a session while tools run on the PC. Order: `SessionRuntime` (#39), server (#40), sessions and turns (#41), approvals (#42), auto-attach (#43), several sessions (#44), LAN (#45), web client (#46, #47).
+
 - **Web tools on the console models**: run the `web` cases and `--variant web` (now the default profile when `[web]` is set) on lfm25-8b-a1b and the other console models, and tune from there. Browsers and JavaScript pages stay with MCP (Playwright).
 
 - **Tool retrieval, next steps** (from current practice: Anthropic's tool search recommends "keywords that match how users describe tasks", which is what `keywords.py` does; ToolRet, Toolshed and Tool2Vec show enriched documents and query context help any retriever), cheapest first:
