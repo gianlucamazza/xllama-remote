@@ -115,8 +115,9 @@ def _events(http: TestClient, sid: str, **headers: str) -> list[tuple[str, dict[
     return out
 
 
-def _wait_idle(service: Service, sid: str) -> None:
-    for _ in range(200):
+def _wait_idle(service: Service, sid: str, timeout: float = 10.0) -> None:
+    deadline = time.monotonic() + timeout  # generous: CI and busy hosts are slow
+    while time.monotonic() < deadline:
         current = service.sessions.get(sid)
         if current is None or not current.running:
             return
@@ -254,47 +255,6 @@ def test_cancel_stops_at_the_next_line_and_saves_nothing(tmp_path: Path) -> None
     assert kinds[-1] == "cancelled" and "done" not in kinds
     assert store.load(sid).messages == []
     assert service.busy is None
-
-
-def test_an_agent_turn_runs_tools_and_denies_what_needs_asking(tmp_path: Path) -> None:
-    work = tmp_path / "work"
-    work.mkdir()
-    (work / "notes.txt").write_text("42\n")
-    replies = iter(
-        [
-            _sse(
-                _chunk(
-                    {
-                        "tool_calls": [
-                            {
-                                "index": 0,
-                                "id": "c1",
-                                "type": "function",
-                                "function": {
-                                    "name": "write_file",
-                                    "arguments": json.dumps({"path": "x.txt", "content": "no"}),
-                                },
-                            }
-                        ]
-                    },
-                    finish="tool_calls",
-                ),
-                "data: [DONE]\n\n",
-            ),
-            _reply("could not write"),
-        ]
-    )
-    http, service, store, _ = _setup(tmp_path, Console(lambda _r: next(replies)))
-    sid = http.post("/v1/sessions", json={"tools": "edit", "cwd": str(work)}).json()["id"]
-    assert store.load(sid).cwd == str(work.resolve())
-    http.post(f"/v1/sessions/{sid}/messages", json={"content": "write x.txt"})
-    events = [e for _, e in _events(http, sid)]
-    kinds = [e["type"] for e in events]
-    assert "denied" in kinds and kinds[-1] == "done"
-    assert not (work / "x.txt").exists()
-    tool = [m for m in store.load(sid).messages if m["role"] == "tool"][0]
-    assert "no interactive terminal" in tool["content"]
-    _wait_idle(service, sid)
 
 
 def test_a_failed_turn_reports_an_error_and_frees_the_slot(tmp_path: Path) -> None:

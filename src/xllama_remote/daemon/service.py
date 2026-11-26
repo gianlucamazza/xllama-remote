@@ -10,8 +10,8 @@ from ``Last-Event-ID``.
 One turn at a time in the whole process: the console has one compute slot,
 so a turn on another session gets :class:`Busy` (503) instead of a second
 console request. A second turn on the same session is a :class:`Conflict`
-(409). Tool approvals are not routed yet (#42): without an approver a tool
-that needs asking is denied, as with no terminal.
+(409). A tool that needs asking is asked of the client (an ``approval``
+event, answered with :meth:`Service.answer`); no answer is a deny (#42).
 
 Locking: ``_lock`` guards only the in-memory tables (open sessions, who is
 running, who holds the console). Opening a session (model list, MCP servers)
@@ -24,6 +24,7 @@ import asyncio
 import logging
 import secrets
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -33,6 +34,7 @@ from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import StreamEvent
 from xllama_remote.harness.agent import AgentEvent
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
+from xllama_remote.harness.permissions import ApprovalRequest, Decision
 from xllama_remote.harness.runtime import ConversationState, SessionRuntime
 from xllama_remote.harness.sessions import (
     InvalidSessionId,
@@ -103,13 +105,55 @@ class TurnLog:
         self.prefix = f"{epoch}.{turn}"
         self.events: list[Event] = []
         self.done = False
+        self.readers = 0  # event streams reading this turn now (approval grace)
+        # Since when nobody reads the turn (None while someone does). The grace
+        # runs from here, not from each approval: a client gone long ago does
+        # not get 30 s more per question.
+        self.alone_since: float | None = time.monotonic()
+        self.pending: Event | None = None  # the open approval's event, re-sent on reconnect
+        self.pending_index = -1
+        self.answered: set[str] = set()  # this turn's resolved approval ids
+        self.unanswered = False  # an approval timed out: the rest of the turn is denied
         self._lock = threading.Lock()
         self._waiters: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
 
-    def add(self, event: Event) -> None:
+    def attach(self) -> None:
         with self._lock:
-            self.events.append({"id": f"{self.prefix}-{len(self.events)}", **event})
+            self.readers += 1
+            self.alone_since = None
+
+    def detach(self) -> None:
+        with self._lock:
+            self.readers -= 1
+            if self.readers == 0:
+                self.alone_since = time.monotonic()
+
+    def ask(self, event: Event) -> Event:
+        """Add an approval question and make it the pending one, atomically, so
+        a reader that connects in between still gets it re-sent."""
+        with self._lock:
+            stored = {"id": f"{self.prefix}-{len(self.events)}", **event}
+            self.events.append(stored)
+            self.pending, self.pending_index = stored, len(self.events) - 1
             self._wake()
+            return stored
+
+    def settle(self, approval_id: str) -> None:
+        with self._lock:
+            self.pending, self.pending_index = None, -1
+            self.answered.add(approval_id)
+
+    def pending_before(self, index: int) -> Event | None:
+        """The open question if a reader starting at ``index`` would miss it."""
+        with self._lock:
+            return self.pending if self.pending is not None and self.pending_index < index else None
+
+    def add(self, event: Event) -> Event:
+        with self._lock:
+            stored = {"id": f"{self.prefix}-{len(self.events)}", **event}
+            self.events.append(stored)
+            self._wake()
+            return stored
 
     def finish(self) -> None:
         with self._lock:
@@ -156,6 +200,28 @@ class TurnLog:
         return int(seq) + 1 if prefix == self.prefix and seq.isdigit() else 0
 
 
+class Pending:
+    """One approval waiting for the controller; the first answer wins."""
+
+    def __init__(self, request: ApprovalRequest) -> None:
+        self.id = secrets.token_hex(4)
+        self.request = request
+        self.decision: Decision | None = None
+        self._done = threading.Event()
+        self._lock = threading.Lock()
+
+    def resolve(self, allow: bool, reason: str) -> bool:
+        with self._lock:
+            if self.decision is not None:
+                return False
+            self.decision = Decision(allow, reason)
+        self._done.set()
+        return True
+
+    def wait(self, seconds: float) -> bool:
+        return self._done.wait(seconds)
+
+
 @dataclass
 class OpenSession:
     id: str
@@ -166,6 +232,7 @@ class OpenSession:
     worker: threading.Thread | None = None
     cancel: CancelToken | None = None
     running: bool = False  # set and cleared under Service._lock
+    pending: Pending | None = None  # the approval this turn waits for
 
 
 # open_runtime(session) -> (runtime, close): built by the CLI layer, which knows
@@ -185,6 +252,15 @@ class Service:
     busy: str | None = None
     closing: bool = False
     epoch: str = field(default_factory=lambda: secrets.token_hex(3))
+    # How long an approval waits for an answer, and for a client to come back
+    # when none is reading the turn (ADR 0001); both end in a deny.
+    approval_timeout_s: float = 300.0
+    reconnect_grace_s: float = 30.0
+
+    def __post_init__(self) -> None:
+        if self.approval_timeout_s <= 0 or self.reconnect_grace_s <= 0:
+            raise ValueError("approval_timeout_s and reconnect_grace_s must be positive")
+
     # Turn numbers count across the whole daemon, so a session closed and
     # opened again never reuses an event id.
     turns: int = 0
@@ -301,10 +377,32 @@ class Service:
         with self._lock:
             current = self.sessions.get(session_id)
             token = current.cancel if current is not None and current.running else None
+            pending = current.pending if current is not None else None
         if token is None:
             self._load(session_id, lock=False)  # 404 for an unknown id
             raise Conflict("no_turn", "No turn is running on this session.")
         token.cancel()
+        if pending is not None:  # do not wait for the approval's own clock
+            pending.resolve(False, "the turn was cancelled")
+
+    def answer(self, session_id: str, approval_id: str, allow: object) -> None:
+        """The controller's answer to an approval (``POST …/approvals/{id}``)."""
+        if not isinstance(allow, bool):
+            raise BadRequest('Send {"allow": true} or {"allow": false}.')
+        with self._lock:
+            current = self.sessions.get(session_id)
+            pending = current.pending if current is not None else None
+            last = current.log if current is not None else self.last_logs.get(session_id)
+            done = last is not None and approval_id in last.answered
+        if pending is not None and pending.id == approval_id:
+            reason = "approved by the user" if allow else "declined by the user"
+            if pending.resolve(allow, reason):
+                return
+            done = True
+        if done:
+            raise Conflict("approval_resolved", "That approval was already answered or ended.")
+        self._load(session_id, lock=False)  # 404 for an unknown session
+        raise NotFound(f"No approval {approval_id!r} on this session.")
 
     def log_of(self, session_id: str) -> TurnLog | None:
         """The current (or last) turn's log; None before the first turn."""
@@ -324,6 +422,8 @@ class Service:
                 current.cancel.cancel()
             if current.log is not None:
                 current.log.wake()
+            if current.pending is not None:
+                current.pending.resolve(False, "the daemon is stopping")
 
     def shutdown(self, timeout: float = 10.0) -> None:
         """Stop everything: cancel turns, wait for them, close every session.
@@ -429,6 +529,67 @@ class Service:
             "title": session.title,
         }
 
+    def _approval(
+        self, current: OpenSession, turn: TurnLog, cancel: CancelToken, request: ApprovalRequest
+    ) -> Decision:
+        """Ask the client and wait (on the turn's worker thread).
+
+        Ends with the controller's answer, or a deny: no answer within
+        ``approval_timeout_s``, no client reading the turn for
+        ``reconnect_grace_s``, a cancel, or the daemon stopping."""
+        if cancel.cancelled or self.closing:  # never ask on behalf of a dead turn
+            return Decision(False, "the turn was cancelled")
+        if turn.unanswered:
+            return Decision(False, "an earlier approval in this turn went unanswered")
+        pending = Pending(request)
+        with self._lock:
+            current.pending = pending
+        try:
+            wall_deadline = time.time() + self.approval_timeout_s
+            turn.ask(
+                {
+                    "type": "approval",
+                    "approval": pending.id,
+                    "tool": request.tool,
+                    "target": request.target,
+                    "summary": request.summary,
+                    "timeout_s": self.approval_timeout_s,
+                    "expires_at": round(wall_deadline, 3),  # what is left, after a reconnect
+                }
+            )
+            clock = time.monotonic
+            deadline = clock() + self.approval_timeout_s
+            tick = max(0.01, min(0.25, self.reconnect_grace_s / 4, self.approval_timeout_s / 4))
+            while not pending.wait(tick):
+                now = clock()
+                alone = turn.alone_since
+                if cancel.cancelled or self.closing:
+                    pending.resolve(False, "the turn was cancelled")
+                elif now >= deadline:
+                    turn.unanswered = True
+                    pending.resolve(False, f"no answer within {self.approval_timeout_s:g} s")
+                elif alone is not None and now - alone >= self.reconnect_grace_s:
+                    pending.resolve(False, "no client connected to answer")
+            decision = pending.decision
+            assert decision is not None
+            if decision.allowed and (cancel.cancelled or self.closing):
+                # Allowed, then cancelled before it could run: the cancel wins.
+                decision = Decision(False, "the turn was cancelled")
+        finally:
+            pending.resolve(False, "the approval ended")  # no-op once answered
+            with self._lock:
+                current.pending = None
+            turn.settle(pending.id)
+        turn.add(
+            {
+                "type": "approval_resolved",
+                "approval": pending.id,
+                "allow": decision.allowed,
+                "reason": decision.reason,
+            }
+        )
+        return decision
+
     def _run(self, current: OpenSession, content: str, turn: TurnLog, cancel: CancelToken) -> None:
         runtime = current.runtime
 
@@ -444,13 +605,16 @@ class Service:
                 return
             turn.add({"type": event.kind, "message": event.message, **event.data})
 
+        def approve(request: ApprovalRequest) -> Decision:
+            return self._approval(current, turn, cancel, request)
+
         changed = False
         end: Event
         try:
             turn.add({"type": "turn", "model": runtime.state.model, "tools": runtime.state.tools})
             if runtime.state.agent:
                 result = runtime.agent_turn(
-                    content, on_delta=on_delta, on_event=on_event, cancel=cancel
+                    content, on_delta=on_delta, on_event=on_event, cancel=cancel, approve=approve
                 )
                 end = {
                     "type": "done",

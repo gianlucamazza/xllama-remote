@@ -25,7 +25,7 @@ from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, co
 from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
 from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.models import ModelProfile, reply_budget
-from xllama_remote.harness.permissions import ApprovalRequest
+from xllama_remote.harness.permissions import ApprovalRequest, Decision
 from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.sessions import Session
 from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
@@ -110,7 +110,7 @@ class SessionRuntime(Generic[S]):
         *,
         session: Session | None,
         agent_factory: Callable[[S], Agent],
-        approve: Callable[[ApprovalRequest], bool] | None = None,
+        approve: Callable[[ApprovalRequest], bool | Decision] | None = None,
         save: bool = True,
     ) -> None:
         self.client = client
@@ -289,6 +289,7 @@ class SessionRuntime(Generic[S]):
         on_answer: Callable[[str], None] | None = None,
         on_event: Callable[[AgentEvent], None] | None = None,
         cancel: CancelToken | None = None,
+        approve: Callable[[ApprovalRequest], bool | Decision] | None = None,
     ) -> AgentResult:
         """One agent turn. ``on_answer`` sees the final text before it is saved,
         so it is shown even if saving fails. A ``cancel`` raises TurnCancelled
@@ -299,8 +300,8 @@ class SessionRuntime(Generic[S]):
         agent.cancel = cancel
         if on_event is not None:
             agent.on_event = on_event
-        if self.approve is not None:
-            agent.permissions.approve = self.approve
+        if approve is not None or self.approve is not None:
+            agent.permissions.approve = approve or self.approve  # this turn's, if given
         if on_progress is not None:
             agent.on_progress = on_progress
         if on_delta is not None:
