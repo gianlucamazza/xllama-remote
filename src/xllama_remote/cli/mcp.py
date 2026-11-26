@@ -8,7 +8,8 @@ from pathlib import Path
 import typer
 
 from xllama_remote.api.errors import XlrError
-from xllama_remote.cli.common import CwdOpt, JsonOpt, fail, mcp_hub, mcp_servers
+from xllama_remote.cli.agent import mcp_hub, mcp_servers
+from xllama_remote.cli.state import CwdOpt, JsonOpt, fail
 from xllama_remote.ui import output
 
 mcp_app = typer.Typer(help="MCP servers (tools from other programs).", no_args_is_help=True)

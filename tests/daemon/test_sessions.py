@@ -18,7 +18,7 @@ from starlette.testclient import TestClient  # noqa: E402
 
 from tests.api.test_client_contract import _chunk, _sse  # noqa: E402
 from tests.conftest import BASE_URL  # noqa: E402
-from xllama_remote.api.client import XllamaClient  # noqa: E402
+from xllama_remote.api.client import XllamaClient
 from xllama_remote.daemon import app as app_mod  # noqa: E402
 from xllama_remote.daemon.service import Service  # noqa: E402
 from xllama_remote.harness.agent import Agent  # noqa: E402

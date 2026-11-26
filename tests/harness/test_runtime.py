@@ -12,8 +12,9 @@ import pytest
 import respx
 
 from tests.conftest import BASE_URL
-from xllama_remote.api.client import ModelInfo, XllamaClient
+from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import XlrError
+from xllama_remote.api.wire import ModelInfo
 from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.permissions import ApprovalRequest, Permissions
 from xllama_remote.harness.runtime import ConversationState, NotCompacted, SessionRuntime

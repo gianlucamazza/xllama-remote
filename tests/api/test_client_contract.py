@@ -265,7 +265,7 @@ def test_pull_without_success_is_an_error() -> None:
 
 
 def test_missing_ids_count_only_empty_calls() -> None:
-    from xllama_remote.api.client import parse_tool_calls
+    from xllama_remote.api.wire import parse_tool_calls
 
     calls = parse_tool_calls(
         [
@@ -388,7 +388,7 @@ def test_stream_completion_accepts_json_with_reasoning_and_usage() -> None:
             },
         )
     )
-    from xllama_remote.api.client import StreamEvent
+    from xllama_remote.api.wire import StreamEvent
 
     deltas: list[StreamEvent] = []
     with XllamaClient(BASE_URL) as client:

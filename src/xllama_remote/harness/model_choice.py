@@ -24,7 +24,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from xllama_remote.api import catalog
-from xllama_remote.api.client import ModelInfo
+from xllama_remote.api.wire import ModelInfo
 
 
 @dataclass(frozen=True)

@@ -11,9 +11,10 @@ import typer
 from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TransferSpeedColumn
 
 from xllama_remote.api import catalog
-from xllama_remote.api.client import ModelInfo, XllamaClient
+from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import XlrError
-from xllama_remote.cli.common import JsonOpt, State, fail, state
+from xllama_remote.api.wire import ModelInfo
+from xllama_remote.cli.state import JsonOpt, State, fail, state
 from xllama_remote.ui import output
 
 model_app = typer.Typer(help="Models on the console.", no_args_is_help=True)

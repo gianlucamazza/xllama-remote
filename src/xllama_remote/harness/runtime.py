@@ -15,8 +15,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Generic, TypeVar
 
-from xllama_remote.api.client import ModelInfo, RequestProgress, StreamEvent, XllamaClient
+from xllama_remote.api.client import RequestProgress, XllamaClient
 from xllama_remote.api.errors import XlrError
+from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.harness import model_choice
 from xllama_remote.harness.agent import Agent, AgentEvent, AgentResult
 from xllama_remote.harness.cancel import CancelToken

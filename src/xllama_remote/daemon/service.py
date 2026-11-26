@@ -30,8 +30,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from xllama_remote.api.client import StreamEvent
 from xllama_remote.api.errors import XlrError
+from xllama_remote.api.wire import StreamEvent
 from xllama_remote.harness.agent import AgentEvent
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.permissions import ApprovalRequest, Decision

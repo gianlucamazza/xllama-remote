@@ -10,7 +10,8 @@ import typer
 from xllama_remote.api import config as cfgmod
 from xllama_remote.api import discovery
 from xllama_remote.api.errors import EXIT_ERROR, XlrError
-from xllama_remote.cli.common import JsonOpt, fail, sandbox_mode, state, web_settings
+from xllama_remote.cli.agent import sandbox_mode, web_settings
+from xllama_remote.cli.state import JsonOpt, fail, state
 from xllama_remote.ui import doctor, output
 
 config_app = typer.Typer(help="Console address and profiles.", invoke_without_command=True)

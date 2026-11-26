@@ -82,6 +82,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 
 ### Changed
 
+- Structure ([ADR 0002](docs/adr/0002-scalable-structure.md)): the layer rule (`api` ← `harness` ← {`ui`, `daemon`} ← `cli`) is a test; `cli/common.py` is split into `cli/state.py`, `cli/agent.py` and `cli/trust.py`; the wire types and parsers move from `api/client.py` to `api/wire.py`. No behaviour change.
 - `timeout_s` (config, per profile) and `XLR_TIMEOUT` set how long a reply may stay silent (default 300 s); the timeout error says how to raise it. `xlr doctor` prints the server's version, API contract and capabilities instead of the raw `/health` body. `xlr model eval` also records `completion_tokens`/`reasoning_tokens` and reports `completion_tokens_reasoning`.
 - Streamed requests ask for usage (`stream_options.include_usage`): OpenAI and vLLM send it in a stream only when asked; xllama and llama.cpp ignore the field and send it anyway.
 - `usage` keeps the OpenAI-style details as flat keys: `cached_tokens` (prompt tokens the backend reused; xllama #595) and `reasoning_tokens` (xllama #585); they were dropped before. `xlr model eval` reports `prompt_tokens_cached`.

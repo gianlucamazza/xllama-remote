@@ -12,8 +12,9 @@ from rich.console import Console
 from rich.segment import Segment
 from tests.conftest import BASE_URL
 
-from xllama_remote.api.client import StreamEvent, XllamaClient
+from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import StreamTruncatedError
+from xllama_remote.api.wire import StreamEvent
 from xllama_remote.harness.sessions import SessionStore
 from xllama_remote.ui.render import ReplReply
 from xllama_remote.ui.repl import Repl, ReplState

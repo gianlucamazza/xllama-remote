@@ -10,8 +10,8 @@ import typer
 
 from xllama_remote import __version__
 from xllama_remote.cli import daemon, mcp, media, model, run, system
-from xllama_remote.cli.common import CwdOpt, State, ToolsOpt
 from xllama_remote.cli.model import format_model_line
+from xllama_remote.cli.state import CwdOpt, State, ToolsOpt
 
 HELP_SECURITY = (
     "The xllama LAN API is plain HTTP with no authentication, "

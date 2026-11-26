@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
-from xllama_remote.api.client import ModelInfo
+from xllama_remote.api.wire import ModelInfo
 from xllama_remote.harness import models
 from xllama_remote.harness.sessions import SessionStore
 from xllama_remote.ui.repl import Repl, ReplState

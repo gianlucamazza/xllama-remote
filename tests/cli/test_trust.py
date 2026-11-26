@@ -56,10 +56,10 @@ def test_list_dir_hides_dotfiles_and_withholds_secrets(tmp_path: Path) -> None:
 
 
 def _prompted(monkeypatch: pytest.MonkeyPatch, answers: list[str]) -> list[str]:
-    from xllama_remote.cli import common
+    from xllama_remote.cli import trust
 
     monkeypatch.delenv("XLR_TRUST", raising=False)
-    monkeypatch.setattr(common.output, "is_tty", lambda stream=None: True)
+    monkeypatch.setattr(trust.output, "is_tty", lambda stream=None: True)
     labels: list[str] = []
     replies = iter(answers)
 
@@ -67,14 +67,14 @@ def _prompted(monkeypatch: pytest.MonkeyPatch, answers: list[str]) -> list[str]:
         labels.append(label)
         return next(replies)
 
-    monkeypatch.setattr(common.typer, "prompt", fake_prompt)
+    monkeypatch.setattr(trust.typer, "prompt", fake_prompt)
     return labels
 
 
 def test_home_offers_no_always_and_rejects_it(
     monkeypatch: pytest.MonkeyPatch, isolated_config: Path
 ) -> None:
-    from xllama_remote.cli.common import ensure_trust
+    from xllama_remote.cli.trust import ensure_trust
 
     labels = _prompted(monkeypatch, ["a", "always", "o"])
     assert ensure_trust(Path.home(), "read") == "read"
@@ -85,7 +85,7 @@ def test_home_offers_no_always_and_rejects_it(
 def test_project_always_saves_and_no_turns_tools_off(
     monkeypatch: pytest.MonkeyPatch, isolated_config: Path, tmp_path: Path
 ) -> None:
-    from xllama_remote.cli.common import ensure_trust
+    from xllama_remote.cli.trust import ensure_trust
 
     labels = _prompted(monkeypatch, ["a"])
     proj = tmp_path / "proj"
@@ -97,12 +97,12 @@ def test_project_always_saves_and_no_turns_tools_off(
 
     other = tmp_path / "other"
     other.mkdir()
-    monkeypatch.setattr("xllama_remote.cli.common.typer.prompt", lambda *a, **k: "n")
+    monkeypatch.setattr("xllama_remote.cli.trust.typer.prompt", lambda *a, **k: "n")
     assert ensure_trust(other, "read") == "none"
 
 
 def _answers(monkeypatch: pytest.MonkeyPatch, *typed: str) -> list[dict[str, object]]:
-    from xllama_remote.cli import common
+    from xllama_remote.cli import trust
 
     asked: list[dict[str, object]] = []
     replies = iter(typed)
@@ -112,15 +112,15 @@ def _answers(monkeypatch: pytest.MonkeyPatch, *typed: str) -> list[dict[str, obj
         return next(replies) or str(kw["default"])  # typer returns the default on Enter
 
     monkeypatch.delenv("XLR_TRUST", raising=False)
-    monkeypatch.setattr(common.output, "is_tty", lambda _stream: True)
-    monkeypatch.setattr(common.typer, "prompt", prompt)
+    monkeypatch.setattr(trust.output, "is_tty", lambda _stream: True)
+    monkeypatch.setattr(trust.typer, "prompt", prompt)
     return asked
 
 
 def test_trust_prompt_takes_keys_or_words_not_prefixes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from xllama_remote.cli.common import ensure_trust
+    from xllama_remote.cli.trust import ensure_trust
 
     project = tmp_path / "proj"
     project.mkdir()

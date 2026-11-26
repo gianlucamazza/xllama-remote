@@ -10,7 +10,7 @@ from typing import Annotated, Any
 import typer
 
 from xllama_remote.api.errors import XlrError
-from xllama_remote.cli.common import JsonOpt, fail, read_prompt, state
+from xllama_remote.cli.state import JsonOpt, fail, read_prompt, state
 from xllama_remote.ui import output
 
 train_app = typer.Typer(help="On-device training.", no_args_is_help=True)
