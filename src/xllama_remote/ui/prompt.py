@@ -38,7 +38,7 @@ class SlashCompleter(Completer):
             return
         command, argument = match.groups()
         if argument is None:
-            for name, (_, description) in COMMANDS.items():
+            for name, (_, description, _group) in COMMANDS.items():
                 if name.startswith(command):
                     yield Completion(name, start_position=-len(command), display_meta=description)
             return

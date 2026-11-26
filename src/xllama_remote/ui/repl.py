@@ -18,6 +18,7 @@ from typing import Any, TextIO
 
 from rich.console import Console
 
+from xllama_remote import __version__
 from xllama_remote.api.client import ModelInfo, RequestProgress, StreamEvent, XllamaClient
 from xllama_remote.api.errors import XlrError
 from xllama_remote.harness import model_choice
@@ -36,21 +37,61 @@ from xllama_remote.ui import output, render
 Message = dict[str, Any]
 REPLY_TOKENS = 512  # the REPL's reply budget before reply_budget() adjusts it per model
 
+# name → (arguments, one-line help, group); completion, /help and dispatch use it.
 COMMANDS = {
-    "/help": ("", "this list"),
-    "/history": (" [N]", "show the last N exchanges (default 5)"),
-    "/status": ("", "show session state and last-turn token usage"),
-    "/model": (" [ID]", "switch model; without ID, pick from the backend's chat models"),
-    "/tools": (" PROFILE", "none (plain chat), read, edit, shell, web, all (auto = all)"),
-    "/compact": (" [trim]", "summarize older turns, or drop them with trim"),
-    "/lang": (" CODE|auto", "reply language (it, en, es…); auto = the model mirrors you"),
-    "/thinking": (" on|off", "show the reasoning of thinking models (hidden by default)"),
-    "/clear": ("", "forget the conversation"),
-    "/exit": ("", "quit (Ctrl+D works too)"),
-    "/quit": ("", "alias for /exit"),
+    "/history": (" [N]", "show the last N exchanges (default 5)", "Conversation"),
+    "/compact": (" [trim]", "summarize older turns, or drop them with trim", "Conversation"),
+    "/clear": ("", "forget the conversation", "Conversation"),
+    "/model": (" [ID]", "switch model, or pick one from a list", "Model & tools"),
+    "/tools": (" PROFILE", "none, read, edit, shell, web, all (auto = all)", "Model & tools"),
+    "/thinking": (" on|off", "show the reasoning of thinking models", "Model & tools"),
+    "/lang": (" CODE|auto", "reply language (it, en, es…); auto = mirror you", "Model & tools"),
+    "/status": ("", "model, tools, context and the last turn's tokens", "Session"),
+    "/help": (" [COMMAND]", "this list, or one command in detail", "Session"),
+    "/exit": ("", "quit (Ctrl+D works too)", "Session"),
 }
+ALIASES = {"/models": "/model", "/m": "/model", "/quit": "/exit", "/q": "/exit", "/h": "/help"}
+DETAILS = {
+    "/model": "/model ID switches to a chat model the backend serves; a mistyped id gets "
+    "suggestions. Bare /model opens a picker (a list with --plain-repl).\n"
+    "Context, tool count, reply budget and temperature follow the model.",
+    "/tools": "/tools PROFILE sets the tools offered to the model: none (plain chat), "
+    "read, edit, shell, web, all. The status bar shows the current one.",
+    "/compact": "/compact asks the model to summarize older turns (kept facts survive); "
+    "/compact trim just drops them, with no request.",
+    "/history": "/history N shows the last N exchanges (1–50) of this conversation.",
+    "/lang": "/lang it|en|… fixes the reply language; /lang auto lets the model mirror you.",
+    "/thinking": "/thinking on shows the reasoning of thinking models; off hides it.",
+    "/status": "/status shows model, tools, language, saving, context and token counts.",
+    "/clear": "/clear forgets the conversation (and empties a saved session).",
+}
+KEYS = "Keys: Enter sends · Alt+Enter new line · Tab completes · ↑ history · Ctrl+R search"
 
-HELP = "\n".join(f"{cmd + args:<19}{help_text}" for cmd, (args, help_text) in COMMANDS.items())
+
+def help_text(topic: str = "") -> str:
+    """Commands by group, or one command (aliases accepted) in detail."""
+    if topic:
+        name = topic if topic.startswith("/") else "/" + topic
+        name = ALIASES.get(name, name)
+        if name in COMMANDS:
+            args, line, _ = COMMANDS[name]
+            return DETAILS.get(name, f"{name}{args}  {line}")
+        return f"no command {topic}" + suggest_command(name)
+    groups: dict[str, list[str]] = {}
+    for name, (args, line, group) in COMMANDS.items():
+        groups.setdefault(group, []).append(f"  {name + args:<19}{line}")
+    blocks = [f"{group}\n" + "\n".join(rows) for group, rows in groups.items()]
+    return "\n".join(blocks) + "\n" + KEYS
+
+
+def suggest_command(name: str) -> str:
+    import difflib
+
+    close = difflib.get_close_matches(name, [*COMMANDS, *ALIASES], n=1, cutoff=0.75)
+    return f" (did you mean {ALIASES.get(close[0], close[0])}?)" if close else " (try /help)"
+
+
+HELP = help_text()
 
 
 @dataclass
@@ -125,8 +166,30 @@ class Repl:
         self.pick_model: Callable[[Sequence[ModelChoice]], str | None] | None = None
         self.select_tools: Callable[[str], str] | None = None
         self.on_language: Callable[[str | None], None] | None = None
+        self.where = ""  # "xbox" (profile) or the host, for the header line
+        self.startup_notes: list[str] = []
         if session:
             state.history = list(session.messages)
+
+    def _styled(self, text: str, style: str) -> str:
+        """ANSI style on a colour terminal; the plain text otherwise (NO_COLOR, pipes)."""
+        if not (output.is_tty(self.err) and output.use_color(self.err)):
+            return text
+        codes = {"dim": "2", "red": "31", "yellow": "33"}
+        return f"\x1b[{codes[style]}m{text}\x1b[0m"
+
+    def _note(self, text: str) -> None:
+        """Information: indented, dimmed."""
+        self.err.write(self._styled("  " + output.literal(text), "dim") + "\n")
+        self.err.flush()
+
+    def _warn(self, text: str) -> None:
+        self.err.write(self._styled("  " + output.literal(text), "yellow") + "\n")
+        self.err.flush()
+
+    def _error(self, text: str) -> None:
+        self.err.write(self._styled("error: " + output.literal(text), "red") + "\n")
+        self.err.flush()
 
     def _say(self, text: str, *, to_err: bool = False) -> None:
         stream = self.err if to_err else self.out
@@ -142,14 +205,17 @@ class Repl:
                 raise XlrError(f"Turn not saved or added to the conversation: {detail}") from exc
 
     def run(self) -> None:
-        mode = "agent" if self.state.agent else "chat"
+        # One header line, then the notes collected before the REPL started
+        # (language, resumed session); the status bar carries the rest.
+        where = f" on {self.where}" if self.where else ""
         self._say(
-            f"xlr {mode} · model {self.state.model or 'console default'} · /help", to_err=True
+            f"xlr {__version__} · {self.state.model or 'console default'}{where} · /help",
+            to_err=True,
         )
         if self.resumed:
-            self._say(f"Resumed {self.resumed.id} · {self.resumed.title} · /history", to_err=True)
-        if self.enhanced:
-            self._say("Enter sends · Alt+Enter adds a line · Tab completes", to_err=True)
+            self._note(f"resumed “{self.resumed.title}” ({self.resumed.id}) · /history")
+        for note in self.startup_notes:
+            self._note(note)
         while True:
             try:
                 line = self.input_fn("xlr> ")
@@ -168,18 +234,19 @@ class Repl:
                 else:
                     self._turn(line if self.enhanced else trimmed)
             except XlrError as exc:
-                self._say(f"error: {exc}", to_err=True)
+                self._error(str(exc))
             except KeyboardInterrupt:
-                self._say("[interrupted]", to_err=True)
+                self._note("interrupted")
 
     def _command(self, line: str) -> str | None:
         cmd, *args = line.split(maxsplit=1)
+        cmd = ALIASES.get(cmd, cmd)
         arg = args[0] if args else ""
         st = self.state
-        if cmd in ("/exit", "/quit"):
+        if cmd == "/exit":
             return "exit"
         if cmd == "/help":
-            self._say(HELP)
+            self._say(help_text(arg.strip()))
         elif cmd == "/history":
             self._show_history(arg)
         elif cmd == "/status" and not arg:
@@ -212,7 +279,10 @@ class Repl:
         elif cmd == "/compact" and arg in ("", "trim"):
             self._compact(trim=arg == "trim")
         else:
-            self._say(f"unknown or incomplete command: {line} (try /help)", to_err=True)
+            known = cmd in COMMANDS
+            what = "incomplete or invalid" if known else "unknown command"
+            hint = f" (/help {cmd[1:]})" if known else suggest_command(cmd)
+            self._error(f"{what}: {line}{hint}")
         return None
 
     def apply_profile(self, prof: ModelProfile) -> None:
@@ -234,7 +304,7 @@ class Repl:
         listed = self.list_models() if self.list_models is not None else None
         verdict = model_choice.validate(requested, listed, self.backend_kind)
         if not verdict.ok or verdict.model is None:
-            self._say(f"error: {verdict.note} (model unchanged)", to_err=True)
+            self._error(f"{verdict.note} (model unchanged)")
             return False
         model = verdict.model
         prof = None
@@ -242,13 +312,13 @@ class Repl:
             try:
                 prof = self.profile_for(model)
             except XlrError as exc:  # e.g. a bad [models."<id>"] override
-                self._say(f"error: {exc} (model unchanged)", to_err=True)
+                self._error(f"{exc} (model unchanged)")
                 return False
         if self.session:
             try:  # first: if the header cannot be written, nothing has changed
                 self.session.set_model(model)
             except XlrError as exc:
-                self._say(f"error: {exc} (model unchanged)", to_err=True)
+                self._error(f"{exc} (model unchanged)")
                 return False
         previous = st.model
         if prof is not None:
@@ -258,19 +328,17 @@ class Repl:
         self.context_reported = None  # the old model's count says nothing now
         self._say(f"model: {model}", to_err=True)
         if verdict.note:
-            self._say(f"note: {verdict.note}", to_err=True)
+            self._note(verdict.note)
         resident = any(m.id == model and m.active for m in listed or ())
         if self.backend_kind == "xllama" and model != previous and not resident:
-            self._say(
-                "note: the console loads it now; the first reply takes longer and "
-                "the cached prompt is rebuilt.",
-                to_err=True,
+            self._note(
+                "the console loads it now; the first reply takes longer and "
+                "the cached prompt is rebuilt"
             )
         if prof is not None and st.agent and not prof.tools:
-            self._say(
-                f"note: {model} is not known to support tool calls: /tools none for plain "
-                f'chat, or set [models."{model}"] tools = true if it does.',
-                to_err=True,
+            self._warn(
+                f"{model} is not known to support tool calls: /tools none for plain "
+                f'chat, or set [models."{model}"] tools = true if it does'
             )
         if self.on_language is not None:
             self.on_language(st.language)
@@ -359,7 +427,7 @@ class Repl:
             parts.append(f"{usage['completion_tokens']} tokens")
         if usage.get("prompt_tokens") and "cached_tokens" in usage:
             share = usage["cached_tokens"] * 100 // usage["prompt_tokens"]
-            parts.append(f"prompt {usage['prompt_tokens']} ({share}% reused)")
+            parts.append(f"{share}% of the prompt reused")
         self._say("  " + " · ".join(parts), to_err=True)
 
     def _show_status(self) -> None:
@@ -427,10 +495,9 @@ class Repl:
         if st.full_noted or estimate_tokens(st.history) <= budget:
             return
         st.full_noted = True
-        self._say(
-            f"note: the history no longer fits {st.n_ctx} tokens, so older turns are left out "
-            "of requests; /compact summarizes them.",
-            to_err=True,
+        self._warn(
+            f"the history no longer fits {st.n_ctx} tokens, so older turns are left out "
+            "of requests; /compact summarizes them"
         )
 
     def _turn(self, line: str) -> None:

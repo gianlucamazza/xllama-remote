@@ -10,6 +10,7 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 import typer
 
@@ -21,6 +22,7 @@ from xllama_remote.cli.common import (
     ToolsOpt,
     ensure_trust,
     fail,
+    language_note,
     make_agent,
     mcp_hub,
     mode_for,
@@ -323,7 +325,7 @@ def launch_repl(
         rs.cwd = cwd.resolve()
         prof = profile_for(chosen)
         rs.language = st.cfg().language
-        warn_language(chosen, prof, rs.language)
+        startup_notes = [n for n in (language_note(chosen, prof, rs.language),) if n]
         if session and save:  # -c --no-save reads the session without touching it
             try:
                 session.set_model(chosen)  # the header holds the model actually used
@@ -342,7 +344,7 @@ def launch_repl(
                 on_event=repl.agent_event,
                 extra_tools=hub.tools if hub is not None else [],
             )
-            agent.permissions.approve = repl_approver()
+            agent.permissions.approve = repl_approver(agent.permissions.cwd)
             return agent
 
         enhanced = (
@@ -379,6 +381,13 @@ def launch_repl(
             stream_agent=enhanced and not no_agent_stream,
         )
         repl.apply_profile(prof)  # the same rule as /model
+        repl.startup_notes = startup_notes
+        cfg = st.cfg()  # the profile's name only if the URL really came from it
+        repl.where = (
+            cfg.profile
+            if cfg.source == "profile" and cfg.profile
+            else urlsplit(cfg.base_url).hostname or ""
+        )
         repl.select_tools = select_tools
         repl.profile_for = profile_for
         repl.list_models = lambda: st.models_or_empty(client, refresh=True)
