@@ -5,7 +5,7 @@
 
     [web]
     search = "searxng"                     # or "brave"; omit for web_fetch only
-    searxng_url = "http://192.168.1.10:8888"
+    searxng_url = "http://<searxng-host>:8888"
     # brave_api_key_env = "BRAVE_API_KEY"  # the key stays in the environment
     allow_search = false                   # true: searches run without asking
     allow_domains = ["docs.python.org", "*.wikipedia.org"]  # fetched without asking

@@ -17,7 +17,7 @@ only with ``enabled = true``::
 
 Only variables named in ``env = ["NAME", ...]`` reach a stdio server, on top
 of the SDK's safe default environment (``PATH``, ``HOME``…). Server stderr
-goes to ``<cache>/mcp/<name>.log``.
+goes to ``<cache>/xlr/mcp/<name>.log``.
 
 The official SDK (``pip install 'xllama-remote[mcp]'``) is async; one event
 loop on a background thread owns every connection, and the sync agent loop

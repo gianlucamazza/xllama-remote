@@ -2,8 +2,9 @@
 """Tool registry and profiles.
 
 Small models do best with few tools, conventional names (``read_file``,
-``path``) and one-line descriptions, so each request offers one profile of
-at most six tools.
+``path``) and one-line descriptions. Each request offers one profile; when
+it has more tools than the model's ``max_tools`` (``all``, MCP tools, the web
+tools), BM25 retrieval keeps the most relevant ones for that turn.
 """
 
 from __future__ import annotations
@@ -112,12 +113,18 @@ PROFILES: dict[str, tuple[str, ...]] = {
 }
 WEB_TOOLS = ("web_search", "web_fetch")  # their results may vouch for a URL (provenance)
 WEB_JOINS = ("read", "edit", "shell")  # profiles the web tools join when [web] is set up
+ALIASES = {"auto": "all"}  # kept from the old keyword router; retrieval does the picking
+
+
+def known_profile(name: str) -> bool:
+    return name in PROFILES or name in ALIASES
 
 
 def get_tools(profile: str, *, web: bool = False) -> list[Tool]:
     """The tools of ``profile``; ``web`` adds the web tools to the WEB_JOINS profiles."""
+    profile = ALIASES.get(profile, profile)
     if profile not in PROFILES:
-        known = ", ".join(PROFILES)
+        known = ", ".join([*PROFILES, *ALIASES])
         raise ValueError(f"Unknown tool profile {profile!r} (known: {known}).")
     names = list(PROFILES[profile])
     if web and profile in WEB_JOINS:

@@ -45,7 +45,7 @@ def test_map_model_missing_payload() -> None:
     err = map_error_payload(MISSING_JSON["error"], status_code=404)
     assert isinstance(err, ModelNotFoundError)
     assert "missing-id" in str(err)
-    assert "xlr models" in str(err)
+    assert "xlr model ls" in str(err)
     assert MODEL_MISSING_HINT in str(err)
 
 
@@ -84,7 +84,7 @@ def test_cli_model_missing_404(runner: CliRunner, configured_env: str) -> None:
     assert result.exit_code == 1
     text = cli_output(result)
     assert "missing-id" in text
-    assert "xlr models" in text
+    assert "xlr model ls" in text
 
 
 @respx.mock

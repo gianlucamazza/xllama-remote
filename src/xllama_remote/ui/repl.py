@@ -22,7 +22,7 @@ from xllama_remote.harness.language import NAMES, normalize
 from xllama_remote.harness.models import empty_reply_note, reply_budget, request_budget
 from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.sessions import Session
-from xllama_remote.harness.tools import PROFILES
+from xllama_remote.harness.tools.registry import known_profile
 from xllama_remote.harness.turn import chat_messages, offered_tools
 
 Message = dict[str, Any]
@@ -30,7 +30,7 @@ Message = dict[str, Any]
 HELP = """\
 /help              this list
 /model ID          switch model
-/tools PROFILE     none (plain chat), read, edit, shell, web, all
+/tools PROFILE     none (plain chat), read, edit, shell, web, all (auto = all)
 /compact           summarize older turns into one message (the model writes it)
 /compact trim      drop old tool results and turns instead (no request)
 /lang CODE|auto    reply language (it, en, es…); auto = the model mirrors you
@@ -131,7 +131,7 @@ class Repl:
                 st.max_tokens = reply_budget(512, prof)
                 st.reasoning = prof.reasoning
             self._say(f"model: {arg}", to_err=True)
-        elif cmd == "/tools" and arg in PROFILES:
+        elif cmd == "/tools" and known_profile(arg):
             st.tools = arg
             self._say(f"tools: {arg}", to_err=True)
         elif cmd == "/lang":

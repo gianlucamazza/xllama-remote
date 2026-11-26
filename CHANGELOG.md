@@ -7,111 +7,116 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no release is tagged yet. Entries describe the current behaviour; intermediate steps are in the git history.
+
 ### Added
 
-- OS sandbox for `run_shell` on Linux (`[agent] sandbox = "auto"|"bwrap"|"off"`, `sandbox_read = [...]`): bubblewrap. Only system directories are visible (read-only). `/tmp`, `/var/tmp`, `/run` and home are empty, so no host sockets are reachable. Writes go only to `--cwd`, where `.git` is read-only and secret stores are masked (symlink targets included). No network, cleared environment. A cwd containing home, or with more than 50 000 entries to check, is refused; so is a `sandbox_read` path that is home, contains it or is a secret store, and secret stores inside read paths are masked. `xlr doctor` reports the sandbox.
-- `/compact` asks the model for a summary of older turns (tool results included) and puts it at the start of the latest user message (roles keep alternating; a transcript too long for `n_ctx` is cut from the oldest side, inside a long line if needed; refuses only when nothing fits); `/compact trim` keeps the old mechanical trim. The REPL notes once when the history stops fitting `n_ctx`.
-- MCP client (`[mcp]` extra, official SDK): `[mcp.servers.<name>]` with `command` (stdio) or `url` (Streamable HTTP, `bearer_token_env` over https only), `enabled`, `allow`, `tools`, `env`, `timeout_s`. Tools join every profile but `none` and are trimmed per turn by retrieval. New risk `mcp` asks unless allowed, `deny` matches `server.tool`. `xlr mcp ls` (also names `tools`/`allow` entries the server lacks).
-- `xlr discover [--subnet CIDR] [--port] [--save]`: finds xllama consoles on the local network (TCP connect, then `/health` must say `service: xllama`), RFC 1918 and link-local IPv4 ranges of ≤1024 addresses only; by default this machine's network (netmask on Linux), or the /24 around it when the network is larger or its size unknown, with a note, no proxy; `--save` stores the single console found as `base_url`.
-- Web tools (`-t web`, also in `all`): `web_search` through SearXNG or the Brave Search API (`[web] search`), `web_fetch` for public pages only (pinned DNS, redirects re-checked against the address and the permission rules, robots.txt for model-found URLs, 2 MB, text/HTML via the `[web]` extra's trafilatura) returning the BM25-best passages within 1500 characters. New risk `web`: searches ask unless `allow_search`; a fetch runs without asking only for a URL the user typed or a web tool returned, on an `allow_domains` host. `xlr doctor` checks the provider. 12 `web` eval cases and `--variant web`.
-- Tool retrieval eval: 23 `retrieval` cases (it/en/es/fr/de) whose tool is one of 12 MCP-style `extra_tools`, a `retrieval_recall` metric (expected tool among those offered, apart from the model's call) and `--variant extra-tools` (the 12 tools on every case).
-- `language = "system"` (OS locale, opt-in); `config show` prints backend and reply language.
-- xllama `/health` capabilities and `/v1/models` metadata (xllama #572) are used when the server reports them.
-- 12 short-turn irrelevance cases ("ciao", "ok", "grazie"…). On lfm25-8b-a1b (console): 77/79 → 79/79 with the fix below.
+- **Commands:**
+  - every LAN API endpoint (`health`, `model pull`, `embed`, `image`, `train status`/`prefs`);
+  - `xlr doctor`, config profiles, `--json` on read commands, stdin prompts (`-`), stable exit codes;
+  - `xlr discover [--subnet CIDR] [--port] [--save]`:
+    - finds xllama consoles on the local network (TCP connect, then `/health` must say `service: xllama`);
+    - scans RFC 1918 and link-local IPv4 ranges of ≤1024 addresses only. The default is this machine's network (netmask on Linux), or the /24 around it, with a note, when the network is larger or its size unknown. No proxy;
+    - `--save` stores the single console found as `base_url`.
+- **Sessions and context:**
+  - resumable JSONL sessions (`-c`, `--cid`, `--save`, `xlr sessions … resume`; the REPL saves by default);
+  - a client-side context budget;
+  - `/compact`:
+    - the model summarizes older turns, tool results included, and the summary goes at the start of the latest user message, so roles keep alternating;
+    - a transcript too long for `n_ctx` is cut from the oldest side; it refuses only when nothing fits;
+    - `/compact trim` is the mechanical ladder;
+    - the REPL notes once when the history stops fitting `n_ctx`.
+- **Backends and models:**
+  - any OpenAI-compatible backend (`backend = "openai"`, `api_key_env`); xllama is auto-detected, and xllama-only commands say so elsewhere;
+  - a layered `ModelProfile` with per-field sources (override, backend probe, models.dev, xllama catalogue, defaults), shown by `xlr model show`;
+  - `XLR_MODEL`; there is no default model in the code;
+  - xllama `/health` capabilities and `/v1/models` metadata (xllama #572) are used when the server reports them;
+  - reasoning from `reasoning_content`/`reasoning`/`thinking`, and inline `<think>` blocks.
+- **Reply language:** an explicit setting (`language`, `XLR_LANG`, `--lang`, `/lang`, and the opt-in `"system"` for the OS locale), with warnings when the model card does not cover it. `config show` prints the backend and the reply language.
+- **Agent harness:**
+  - `xlr run` and the REPL, with tool profiles (`none`, `read`, `edit`, `shell`, `web`, `all`), a permission engine, `[[hooks]]` and loop guards;
+  - a `<environment_context>` block per request;
+  - `get_current_time` in every profile (the MCP `time` server pattern). Eval on the local lfm25-1.2b: date, time and cwd questions with tools went from 6/18 to 15/18.
+- **Workspace trust:** `xlr trust`, `run --trust`, and a first-run question (always / once / no). Home is never trusted as a whole.
+- **OS sandbox for `run_shell` on Linux** (`[agent] sandbox = "auto"|"bwrap"|"off"`, `sandbox_read = [...]`), with bubblewrap:
+  - only system directories are visible, read-only;
+  - `/tmp`, `/var/tmp`, `/run` and home are empty, so no host sockets are reachable;
+  - writes go only to `--cwd`, where `.git` is read-only and secret stores are masked (symlink targets included);
+  - no network, and a cleared environment;
+  - a cwd containing home, or with more than 50 000 entries to check, is refused. So is a `sandbox_read` path that is home, contains it or is a secret store; secret stores inside read paths are masked;
+  - `xlr doctor` reports the sandbox.
+- **MCP client** (`[mcp]` extra, official SDK):
+  - `[mcp.servers.<name>]` takes `command` (stdio) or `url` (Streamable HTTP, `bearer_token_env` over https only), plus `enabled`, `allow`, `tools`, `env` and `timeout_s`;
+  - tools join every profile but `none` and are trimmed per turn by retrieval;
+  - the new risk `mcp` asks unless allowed, and `deny` matches `server.tool`;
+  - `xlr mcp ls` also names `tools`/`allow` entries the server lacks.
+- **Web tools:**
+  - `web_search` through SearXNG or the Brave Search API (`[web] search`);
+  - `web_fetch` reads public pages only: pinned DNS, redirects re-checked against the address and the permission rules, robots.txt for model-found URLs, 2 MB, text and HTML through the `[web]` extra's trafilatura. It returns the BM25-best passages within 1500 characters;
+  - the new risk `web`: searches ask unless `allow_search`, and a fetch runs without asking only for a URL the user typed or a web tool returned, on an `allow_domains` host;
+  - with a `[web]` table (even a bare header), both tools join `read`, `edit` and `shell`; `web_search` only with a provider. `in_profiles = false` keeps them to `-t web` and `all`, and without `[web]` the default stays offline;
+  - `xlr doctor` checks the provider.
+- **Eval suite v1** (`xlr model eval`, 114 cases, `--save/--compare/--variant/--only`):
+  - categories: single, irrelevance (12 of its cases are short turns such as "ciao", "ok", "grazie"), multiturn, missing_param, environment (content checks, agent and chat modes), retrieval (23 cases whose tool is one of 12 MCP-style `extra_tools`) and web (12);
+  - metrics: `retrieval_recall`, `text_instead_of_call` and `language_match` (the `[eval]` extra);
+  - variants: `extra-tools`, `web`, language and environment placements.
+- **Tests:** live contract tests (`tests/live`, gated by `XLR_LIVE_BASE_URL`). MIT licence.
 
 ### Changed
 
-- With a `[web]` section, `web_search` (when a provider is set) and `web_fetch` join the `read`, `edit` and `shell` profiles, so they are on by default; `[web] in_profiles = false` keeps them to `-t web` and `all`. A bare `[web]` header counts; without `[web]` nothing changes. `--variant web` now offers the web tools in that same order.
-- BM25 tool retrieval indexes parameter names and descriptions too (as Anthropic's tool search does); ties keep profile order.
-
-### Fixed
-
-- `xlr model eval --variant` help described it as a label; it selects a harness variant.
-- Trust prompt in the home directory offers only once/no (it used to accept "always" and silently not save it).
-- Reasoning models got too few tokens on the plain chat path (empty replies); one `reply_budget` rule now covers agent, chat and evals.
-- `xlr model eval --compare` counted content-check failures as passes.
-- Reasoning models could still spend the whole 512-token reply on thinking and answer nothing (lfm25-8b-a1b on the console: 656 prompt tokens, 512 generated inside `<think>`, n_ctx 2048). Their reply budget is now what the fitted prompt leaves in `n_ctx`, on the agent, chat and REPL paths (live: 751 and 767 tokens, answered). An empty reply cut at `max_tokens` now says so instead of printing nothing, an empty answer is stored as `""` instead of `null`, and the agent path passes `reasoning_content` on, so `/thinking on` shows it there too.
-
-
-### Added
-
-- Workspace trust (`xlr trust`, `run --trust`, REPL prompt always/once/no); home is never trusted as a whole.
-- `get_current_time` tool in every profile (MCP `time` server pattern). Eval, local lfm25-1.2b: date/time/cwd questions with tools 6/18 → 15/18.
-- Eval suite v1 + `environment` category (10 cases, content checks, agent and chat modes).
-
-### Changed
-
-- `list_dir` behaves like `ls`: dotfiles only with `all=true`; secret stores are never listed.
-
-
-### Added
-
-- Any OpenAI-compatible backend (`backend = "openai"`, `api_key_env`), xllama auto-detected; xllama-only commands gated.
-- Layered `ModelProfile` with per-field sources (override, backend probe, models.dev, xllama catalogue, defaults); `XLR_MODEL`; no default model in code.
-- Eval suite v1 (57 cases) with `xlr model eval --save/--compare/--variant/--only`.
-- Explicit reply language (`language`, `XLR_LANG`, `--lang`, `/lang`) with model-card coverage warnings.
-- `<environment_context>` block per request; reasoning from `reasoning_content`/`reasoning`/`thinking`.
+- **Breaking:** `xlr` alone opens the REPL. `xlr run` replaces `chat` and `agent` (`-t none` is plain chat; `-o text|json|stream-json`).
+- **Breaking:** commands are grouped: `model ls|show|pull|eval`, `config show|set|use|profile …`, `train status|prefs`, `sessions … resume`.
+- **Breaking:** exit codes are now config/usage errors 2, unreachable 3, busy 4 and truncated stream 5 (they were all 1).
+- The code is split into `api/`, `harness/`, `ui/` and `cli/`.
+- `503 busy` is retried for up to `--wait` seconds before a reply starts.
+- When a profile has more tools than the model's `max_tools`, BM25 retrieval picks the ones each turn offers. It indexes names, descriptions and parameters (as Anthropic's tool search does), and ties keep profile order.
+- `list_dir` behaves like `ls`: dotfiles only with `all=true`, and secret stores are never listed.
+- Tool descriptions say paths are relative, with an example. `read_file` success on lfm25-1.2b went from 0/8 to 4/8 with that change alone.
+- `-t auto` is an alias of `all`, which `/tools auto` in the REPL now accepts too.
 
 ### Removed
 
-- Keyword tool router, stopword language detection, the "claimed action" regex retry, the translated-weekday date line (replaced by the standard mechanisms above).
-
-
-### Changed (breaking)
-
-- `xlr` alone opens the REPL; `xlr run` replaces `chat` and `agent` (`-t none` is plain chat, `-o text|json|stream-json`).
-- Grouped commands: `model ls|show|pull|eval`, `config show|set|use|profile …`, `train status|prefs`, `sessions … resume`.
-- Code split into `api/`, `harness/`, `ui/`, `cli/`.
-
-### Added
-
-- `xlr model eval`: 11 fixed tool-use cases through the real pipeline. On a Series S: lfm25-350m 11/11, lfm25-1.2b-instruct 9/11, lfm25-8b-a1b 11/11, llama32-3b 11/11.
-- Per-request tool selection, explicit reply language, `<think>` handling for reasoning models, retry when a reply claims an action without a tool call.
+- The keyword tool router, stopword language detection, the "claimed action" retry and the translated-weekday date line. Retrieval, the explicit language setting and the environment block replace them.
 
 ### Fixed
 
-- Tool descriptions say paths are relative, with an example (read_file success on lfm25-1.2b: 0/8 → 4/8 alone).
-- Catalogue 404s on `model pull` no longer blame the base URL; ids are matched case-insensitively.
+- **Reasoning models:**
+  - they could spend the whole reply on thinking and answer nothing (lfm25-8b-a1b on the console: 656 prompt tokens, 512 generated inside `<think>`, n_ctx 2048). Their reply budget (`reply_budget`/`request_budget`) is now what the fitted prompt leaves in `n_ctx`, on the agent, chat, REPL and eval paths. Live, the replies used 751 and 767 tokens, and both answered;
+  - an empty reply cut at `max_tokens` now says so;
+  - an empty answer is stored as `""`;
+  - `/thinking on` shows reasoning on the agent path too.
 
+  With this fix, lfm25-8b-a1b on the console went from 77/79 to 79/79 on the suite as it was then.
+- **Errors and hints:**
+  - a 404 from a wrong base URL no longer claims the model is missing;
+  - catalogue 404s on `model pull` no longer blame the base URL, and ids match case-insensitively;
+  - hints name the current commands (`xlr config set`, `xlr model ls`, `xlr model pull`).
+- **Streams:**
+  - a stream that ends without `[DONE]` is reported (exit 5) instead of looking complete;
+  - `finish_reason: length` is reported;
+  - `pull` fails if the stream ends before `success`;
+  - missing tool-call ids are numbered as the server numbers them.
+- **Sessions and the agent loop:**
+  - resumed sessions no longer duplicate a message or lose the system prompt;
+  - a doom-loop stop answers every pending tool call, and only consecutive repeats count;
+  - the agent never runs a tool it stopped offering, and an overflow that cannot shrink is raised at once;
+  - plain-path turns after agent turns send plain history (no tool messages).
+- **CLI:**
+  - stdin is read only for `-` or an empty prompt, so idle stdin never hangs;
+  - `config set` keeps the other keys in the config file;
+  - the trust prompt in the home directory offers only once/no (it used to accept "always" and silently not save it);
+  - `xlr model eval --compare` counted content-check failures as passes;
+  - the `--variant` help lists every variant.
+  - `xlr config set --help` and `config profile add --help` crashed on `[/v1]` (Rich markup); a test now renders every command's help.
 
 ### Security
 
-- `grep` checks every file it visits: no secrets, no symlinks out of cwd.
+- The HTTP client never follows redirects, so a prompt is never re-sent to another host.
+- `grep` checks every file it visits: no secrets, and no symlinks out of cwd.
 - Protected names match case-insensitively and by prefix (`.env.local`, `.envrc`, `.GIT`).
-- xlr's own config and data directories are never written by tools (no self-granted `allow_shell` or hooks).
+- xlr's own config and data directories are never written by tools, so a model cannot grant itself `allow_shell` or hooks.
 - `deny` rules also match the resolved cwd-relative path (`./x`, absolute paths).
 - `allow_shell` never auto-allows arguments with `/`, `~`, `..` or `$`.
-
-### Fixed
-
-- Resumed agent sessions no longer duplicate a message or lose the system prompt.
-- A doom-loop stop answers every pending tool call; the loop counts consecutive repeats only.
-- The agent never runs a tool it stopped offering; an overflow that cannot shrink is raised at once.
-- REPL/`chat -c` after agent turns send plain history (no tool messages) on the plain path.
-- Stdin is read only for `-` or an empty prompt, so idle stdin never hangs.
-- `pull` fails if the stream ends before `success`; missing tool-call ids are numbered like the server.
-
-
-### Added
-
-- Commands for every LAN API endpoint: `health`, `pull`, `embed`, `image`, `prefs`, `train status`.
-- `xlr doctor`, config profiles, `--json` output, stdin prompts, stable exit codes.
-- Resumable sessions (`-c`, `--cid`, `--save`, `xlr sessions`) and a client-side context budget.
-- Agent harness (`xlr agent`, `xlr repl` agent mode): tool profiles, permission engine, hooks, loop guards.
-- Live contract tests (`tests/live`, gated by `XLR_LIVE_BASE_URL`). MIT licence.
-
-### Fixed
-
-- A 404 from a wrong base URL no longer claims the model is missing.
-- A stream that ends without `[DONE]` is reported (exit 5) instead of looking complete.
-- `finish_reason: length` is reported.
-- `xlr config --set` keeps the other keys in the config file.
-- The HTTP client no longer follows redirects, so a prompt is never re-sent to another host.
-
-### Changed
-
-- `503 busy` is retried for up to `--wait` seconds before a reply starts.
-- Exit codes: config errors 2, unreachable 3, busy 4 (were all 1).
 
 ## [0.1.0] scaffold
 

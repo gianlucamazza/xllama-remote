@@ -7,6 +7,7 @@
 - [ ] `uv run pytest`
 - [ ] `uv run ruff check .` and `uv run ruff format --check .`
 - [ ] `uv run mypy src`
+- [ ] `CHANGELOG.md` `[Unreleased]` and the docs (README, ARCHITECTURE, SECURITY, ROADMAP) updated where the change shows
 
 ## Notes
 

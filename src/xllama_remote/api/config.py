@@ -68,7 +68,7 @@ Source = Literal["flag", "env", "profile", "file"]
 MISSING_BASE_URL = (
     "No LAN API base URL is set. Pass --base-url, set the XLR_BASE_URL "
     "environment variable, or save one with: "
-    "xlr config --set http://<console-ip>:11434/v1"
+    "xlr config set http://<console-ip>:11434/v1 (or find it: xlr discover --save)"
 )
 
 

@@ -130,7 +130,9 @@ def run(
         active = next((m.id for m in models if m.active), None)
         if not models:
             checks.append(
-                Check("models", False, "no servable models", "Download one: xlr pull lfm25-350m")
+                Check(
+                    "models", False, "no servable models", "Download one: xlr model pull lfm25-350m"
+                )
             )
             return checks
         checks.append(Check("models", True, f"{len(models)} listed, active: {active or 'none'}"))

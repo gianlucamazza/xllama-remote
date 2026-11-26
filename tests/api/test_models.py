@@ -1,4 +1,4 @@
-"""`xlr models` lists GET /v1/models and highlights the `active` entry."""
+"""`xlr model ls` lists GET /v1/models and highlights the `active` entry."""
 
 from __future__ import annotations
 

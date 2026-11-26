@@ -1,20 +1,10 @@
 # xllama-remote (`xlr`)
 
-Model-agnostic command-line client and agent harness for [xllama](https://github.com/gianlucamazza/xllama): local LLM inference on Xbox Series X|S. `xlr` talks to the console's OpenAI-compatible LAN API from a laptop, phone, or script. It does not run models itself. When the model proposes tool calls, `xlr` can run them on your PC, only with your permission. Independent project, not affiliated with or endorsed by Microsoft.
+Command-line client and agent harness for [xllama](https://github.com/gianlucamazza/xllama) (local LLM inference on Xbox Series X|S) and any OpenAI-compatible server. Use the console from a laptop, phone or script on a trusted network: generation stays on the backend, and when the model proposes tool calls, `xlr` runs them on your PC only with your permission. It follows the xllama LAN API contract and stays safe by default: no baked-in console address, and no fake authentication (the API has none). Why it exists: [`docs/MISSION.md`](docs/MISSION.md).
 
-This repository is **private** and **early**. The CLI is named `xlr` on purpose. Do not confuse it with `xllama-cli`, which is the host-inference binary in the xllama repo.
+**Status:** private, early (v0.2). Every LAN API endpoint has a command, plus sessions, a REPL and an agent harness; CI runs against a mocked API, `tests/live` against a real console. The CLI is named `xlr` on purpose: `xllama-cli` is the host-inference binary in the xllama repo.
 
-Maintained by Gianluca Mazza, Independent AI consultant.
-
-**License: MIT** ([`LICENSE`](LICENSE))
-
-## Mission
-
-Use xllama on the console from other devices on a trusted network, without copying inference code into this client. `xlr` is a thin HTTP front-end: it follows the xllama LAN API contract, stays safe by default (no baked-in console address, no authentication because the API has none), and leaves generation on the Xbox.
-
-## Status
-
-Private, early (v0.2). Every LAN API endpoint has a command, plus sessions, a REPL and an agent harness. CI runs against a mocked API; `tests/live` runs against a real console. Next steps are in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+Independent project, not affiliated with or endorsed by Microsoft. Maintained by Gianluca Mazza, Independent AI consultant. **License: MIT** ([`LICENSE`](LICENSE)).
 
 ## Install
 
@@ -30,6 +20,8 @@ uv tool install 'xllama-remote[mcp] @ git+https://github.com/gianlucamazza/xllam
 uv tool install 'xllama-remote[web] @ git+https://github.com/gianlucamazza/xllama-remote.git'
 ```
 
+Extras: `mcp` (MCP client), `web` (page extraction for `web_fetch`), `eval` (lingua, for the eval's `language_match`).
+
 With [pipx](https://pipx.pypa.io/):
 
 ```bash
@@ -39,7 +31,7 @@ pipx install git+https://github.com/gianlucamazza/xllama-remote.git
 From a clone, for development:
 
 ```bash
-uv sync
+uv sync --group dev --all-extras
 uv run xlr --help
 ```
 
@@ -58,7 +50,44 @@ xlr model ls
 xlr model eval                   # how well the active model uses tools
 ```
 
-## Config
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `xlr` | REPL (sessions are saved unless `--no-save`). `/help`, `/model`, `/tools`, `/lang`, `/thinking on`, `/compact` (the model summarizes older turns; `/compact trim` just drops them), `/clear`, `/exit` (or `/quit`) |
+| `xlr run TASK…` | One task; `-` inserts stdin. Saved only with `--save`; `-c` / `--cid ID` continue a session |
+| `xlr sessions ls\|show\|rm\|resume` | Saved conversations (JSONL in the platform data dir) |
+| `xlr model ls\|show\|pull\|eval` | Backend models; `show` = every resolved field with its source; `eval` = tool-use suite (114 cases) |
+| `xlr embed` · `xlr image` | `/v1/embeddings` · SD-Turbo `/v1/images/generations` |
+| `xlr train status\|prefs` | On-device training snapshot · preference samples (`prefs LABEL --user … --assistant … [--preferred …]`) |
+| `xlr config show\|set\|use\|profile add\|rm\|ls` | Console address and named profiles |
+| `xlr doctor` · `xlr health` | Step-by-step reachability check · liveness |
+| `xlr discover [--subnet CIDR] [--port] [--save]` | Find consoles on this network (`/health` on port 11434; private ranges ≤1024 addresses, by default this network or the /24 around you if it is larger; opt-in) |
+| `xlr trust [PATH]` | Allow tools in a folder (and its subfolders) without asking |
+| `xlr mcp ls` | Configured MCP servers and their tools |
+
+### Global options and exit codes
+
+`--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) while the console is busy, `--no-retry`. Read commands take `--json`. Exit codes: `0` ok, `1` error (also: `run` stopped before an answer, `doctor` failed, `discover` found nothing), `2` usage, `3` unreachable, `4` busy, `5` stream cut off.
+
+### Options of `xlr` (REPL) and `xlr run`
+
+| Option | |
+| --- | --- |
+| `-t/--tools PROFILE` | `none` (plain chat), `read` (default), `edit`, `shell`, `web`, `all`; `auto` = `all` |
+| `-m/--model ID` · `--cwd DIR` | Model; folder the tools are confined to (default: current) |
+| `--accept-edits` · `--yolo` (run) | Writes in `--cwd` without asking · everything but `deny` and protected paths |
+| `--trust` (run) | Tools in `--cwd` for this run without the trust question |
+| `-c/--continue` · `--no-save` (REPL) | Continue the last session (`run` also takes `--cid ID`) · don't keep this one |
+| `--max-steps N` · `--max-tokens N` (run) | Tool rounds (default 8) · reply tokens (default 512; reasoning models get what the prompt leaves) |
+| `--lang CODE` · `--temperature T` · `--system TEXT` (run) | Reply language · sampling · system message (`-t none`) |
+| `-o text\|json\|stream-json` · `--stream/--no-stream` (run) | Output format · token streaming (`-t none`) |
+
+### Environment variables
+
+`XLR_BASE_URL`, `XLR_PROFILE`, `XLR_MODEL`, `XLR_BACKEND` (`xllama`/`openai`/`auto`), `XLR_API_KEY`, `XLR_LANG`, `XLR_WAIT`, `XLR_OFFLINE=1` (no models.dev), `XLR_TRUST=1` (treat the folder as trusted, for scripts and CI).
+
+## Configuration
 
 Resolution order: `--base-url` → `XLR_BASE_URL` → profile (`--profile`/`-p` → `XLR_PROFILE` → `default_profile`) → top-level `base_url` in `config.toml` (platformdirs; on Linux `~/.config/xlr/config.toml`). There is **no** default console address and **no** default model in the code.
 
@@ -70,6 +99,7 @@ language = "it"                      # always reply in Italian; unset = the mode
 [profiles.xbox]                      # xllama on the console (backend auto-detected via /health)
 base_url = "http://<console-ip>:11434/v1"
 model = "lfm25-8b-a1b"
+# language = "en"                    # per profile; backend and api_key_env also work top-level
 
 [profiles.local]                     # any OpenAI-compatible server: Ollama, llama.cpp, LM Studio, vLLM…
 base_url = "http://localhost:11434/v1"
@@ -84,12 +114,20 @@ model = "meta-llama/llama-3.1-8b-instruct"
 [models."meta-llama/llama-3.1-8b-instruct"]   # optional per-model overrides
 n_ctx = 16384
 max_tools = 6
+# tools = true, reasoning = false, languages = ["en", "it"], temperature = 0.2,
+# system_prompt = "...", keep_reasoning = false (true: send reasoning back, e.g. DeepSeek)
+
+[models]
+database = true                      # false: never fetch models.dev
 
 [agent]
 allow_shell = ["git status", "git diff*", "git log*"]  # no ; | & > $ .. ~ or /abs args
 sandbox = "auto"                     # run_shell in bubblewrap when it works (Linux); "bwrap" requires it, "off"
 sandbox_read = ["~/.local/share/uv"] # extra read-only toolchain paths (not home, not a secret store)
 deny = ["*rm -rf*", "write_file:*.lock"]
+
+[trust]
+dirs = ["~/Work/my-project"]         # folders where tools run without the first-run question (xlr trust)
 
 [[hooks]]
 event = "pre_tool"                   # or "post_tool"; JSON payload on stdin; exit 2 blocks
@@ -101,6 +139,17 @@ What xlr knows about a model (context size, tool support, reasoning, languages, 
 
 xllama-only commands (`model pull`, `image`, `train`) say so on other backends.
 
+## Tools and permissions
+
+The model runs on the backend; tools run here.
+
+- **Trust:** tools act only in folders you trust. The first run in a folder asks (always / once / no), `xlr trust [PATH]` trusts it ahead of time, `run --trust` for one run; your home directory is never trusted as a whole.
+- **Profiles:** each request offers the chosen profile (`read` by default: `list_dir`, `read_file`, `grep`, `get_current_time`, plus `web_search`/`web_fetch` once `[web]` is configured) with `tool_choice: auto`. Larger sets (`all`, MCP) are trimmed per request with BM25 retrieval to the model's `max_tools`.
+- **Context:** every request carries a fresh `<environment_context>` (cwd, git, ISO date with timezone, OS), never stored in the session.
+- **Reasoning:** taken from the API's `reasoning_content` when the server provides it (`/thinking on` shows it). A reasoning model's reply may use whatever the prompt leaves in `n_ctx`, because its thinking counts against the same budget as the answer.
+- **Permissions:** reads inside `--cwd` run freely; writes and shell commands ask on a terminal and are **refused** without one. On Linux an allowed command runs in a bubblewrap sandbox (system directories read-only, no home, no host sockets, no network, writes only in `--cwd`; `xlr doctor` shows it).
+- **Protected paths:** `.git`, `.xlr` and `.direnv` are never written; secret stores (`.ssh`, `.aws`, `.gnupg`, `.env*`, `.netrc`) are never read or written, and neither are xlr's own config and data directories, in every mode.
+
 ### MCP servers
 
 Tools from [MCP](https://modelcontextprotocol.io) servers join the built-in ones (install with `[mcp]`). They are off by default and each server runs only with `enabled = true`:
@@ -108,14 +157,15 @@ Tools from [MCP](https://modelcontextprotocol.io) servers join the built-in ones
 ```toml
 [mcp.servers.time]
 command = ["uvx", "mcp-server-time"]        # stdio, started and stopped by xlr
+env = []                                    # stdio only: variables passed to the server
 enabled = true
 allow = ["get_current_time"]                # these run without asking; the rest ask
+timeout_s = 30                              # per call
 
 [mcp.servers.github]
 url = "https://api.githubcopilot.com/mcp/"  # Streamable HTTP
 bearer_token_env = "GITHUB_TOKEN"           # the token stays in the environment; https only
 tools = ["search_issues"]                   # register only these
-env = []                                    # stdio only: variables passed to the server
 enabled = true
 ```
 
@@ -128,42 +178,23 @@ Once your config has a `[web]` table (even an empty one), `web_search` and `web_
 ```toml
 [web]
 search = "searxng"                         # or "brave"; omit it for web_fetch only
-searxng_url = "http://192.168.1.10:8888"   # your instance, with json in search.formats
+searxng_url = "http://<searxng-host>:8888"  # your instance, with json in search.formats
 # brave_api_key_env = "BRAVE_API_KEY"      # Brave Search API; the key stays in the environment
 allow_search = false                       # true: searches run without asking
 allow_domains = ["docs.python.org", "*.wikipedia.org"]  # fetched without asking
+max_bytes = 2000000                        # largest page read
 # in_profiles = false                     # web tools only with -t web / all
 ```
 
 - `web_search` asks before each query (it leaves your machine) unless `allow_search`.
-- `web_fetch` runs without asking only for a URL that is in the conversation (you typed it, or `web_search`/`web_fetch` returned it) on an `allow_domains` host; anything else asks and says when the URL is new. It reaches public internet addresses only (never this machine, the console or your LAN), follows redirects itself (a redirect to another host outside `allow_domains` asks), reads text and HTML up to `max_bytes` (2 MB), and honours robots.txt for URLs the model found.
-- A page comes back as the passages that best match the call's `query` (BM25), within the 1500-character tool result, not as a model summary.
-- On LFM2.5-1.2B two more tools made no measurable difference: two runs each gave 79–85/114 without them and 81–83/114 with them (`--variant web`, same order as the default profile), within run-to-run noise. `in_profiles = false` is there if you want the default offline.
+- `web_fetch` runs without asking only for a URL that is in the conversation (you typed it, or `web_search`/`web_fetch` returned it) on an `allow_domains` host; anything else asks and says when the URL is new. It reaches public internet addresses only (never this machine, the console or your LAN). Details in [`SECURITY.md`](SECURITY.md).
+- A page comes back as the passages that best match the call's `query`, within the 1500-character tool result, not as a model summary.
+- On LFM2.5-1.2B the two extra tools made no measurable difference to the eval ([`docs/ROADMAP.md`](docs/ROADMAP.md)).
 - Pages that need JavaScript or a login: use an MCP browser server (for example Playwright's) through `[mcp.servers]`.
 
-## Commands
+## Measuring a model
 
-| Command | What it does |
-| --- | --- |
-| `xlr` | REPL. `/help`, `/model`, `/tools`, `/thinking on`, `/compact` (the model summarizes older turns; `/compact trim` just drops them), `/clear`, `/exit` |
-| `xlr run TASK…` | One task. `-t none` plain chat · `read` (default) · `edit` · `shell` · `web` · `all` · `auto`; `-o text\|json\|stream-json`; `-c`, `--cid`, `--save`; `-` inserts stdin |
-| `xlr sessions ls\|show\|rm\|resume` | Saved conversations (JSONL in the platform data dir) |
-| `xlr model ls\|show\|pull\|eval` | Console models; `show` = catalogue facts; `eval` = tool-use suite (114 cases, `--variant web` adds the web tools) |
-| `xlr embed` · `xlr image` | `/v1/embeddings` · SD-Turbo `/v1/images/generations` |
-| `xlr train status\|prefs` | On-device training snapshot · preference samples |
-| `xlr config show\|set\|use\|profile add\|rm\|ls` | Console address and named profiles |
-| `xlr doctor` · `xlr health` | Step-by-step reachability check · liveness |
-| `xlr discover [--subnet CIDR] [--save]` | Find consoles on this network (`/health` on port 11434; private ranges ≤1024 addresses, by default this network or the /24 around you if it is larger; opt-in) |
-| `xlr trust [PATH]` | Allow tools in a folder (and its subfolders) without asking |
-| `xlr mcp ls` | Configured MCP servers and their tools |
-
-Global: `--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) while the console is busy, `--no-retry`. Exit codes: `2` usage, `3` unreachable, `4` busy, `5` stream cut off.
-
-## Agent harness
-
-The model runs on the backend; tools run here. Tools act only in folders you trust: the first run in a folder asks (always / once / no), `xlr trust [PATH]` trusts it ahead of time, `run --trust` for one run; your home directory is never trusted as a whole. Each request offers the chosen tool profile (`read` by default: `list_dir`, `read_file`, `grep`, `get_current_time`, plus `web_search`/`web_fetch` once `[web]` is configured) with `tool_choice: auto`; larger sets (e.g. MCP) are trimmed per request with BM25 retrieval to the model's `max_tools`. Every request carries a fresh `<environment_context>` (cwd, git, ISO date with timezone, OS), never stored in the session. Reasoning comes from the API's `reasoning_content` when the server provides it (`/thinking on` shows it); a reasoning model's reply may use whatever the prompt leaves in `n_ctx`, because its thinking counts against the same budget as the answer. Reads inside `--cwd` run freely; writes and shell commands ask on a terminal and are **refused** without one; on Linux an allowed command runs in a bubblewrap sandbox (system directories read-only, no home, no host sockets, no network, writes only in `--cwd`; `xlr doctor` shows it); `.git`, `.ssh`, `.env*` and xlr's own config are refused in every mode.
-
-Measure a model before relying on it: `xlr model eval [ID] --save`, then `--compare <report>` after a change. `--variant extra-tools` adds 12 MCP-style tools to every case; `retrieval_recall` says how often BM25 kept the tool the case needs. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
+Before relying on a model, measure it: `xlr model eval [ID] --save`, then `--compare <report>` after a change. `--variant` changes the harness (`extra-tools` adds 12 MCP-style tools to every case, `web` the web tools; `xlr model eval --help` lists all), `--only CATEGORY` runs one category; `retrieval_recall` says how often BM25 kept the tool the case needs. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#agent-loop).
 
 ## Security
 
@@ -178,6 +209,8 @@ See [`SECURITY.md`](SECURITY.md).
 - [`docs/MISSION.md`](docs/MISSION.md) — why this client exists
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — components, data flow, compatibility
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — what is done and what is next
+- [`SECURITY.md`](SECURITY.md) — threat model, what each tool can reach
+- [`CHANGELOG.md`](CHANGELOG.md) — changes per release
 - [`CONTRIBUTING.md`](CONTRIBUTING.md) — development setup
 
 The LAN API contract lives in [xllama `docs/api-endpoint.md`](https://github.com/gianlucamazza/xllama/blob/main/docs/api-endpoint.md).

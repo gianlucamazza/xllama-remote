@@ -75,7 +75,9 @@ def show(ctx: typer.Context, as_json: JsonOpt = False) -> None:
 
 
 @config_app.command("set")
-def set_url(url: Annotated[str, typer.Argument(help="http://<console-ip>:11434[/v1]")]) -> None:
+def set_url(
+    url: Annotated[str, typer.Argument(help="http://<console-ip>:11434, /v1 optional")],
+) -> None:
     """Save the top-level base URL (used when no profile is selected)."""
     try:
         path = cfgmod.write_base_url(url)
@@ -98,7 +100,7 @@ def use(name: str) -> None:
 @profile_app.command("add")
 def profile_add(
     name: str,
-    url: Annotated[str, typer.Argument(help="http://<console-ip>:11434[/v1]")],
+    url: Annotated[str, typer.Argument(help="http://<console-ip>:11434, /v1 optional")],
     model: Annotated[str | None, typer.Option("--model", "-m", help="Default model.")] = None,
     default: Annotated[bool, typer.Option("--default", help="Make it the default.")] = False,
 ) -> None:

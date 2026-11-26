@@ -251,3 +251,10 @@ def test_make_agent_offers_web_when_configured(isolated_config: Path, tmp_path: 
     )
     assert not names("read") & {"web_search", "web_fetch"}
     assert {"web_search", "web_fetch"} <= names("web")
+
+
+def test_auto_is_an_alias_of_all() -> None:
+    from xllama_remote.harness.tools.registry import known_profile
+
+    assert [t.name for t in get_tools("auto")] == [t.name for t in get_tools("all")]
+    assert known_profile("auto") and known_profile("read") and not known_profile("nope")
