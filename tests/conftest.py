@@ -1,4 +1,4 @@
-"""Shared fixtures. Uses `.invalid` hosts only — never a real console address."""
+"""Shared fixtures. Console addresses are `.invalid` hosts — never a real console."""
 
 from __future__ import annotations
 

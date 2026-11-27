@@ -2,7 +2,7 @@
 
 Command-line client and agent harness for [xllama](https://github.com/gianlucamazza/xllama) (local LLM inference on Xbox Series X|S) and any OpenAI-compatible server. Use the console from a laptop, phone or script on a trusted network: generation stays on the backend, and when the model proposes tool calls, `xlr` runs them on your PC only with your permission. It follows the xllama LAN API contract and stays safe by default: no baked-in console address, and no fake authentication (the API has none). Why it exists: [`docs/MISSION.md`](docs/MISSION.md).
 
-**Status:** private, early (v0.2). Every LAN API endpoint has a command, plus sessions, a REPL and an agent harness; CI runs against a mocked API, `tests/live` against a real console. The CLI is named `xlr` on purpose: `xllama-cli` is the host-inference binary in the xllama repo.
+**Status:** private, early (v0.2). Every LAN API endpoint has a command, plus sessions, a REPL and an agent harness; CI runs against a mocked API and, end to end, against a fake xllama (`tests/fakes`, `tests/e2e`); `tests/live` against a real console. The CLI is named `xlr` on purpose: `xllama-cli` is the host-inference binary in the xllama repo.
 
 Independent project, not affiliated with or endorsed by Microsoft. Maintained by Gianluca Mazza, Independent AI consultant. **License: MIT** ([`LICENSE`](LICENSE)).
 

@@ -1,0 +1,262 @@
+# SPDX-License-Identifier: MIT
+"""End to end without a console: real ``xlr`` processes and a real daemon
+against the fake xllama (``tests/fakes/xllama.py``).
+
+These are the live checks of the daemon series (#39–#47), automated: every
+piece talks over real sockets, as on a PC with a console on the LAN. The
+processes get an environment of their own (no proxies, no real config or
+cache, the default busy retry), so the developer's machine cannot change
+the result.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from tests.fakes.xllama import FakeXllama
+
+pytest.importorskip("starlette", reason="the [daemon] extra")
+pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX processes and signals")
+
+KEEPALIVE_S = 0.5  # the console's is 5 s; short here, same behaviour
+PASSED = ("PATH", "HOME", "PYTHONPATH", "VIRTUAL_ENV", "SYSTEMROOT")
+
+
+class Env:
+    """XDG dirs of their own, the fake console, and a way to run ``xlr``."""
+
+    def __init__(self, root: Path, fake: FakeXllama) -> None:
+        self.root, self.fake = root, fake
+        self.work = root / "work"
+        self.work.mkdir()
+        (root / "run").mkdir(mode=0o700)
+        self.vars = {name: os.environ[name] for name in PASSED if name in os.environ}
+        self.vars.update(
+            XDG_CONFIG_HOME=str(root / "cfg"),
+            XDG_RUNTIME_DIR=str(root / "run"),
+            XDG_DATA_HOME=str(root / "data"),
+            XDG_CACHE_HOME=str(root / "cache"),
+            XLR_BASE_URL=fake.url,
+            XLR_OFFLINE="1",
+            XLR_WAIT="15",  # the busy retry on, as by default (30 s)
+            NO_PROXY="127.0.0.1,localhost",
+            NO_COLOR="1",
+            LANG="C.UTF-8",
+            TZ="UTC",
+        )
+
+    def xlr(
+        self, *args: str, stdin: str = "", timeout: float = 60
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "xllama_remote", *args],
+            input=stdin,
+            capture_output=True,
+            text=True,
+            env=self.vars,
+            cwd=self.work,
+            timeout=timeout,
+            check=False,
+        )
+
+
+@pytest.fixture
+def env(tmp_path: Path) -> Iterator[Env]:
+    with FakeXllama(keepalive_s=KEEPALIVE_S) as fake:
+        yield Env(tmp_path, fake)
+
+
+class Daemon:
+    def __init__(self, env: Env) -> None:
+        self.env = env
+        self.log = env.root / "daemon.log"
+        self.proc = subprocess.Popen(
+            [sys.executable, "-m", "xllama_remote", "daemon", "start", "--port", "0"],
+            env=env.vars,
+            cwd=env.work,
+            stdout=subprocess.DEVNULL,
+            stderr=self.log.open("w"),
+        )
+        try:
+            state = env.root / "run" / "xlr" / "daemon.json"
+            deadline = time.monotonic() + 30
+            while not state.exists():
+                if self.proc.poll() is not None:
+                    raise RuntimeError("the daemon exited: " + self.log.read_text())
+                if time.monotonic() > deadline:
+                    raise TimeoutError("the daemon did not start: " + self.log.read_text())
+                time.sleep(0.05)
+            self.state = json.loads(state.read_text())
+            token = (env.root / "cfg" / "xlr" / "daemon-token").read_text().strip()
+        except BaseException:
+            self.kill()
+            raise
+        self.http = httpx.Client(
+            base_url=f"http://127.0.0.1:{self.state['port']}",
+            headers={"authorization": f"Bearer {token}", "x-xlr-client": "e2e"},
+            timeout=httpx.Timeout(30),  # a stream silent for 30 s is a failure
+            trust_env=False,
+        )
+
+    def events(
+        self, sid: str, on: Callable[[dict[str, Any]], None] | None = None
+    ) -> list[dict[str, Any]]:
+        out = []
+        with self.http.stream("GET", f"/v1/sessions/{sid}/events") as reply:
+            for line in reply.iter_lines():
+                if line.startswith("data: "):
+                    event = json.loads(line[6:])
+                    out.append(event)
+                    if on is not None:
+                        on(event)
+        return out
+
+    def kill(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait(10)
+
+    def stop(self) -> int:
+        if hasattr(self, "http"):
+            self.http.close()
+        if self.proc.poll() is None:
+            self.proc.send_signal(signal.SIGTERM)
+            try:
+                self.proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                self.kill()
+        return self.proc.returncode
+
+
+@pytest.fixture
+def daemon(env: Env) -> Iterator[Daemon]:
+    assert env.xlr("trust", str(env.work)).returncode == 0
+    running = Daemon(env)
+    try:
+        yield running
+    finally:
+        running.stop()
+
+
+def test_in_process_chat_and_tools_without_a_daemon(env: Env) -> None:
+    chat = env.xlr("run", "-t", "none", "ciao console")
+    assert chat.returncode == 0, chat.stderr
+    assert "ok: ciao console" in chat.stdout
+    (env.work / "notes.txt").write_text("il numero è 42\n")
+    tools = env.xlr("run", "--trust", "[read notes.txt]")
+    assert tools.returncode == 0, tools.stderr
+    assert "done:" in tools.stdout and "42" in tools.stdout
+
+
+def test_xlr_run_goes_through_the_daemon_and_cleans_up(env: Env, daemon: Daemon) -> None:
+    (env.work / "notes.txt").write_text("il numero è 42\n")
+    result = env.xlr("run", "-t", "read", "-o", "json", "[read notes.txt]")
+    assert result.returncode == 0, result.stderr
+    out = json.loads(result.stdout)
+    assert "42" in out["final"] and out["session"] is None
+    assert daemon.http.get("/v1/sessions").json()["sessions"] == []  # temporary, deleted
+
+
+def test_without_a_terminal_a_write_is_denied_with_that_reason(env: Env, daemon: Daemon) -> None:
+    result = env.xlr("run", "-t", "edit", "-o", "json", "[write x.txt]")
+    assert result.returncode == 0, result.stderr
+    tool = [m for m in json.loads(result.stdout)["messages"] if m["role"] == "tool"][0]
+    assert "no interactive terminal" in tool["content"]
+    assert not (env.work / "x.txt").exists()
+
+
+def test_the_repl_attaches_and_saves_through_the_daemon(env: Env, daemon: Daemon) -> None:
+    result = env.xlr("--plain-repl", "-t", "none", stdin="ciao repl\n/status\n/exit\n")
+    assert result.returncode == 0, result.stderr
+    assert "attached to the local daemon" in result.stderr
+    assert "ok: ciao repl" in result.stdout
+    [info] = daemon.http.get("/v1/sessions").json()["sessions"]
+    assert info["messages"] == 3
+    assert info["id"] in env.xlr("sessions", "ls").stdout
+    # Closed when the REPL ended, so --no-daemon may use it again.
+    again = env.xlr("sessions", "resume", info["id"], "--no-daemon", "-t", "none", "--plain-repl")
+    assert again.returncode == 0, again.stderr
+
+
+def test_an_approval_over_the_api_runs_the_tool(env: Env, daemon: Daemon) -> None:
+    sid = daemon.http.post("/v1/sessions", json={"tools": "edit", "cwd": str(env.work)}).json()[
+        "id"
+    ]
+    daemon.http.post(f"/v1/sessions/{sid}/messages", json={"content": "[write y.txt]"})
+
+    def answer(event: dict[str, Any]) -> None:
+        if event["type"] == "approval":
+            daemon.http.post(
+                f"/v1/sessions/{sid}/approvals/{event['approval']}", json={"allow": True}
+            )
+
+    kinds = [e["type"] for e in daemon.events(sid, answer)]
+    assert kinds[-1] == "done" and "tool_result" in kinds
+    assert (env.work / "y.txt").read_text() == "hi"
+
+
+def test_one_console_request_at_a_time_and_cancel_frees_the_console(
+    env: Env, daemon: Daemon
+) -> None:
+    one = daemon.http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    two = daemon.http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    daemon.http.post(f"/v1/sessions/{one}/messages", json={"content": "[slow] lungo"})
+    seen: list[dict[str, Any]] = []
+    texted = threading.Event()
+
+    def collect(event: dict[str, Any]) -> None:
+        seen.append(event)
+        if event["type"] == "text":
+            texted.set()
+
+    reader = threading.Thread(target=daemon.events, args=(one, collect))
+    reader.start()
+    assert texted.wait(15), seen  # the console is now in the middle of a reply
+    busy = daemon.http.post(f"/v1/sessions/{two}/messages", json={"content": "x"})
+    assert busy.status_code == 503 and busy.json()["error"]["busy_session"] == one
+    start = time.monotonic()
+    assert daemon.http.post(f"/v1/sessions/{one}/cancel").status_code == 202
+    reader.join(15)
+    # Cancel lands at the next line from the console: within a keepalive.
+    assert seen[-1]["type"] == "cancelled"
+    assert time.monotonic() - start < KEEPALIVE_S * 4
+    # The daemon's gate is free at once; the console notices the client left
+    # at its next write. A turn sent now may meet its 503 and retries it.
+    ok = daemon.http.post(f"/v1/sessions/{two}/messages", json={"content": "dopo"})
+    assert ok.status_code == 202
+    assert daemon.events(two)[-1]["final"] == "ok: dopo"
+    assert env.fake.peak == 1 and env.fake.disconnects == 1
+
+
+def test_reasoning_length_and_prefix_reuse_reach_the_client(env: Env, daemon: Daemon) -> None:
+    sid = daemon.http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    daemon.http.post(f"/v1/sessions/{sid}/messages", json={"content": "[think] ciao"})
+    events = daemon.events(sid)
+    assert any(e["type"] == "reasoning" for e in events)
+    first = events[-1]
+    assert first["final"] == "ok: ciao" and first["usage"]["reasoning_tokens"] > 0
+    daemon.http.post(f"/v1/sessions/{sid}/messages", json={"content": "[length]"})
+    second = daemon.events(sid)[-1]
+    assert second["final"] == "" and second["finish_reason"] == "length"
+    # Append-only history: the whole first request, and its reply, are reused.
+    assert second["usage"]["cached_tokens"] >= first["usage"]["prompt_tokens"]
+
+
+def test_the_web_page_is_served_and_the_daemon_stops_cleanly(env: Env, daemon: Daemon) -> None:
+    page = httpx.get(f"http://127.0.0.1:{daemon.state['port']}/", trust_env=False)
+    assert page.status_code == 200 and "app.js" in page.text
+    assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    assert daemon.stop() == 0
+    assert not (env.root / "run" / "xlr" / "daemon.json").exists()
