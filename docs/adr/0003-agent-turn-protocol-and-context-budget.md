@@ -23,7 +23,10 @@ Three causes are in this client:
    - So when the prompt leaves less than 512, the request asks for more than fits.
 3. **A reply cut off at `length` ends the run as `done`.** A warning is emitted (`empty_reply_note`), and the REPL and the web client show it. But `stopped` is `"done"` with an empty answer, `xlr run` exits 0, and the daemon records the turn as answered.
 
-The other causes belong to the server and are tracked there: xllama #655 (Qwen3 thinking on the tool path), #649 (a measured n_ctx above 2048 for the 8B) and #648 (per-request reasoning control). They change the numbers, not this design. The 1.2B's failures are its capability. This ADR does not address them; a harness that drives the steps itself would be a separate ADR, and only if the `task` suite still calls for it after this one.
+The other causes belong to the server and are tracked there:
+- xllama #655: Qwen3 thinking on the tool path;
+- #649: a measured n_ctx above 2048 for the 8B. On a Series S (IQ3_S), the peak working set is 3508 MB at 2048, 3593 MB at 4096 with a 3840-token prompt and 3647 MB at 8192 with 7809 tokens, against a 4864 MB heap. Prefill runs at about 60 tok/s, so a full 7800-token prompt takes about 2 minutes. The catalogue moves to 8192 in xllama;
+- #648: per-request reasoning control. They change the numbers, not this design. The 1.2B's failures are its capability. This ADR does not address them; a harness that drives the steps itself would be a separate ADR, and only if the `task` suite still calls for it after this one.
 
 ## Options
 
@@ -102,9 +105,10 @@ The other causes belong to the server and are tracked there: xllama #655 (Qwen3 
 ## Consequences
 
 - **Order of the work:**
-  1. a PR that puts the per-request trace in eval rows (after #77 and #78);
-  2. budget and outcomes (points 9–10), which change no successful run;
-  3. the protocol (points 1–8), behind the variants first, then the default chosen in a final commit of that PR with the numbers here.
+  1. budget and outcomes (points 9–10), which change no successful run;
+  2. the protocol (points 1–8), behind the variants first, then the default chosen in a final commit of that PR with the numbers here.
+
+  The per-request trace in eval rows (`empty_steps`) shipped with #78.
 - **Tests:**
   - the fake xllama (`tests/fakes/xllama.py`) learns `required` (a marker answers with a `finish` call) and per-model `capabilities.tools`;
   - unit and e2e tests cover `finish`, `ask_user`, a control call beside others, invalid arguments, `invalid_reply`, `truncated` and `ContextBudgetError`, in-process, through the daemon and with `-o json`;
