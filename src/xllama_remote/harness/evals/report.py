@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from xllama_remote.harness.evals import stats
-from xllama_remote.harness.evals.checks import CHECKS, passed
+from xllama_remote.harness.evals.checks import CHECKS, TASK_CHECKS, passed
 
 
 @dataclass
@@ -52,6 +52,12 @@ class CaseResult:
     # The last request's finish_reason: with an empty reply, "length" means the
     # budget ran out (inside the reasoning when reasoning_tokens is all of it).
     finish_reason: str | None = None
+    # mode "task": how the run ended, its steps, whether the verify commands
+    # passed (None: the case has none) and the paths it added, changed or deleted.
+    stopped: str | None = None
+    steps: int | None = None
+    verified: bool | None = None
+    changed: list[str] = field(default_factory=list)
 
     @property
     def empty(self) -> bool:
@@ -83,6 +89,10 @@ def _tokens(results: list[CaseResult], part: str, whole: str, missing: str) -> s
     return f"{sum(getattr(r, part) or 0 for r in rows)}/{sum(getattr(r, whole) or 0 for r in rows)}"
 
 
+def _median(values: list[int]) -> int | str:
+    return sorted(values)[len(values) // 2] if values else "n/a"
+
+
 def _language(results: list[CaseResult]) -> str:
     judged = [r for r in results if r.lang_ok is not None]
     if not judged:
@@ -110,8 +120,9 @@ METRICS: dict[str, Callable[[list[CaseResult]], Any]] = {
     ),
     "language_match": _language,
     "median_seconds": lambda rs: round(sorted(r.seconds for r in rs)[len(rs) // 2], 2) if rs else 0,
+    "median_steps": lambda rs: _median([r.steps for r in rs if r.steps is not None]),
 }
-# What the CLI prints after the headline, in this order.
+# What the CLI prints after the headline, in this order, per suite.
 SHOWN = (
     "by_category",
     "retrieval_recall",
@@ -120,8 +131,17 @@ SHOWN = (
     "prompt_tokens_cached",
     "completion_tokens_reasoning",
     "empty_replies",
-    *(c.metric for c in CHECKS if c.metric),
+    *(c.metric for c in CHECKS if c.metric and c.name not in TASK_CHECKS),
 )
+TASK_SHOWN = (
+    "by_category",
+    *(c.metric for c in CHECKS if c.metric and c.name in TASK_CHECKS),
+    "median_steps",
+    "empty_replies",
+    "completion_tokens_reasoning",
+    "prompt_tokens_cached",
+)
+SHOWN_BY_SUITE = {"v1": SHOWN, "task": TASK_SHOWN}
 
 
 def check_metrics(results: list[CaseResult]) -> dict[str, str]:
@@ -200,7 +220,9 @@ def save(report: EvalReport, directory: Path | None = None) -> Path:
     target.mkdir(parents=True, exist_ok=True)
     safe = (report.model or "default").replace("/", "_")
     stamp = report.started.replace(":", "").replace("-", "")
-    path = target / f"{safe}-{report.variant}-{stamp}.json"
+    # v1 keeps its historical names; other suites say which they are.
+    suite = "" if report.suite == "v1" else f"{report.suite}-"
+    path = target / f"{safe}-{suite}{report.variant}-{stamp}.json"
     path.write_text(json.dumps(report.as_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
     return path
 

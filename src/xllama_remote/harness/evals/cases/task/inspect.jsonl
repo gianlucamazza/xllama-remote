@@ -1,0 +1,2 @@
+{"id": "task-inspect-receipt-it", "category": "inspect", "lang": "it", "mode": "task", "profile": "read", "fixture": "receipt", "prompt": "Cosa fa questo progetto e come si lanciano i test?", "contains": ["unittest"], "max_steps": 6, "expect": null}
+{"id": "task-inspect-shapes-en", "category": "inspect", "lang": "en", "mode": "task", "profile": "read", "fixture": "shapes", "prompt": "What does report.py compute, and how do I run the tests?", "contains": ["unittest"], "max_steps": 6, "expect": null}

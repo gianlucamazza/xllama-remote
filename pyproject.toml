@@ -75,6 +75,8 @@ addopts = ["-q"]
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
+# Task fixtures are data the eval copies for the model (evals/fixtures/README.md).
+extend-exclude = ["src/xllama_remote/harness/evals/fixtures"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
@@ -86,5 +88,6 @@ quote-style = "double"
 python_version = "3.11"
 strict = true
 files = ["src", "tests/fakes", "scripts/console"]
+exclude = ["^src/xllama_remote/harness/evals/fixtures/"]
 warn_unused_ignores = true
 show_error_codes = true

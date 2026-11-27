@@ -387,6 +387,31 @@ def test_model_eval_repeat_prints_interval_and_noise_verdict(
 
 
 @respx.mock
+def test_model_eval_task_suite_prints_the_outcome_lines(
+    runner: CliRunner, configured_env: str
+) -> None:
+    respx.get(f"{BASE_URL}/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m", "active": True}]})
+    )
+    respx.get(url__regex=r".*/health$").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+    msg = {"role": "assistant", "content": "It is a calculator; run python3 -m unittest."}
+    respx.post(f"{BASE_URL}/chat/completions").mock(
+        return_value=httpx.Response(
+            200, json={"choices": [{"message": msg, "finish_reason": "stop"}]}
+        )
+    )
+    result = runner.invoke(app, ["model", "eval", "--suite", "task", "--only", "inspect"])
+    assert result.exit_code == 0, cli_output(result)
+    assert "suite task: 2/2" in result.stdout
+    assert "task_finished: 2/2" in result.stdout and "retrieval_recall" not in result.stdout
+    assert "stopped=done steps=1" in result.stderr
+    bad = runner.invoke(app, ["model", "eval", "--suite", "nope"])
+    assert bad.exit_code != 0 and "Unknown suite" in cli_output(bad)
+
+
+@respx.mock
 def test_repl_continue_no_save_leaves_the_existing_session_intact(
     runner: CliRunner, configured_env: str, tmp_path: Path
 ) -> None:

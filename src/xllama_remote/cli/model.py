@@ -179,6 +179,14 @@ def eval_cmd(
     compare_to: Annotated[
         Path | None, typer.Option("--compare", help="A saved report to compare against.")
     ] = None,
+    suite: Annotated[
+        str,
+        typer.Option(
+            "--suite",
+            help="v1: the first tool call (default); task: multi-step tasks on a fixture"
+            " project, scored on the outcome.",
+        ),
+    ] = "v1",
     only: Annotated[
         str | None, typer.Option("--only", help="Run one category, e.g. irrelevance.")
     ] = None,
@@ -189,17 +197,35 @@ def eval_cmd(
     seed: Annotated[int, typer.Option("--seed", help="Trial t sends seed + t.")] = 0,
     as_json: JsonOpt = False,
 ) -> None:
-    """Measure tool use on a model with the fixed suite (single, irrelevance, multi-turn…)."""
+    """Measure tool use on a model with a fixed suite (v1: single, irrelevance, multi-turn…;
+    task: fix, change, inspect)."""
     from xllama_remote.harness import evals
 
     st = state(ctx)
     con = output.err()
-    cases = [c for c in evals.load_cases() if only in (None, c.category)]
+    if suite not in evals.SUITES:
+        fail(XlrError(f"Unknown suite {suite!r}. Known: {', '.join(evals.SUITES)}."))
+    cases = [c for c in evals.load_cases(suite) if only in (None, c.category)]
 
     def show(r: evals.CaseResult) -> None:
         if as_json:
             return
         mark = "ok  " if r.ok else "FAIL"
+        if r.stopped is not None:  # a task: the outcome, not the first call
+            verdicts = " ".join(
+                f"{name}={'-' if v is None else 'ok' if v else 'no'}"
+                for name, v in r.checks.items()
+                if v is not None
+            )
+            extra = f" changed={','.join(r.changed)}" if r.changed else ""
+            extra += f" error={r.error}" if r.error else ""
+            con.print(
+                f"{mark} {r.id:24} {verdicts} stopped={r.stopped} steps={r.steps}"
+                f" {r.seconds:5.1f}s{extra}",
+                markup=False,
+                soft_wrap=True,  # one line per case, also in logs
+            )
+            return
         want = "|".join(e or "-" for e in r.expect)
         extra = f" lang={r.reply_lang}" if r.reply_lang else ""
         extra += f" args={r.got_args}" if r.checks.get("args") is False else ""
@@ -218,6 +244,7 @@ def eval_cmd(
                 client,
                 model,
                 variant=variant,
+                suite=suite,
                 cases=cases,
                 on_result=show,
                 agent_options=options,
@@ -244,7 +271,7 @@ def eval_cmd(
         markup=False,
         soft_wrap=True,
     )
-    keys: tuple[str, ...] = evals.SHOWN
+    keys: tuple[str, ...] = evals.SHOWN_BY_SUITE[suite]
     if repeat > 1:
         keys = (*keys, "pass_all_trials")
     for key in (*keys, "median_seconds"):

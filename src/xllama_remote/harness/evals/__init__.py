@@ -21,22 +21,45 @@ call" (the hallucinated-action failure, measured here instead of patched
 at runtime), reply-language match (``pip install xllama-remote[eval]`` for
 Lingua) and latency.
 
+The ``task`` suite (``xlr model eval --suite task``) runs multi-step tasks
+(``fix``, ``change``, ``inspect``) to the end in a fresh copy of a fixture
+project (``fixtures/``) and scores the outcome: the harness's verify
+commands pass, only the allowed files changed, the run finished with an
+answer, and an inspect answer has the facts asked for.
+
 Layout: ``cases`` (schema, loader, ``cases/<suite>/<category>.jsonl``),
 ``checks`` (the check registry a case is scored on), ``runner`` (one
 executor per case mode), ``report`` (results, summary, save, compare).
 A new check is one entry in ``checks.CHECKS`` plus its cases.
 """
 
-from xllama_remote.harness.evals.cases import CATEGORIES, SUITE, Case, load_cases
+from xllama_remote.harness.evals.cases import (
+    CATEGORIES,
+    SUITE,
+    SUITES,
+    TASK_CATEGORIES,
+    Case,
+    load_cases,
+)
 from xllama_remote.harness.evals.checks import CHECKS, Check, Outcome, passed
-from xllama_remote.harness.evals.report import SHOWN, CaseResult, EvalReport, compare, save
+from xllama_remote.harness.evals.report import (
+    SHOWN,
+    SHOWN_BY_SUITE,
+    CaseResult,
+    EvalReport,
+    compare,
+    save,
+)
 from xllama_remote.harness.evals.runner import VARIANTS, run
 
 __all__ = [
     "CATEGORIES",
     "CHECKS",
     "SHOWN",
+    "SHOWN_BY_SUITE",
     "SUITE",
+    "SUITES",
+    "TASK_CATEGORIES",
     "VARIANTS",
     "Case",
     "CaseResult",

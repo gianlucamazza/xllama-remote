@@ -3,18 +3,26 @@
 
 Every case goes through the same pipeline users run
 (:func:`xllama_remote.harness.turn.offered_tools` + :class:`Agent`, or
-:func:`xllama_remote.harness.turn.chat_turn` for plain chat), for one step,
-in a temporary directory with known files.
+:func:`xllama_remote.harness.turn.chat_turn` for plain chat). ``v1`` cases
+run one step in a temporary directory with known files; ``task`` cases run
+to the end in a fresh copy of their fixture, with writes and commands
+allowed there (``yolo``, confined to the copy), and are scored on what the
+folder looks like afterwards (:func:`_run_task`).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +31,7 @@ from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness import environment
 from xllama_remote.harness.agent import DEFAULT_N_CTX, Agent
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT
-from xllama_remote.harness.evals.cases import SUITE, Case, load_cases
+from xllama_remote.harness.evals.cases import PYTHON, SUITE, Case, fixture_folder, load_cases
 from xllama_remote.harness.evals.checks import Outcome, score
 from xllama_remote.harness.evals.extra_tools import EXTRA
 from xllama_remote.harness.evals.report import CaseResult, EvalReport
@@ -93,6 +101,7 @@ def run(
     model: str | None,
     *,
     variant: str = "base",
+    suite: str = SUITE,
     cases: list[Case] | None = None,
     on_result: Callable[[CaseResult], None] | None = None,
     agent_options: dict[str, Any] | None = None,
@@ -107,7 +116,7 @@ def run(
     if variant not in VARIANTS:
         raise ValueError(f"unknown variant {variant!r}; known: {', '.join(VARIANTS)}")
     report = EvalReport(
-        SUITE,
+        suite,
         model,
         variant,
         client.base_url,
@@ -117,12 +126,12 @@ def run(
         seed=seed,
     )
     judge = _LanguageJudge()
-    suite = cases if cases is not None else load_cases()
+    chosen = cases if cases is not None else load_cases(suite)
     with tempfile.TemporaryDirectory(prefix="xlr-eval-") as tmp:
         root = Path(tmp)
-        _fixture(root)  # read-only for the cases, so every trial shares it
+        _fixture(root)  # read-only for the v1 cases, so every trial shares it
         for trial in range(repeat):
-            for case in suite:
+            for case in chosen:
                 options = {
                     **(agent_options or {}),
                     "variant": variant,
@@ -146,6 +155,11 @@ class _Run:
     asked: bool | None = None
     usage: dict[str, int] = field(default_factory=dict)
     finish: str | None = None
+    # mode "task"
+    stopped: str | None = None
+    steps: int | None = None
+    verified: bool | None = None
+    changed: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -198,6 +212,86 @@ def _run_agent(s: _Setup) -> _Run:
     return out
 
 
+# Left by running Python in the folder; not a change the task made.
+_IGNORED_PARTS = {"__pycache__", ".pytest_cache"}
+VERIFY_TIMEOUT_S = 60
+
+
+def _copy_fixture(source: Traversable, target: Path) -> None:
+    for item in source.iterdir():
+        if item.name in _IGNORED_PARTS:
+            continue
+        dest = target / item.name
+        if item.is_dir():
+            dest.mkdir()
+            _copy_fixture(item, dest)
+        else:
+            dest.write_bytes(item.read_bytes())
+
+
+def _snapshot(root: Path) -> dict[str, str]:
+    """Relative path -> content hash, of every file a task could change."""
+    out: dict[str, str] = {}
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root)
+        if path.is_file() and not _IGNORED_PARTS & set(rel.parts) and path.suffix != ".pyc":
+            out[rel.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return out
+
+
+def changed_paths(before: dict[str, str], after: dict[str, str]) -> tuple[str, ...]:
+    """Paths added, changed or deleted between two snapshots, sorted."""
+    return tuple(sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p)))
+
+
+def verify(commands: tuple[tuple[str, ...], ...], cwd: Path) -> bool:
+    """Every command exits 0 in ``cwd`` (argv lists, no shell; ``{python}`` is
+    this interpreter). Run after the agent, on the folder it left."""
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    for command in commands:
+        argv = [sys.executable if arg == PYTHON else arg for arg in command]
+        try:
+            done = subprocess.run(
+                argv, cwd=cwd, env=env, capture_output=True, timeout=VERIFY_TIMEOUT_S
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if done.returncode != 0:
+            return False
+    return True
+
+
+def _run_task(s: _Setup) -> _Run:
+    """The whole task, in ``s.root`` (a fresh copy of the fixture)."""
+    before = _snapshot(s.root)
+    agent = Agent(
+        s.client,
+        tools=s.tools,
+        permissions=Permissions(cwd=s.root, mode="yolo"),
+        model=s.model,
+        max_steps=s.case.max_steps,
+        max_tokens=512,
+        environment=s.variant["environment"],
+        language_style=s.variant.get("style"),
+        language_mirror=s.variant.get("mirror"),
+        **s.options,
+    )
+    result = agent.run(s.case.prompt, language=s.language)
+    changed = changed_paths(before, _snapshot(s.root))
+    calls = [m for m in result.new_messages if m.get("tool_calls")]
+    first = calls[0]["tool_calls"][0]["function"]["name"] if calls else None
+    return _Run(
+        got=first,
+        reply=result.final if result.stopped == "done" else "",
+        usage=result.usage,
+        finish=result.finish_reason,
+        stopped=result.stopped,
+        steps=result.steps,
+        verified=verify(s.case.verify, s.root) if s.case.verify else None,
+        changed=changed,
+    )
+
+
 def _run_chat(s: _Setup) -> _Run:
     messages, _ = chat_turn(
         s.history,
@@ -246,6 +340,8 @@ def _one(
     pool = get_tools(case.profile, web=bool(case.web_tools or variant.get("web")))
     if case.extra_tools or variant.get("extra"):
         pool += EXTRA
+    if case.mode == "task":
+        return _one_task(client, model, case, judge, options, variant, prof, pool, start)
     history = _history(case, root, stored_env=bool(variant.get("history_env")))
     tools = (
         []
@@ -291,6 +387,68 @@ def _one(
         completion_tokens=done.usage.get("completion_tokens"),
         reasoning_tokens=done.usage.get("reasoning_tokens"),
         finish_reason=done.finish,
+    )
+
+
+def _one_task(
+    client: XllamaClient,
+    model: str | None,
+    case: Case,
+    judge: _LanguageJudge,
+    options: dict[str, Any],
+    variant: dict[str, Any],
+    prof: ModelProfile | None,
+    pool: list[Tool],
+    start: float,
+) -> CaseResult:
+    tools = offered_tools(pool, case.prompt, max_tools=prof.max_tools if prof is not None else 6)
+    error = None
+    with tempfile.TemporaryDirectory(prefix=f"xlr-task-{case.id}-") as tmp:
+        work = Path(tmp)
+        setup = _Setup(client, model, case, work, [], tools, variant, prof, options)
+        try:
+            _copy_fixture(fixture_folder(case.fixture or ""), work)
+            done = _run_task(setup)
+        except Exception as exc:  # an eval records failures, it does not stop on them
+            error = f"{exc.__class__.__name__}: {exc}"
+            done = _Run()
+        reply_lang = judge(done.reply) if done.reply else None
+        outcome = Outcome(
+            case,
+            work,
+            done.got,
+            done.got_args,
+            done.reply,
+            reply_lang,
+            stopped=done.stopped,
+            verified=done.verified,
+            changed=done.changed,
+        )
+        checks = score(outcome)
+    return CaseResult(
+        id=case.id,
+        category=case.category,
+        lang=case.lang,
+        expect=list(case.expect),
+        got=done.got,
+        got_args=done.got_args,
+        checks=checks,
+        text_instead_of_call=False,  # scored on the outcome, not on a first call
+        reply_lang=reply_lang,
+        lang_ok=(reply_lang == case.lang) if reply_lang else None,
+        seconds=round(time.monotonic() - start, 2),
+        error=error,
+        reply=done.reply[:300],
+        offered=[t.name for t in tools],
+        prompt_tokens=done.usage.get("prompt_tokens"),
+        cached_tokens=done.usage.get("cached_tokens"),
+        completion_tokens=done.usage.get("completion_tokens"),
+        reasoning_tokens=done.usage.get("reasoning_tokens"),
+        finish_reason=done.finish,
+        stopped=done.stopped,
+        steps=done.steps,
+        verified=done.verified,
+        changed=list(done.changed),
     )
 
 
