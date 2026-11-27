@@ -40,6 +40,8 @@
 
 ## Next
 
+- **Multi-step tasks on the console models** ([ADR 0003](adr/0003-agent-turn-protocol-and-context-budget.md), #79): a turn protocol on `tool_choice: required` with `finish`/`ask_user`, a context budget checked against the server's own counts, and `truncated`/`invalid_reply` as outcomes of their own. Measured with `--suite task` (#78); the baseline on lfm25-8b-a1b is 4/21, 9 of its failures a plan written as text.
+
 - **Download catalogue from the server** ([ADR 0002](adr/0002-scalable-structure.md), amendment 2026-11-27): once xllama v1.11 serves `GET /api/catalog` (`/health` lists `catalog`), take download suggestions from it and retire the hand-written manifest copy in `api/catalog.py`; servers without it get no suggestions, with the reason shown. The LFM2.5 model-card sampling was measured (`scripts/console/card_sampling_eval.py`: no regression, no gain) and lives in the xllama manifest (xllama #643).
 
 - **Follow-ups of the daemon**: hooks in the session's folder (#67), closing idle sessions (#68), `xlr run`'s limits through the daemon (#69), environment proxies and the LAN console (#70), model/tools/delete in the web client (#71), the owner's phone acceptance (#72).
@@ -55,7 +57,7 @@
 
 ## Asks for the xllama server
 
-Open: per-model sampling in `/v1/models` and the manifest (xllama #622, #643; v1.11), and `GET /api/catalog` (v1.11). Delivered: the upstream LFM2 tool-call parser fixes (#610, #625; measured with `scripts/console/lfm2_parser_probes.py`: on lfm25-8b-a1b an undeclared call is returned as made, 6/8, instead of forced onto a declared tool; receipts #644). Delivered and used: `top_k`/`repetition_penalty` with the accepted fields in `/health` `sampling` (#609, used by `api/sampling.py`), the llama.cpp commit and applied patches in `/health` `runtime` (#611); also used when the server reports them: `/health` `version` and capabilities and `/v1/models` `n_ctx`/`kind`/`role`/display name (#572), `reasoning_content` (#574), `usage.completion_tokens_details.reasoning_tokens` (#585), `usage.prompt_tokens_details.cached_tokens` (#595). `api/catalog.py` stays as the fallback for servers before #572.
+Open: per-model sampling in `/v1/models` and the manifest (xllama #622, #643; v1.11), `GET /api/catalog` (v1.11), and for ADR 0003: Qwen3 thinking on the tool path (#655), a measured n_ctx above 2048 for lfm25-8b-a1b (#649), and per-request reasoning control as a token budget (#648). Delivered: the upstream LFM2 tool-call parser fixes (#610, #625; measured with `scripts/console/lfm2_parser_probes.py`: on lfm25-8b-a1b an undeclared call is returned as made, 6/8, instead of forced onto a declared tool; receipts #644). Delivered and used: `top_k`/`repetition_penalty` with the accepted fields in `/health` `sampling` (#609, used by `api/sampling.py`), the llama.cpp commit and applied patches in `/health` `runtime` (#611); also used when the server reports them: `/health` `version` and capabilities and `/v1/models` `n_ctx`/`kind`/`role`/display name (#572), `reasoning_content` (#574), `usage.completion_tokens_details.reasoning_tokens` (#585), `usage.prompt_tokens_details.cached_tokens` (#595). `api/catalog.py` stays as the fallback for servers before #572.
 
 ## Not planned
 
