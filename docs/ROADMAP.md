@@ -13,6 +13,7 @@
 
 ## Done since v0.2
 
+- **Per-model sampling from the console** (#74, [ADR 0002](adr/0002-scalable-structure.md)): on consoles with `/health` `model_sampling` (xllama ≥ 1.11) each model's values come from `/v1/models` and requests carry only explicit overrides (`[models."<id>"]`, `--temperature`, `ModelProfile.with_overrides`); checked on 1.10.0.2045. The catalogue's sampling remains the fallback for older consoles.
 - **Local runtime daemon** ([ADR 0001](adr/0001-local-daemon.md), #38–#47): `xlr daemon start` (#50) on loopback (or a private LAN address with `--allow-lan`) with HTTP+SSE and an always-required bearer token. In-process `SessionRuntime` (#49); sessions and turns over the API (#52); tool approvals asked of the attached client, denied when nobody answers (#55); one controller per session and one console request at a time (#58); `xlr`, `xlr sessions resume` and `xlr run` with tools attach to it automatically and `xlr attach [ID]` explicitly, `--no-daemon` opts out (#61); `--allow-lan` (#62); a thin web client for a phone (#64). A fake xllama and end-to-end tests run all of it in CI without a console (#65).
 - **Scalable structure** ([ADR 0002](adr/0002-scalable-structure.md)): tested layering (`tests/test_layers.py`), `cli/common.py` split into `state`/`agent`/`trust`, wire types in `api/wire.py` (#56); the eval suite as a package with a check registry (#59).
 - **Any OpenAI-compatible backend** (Ollama, llama.cpp, LM Studio, vLLM, OpenRouter): `backend`, `api_key_env`; `ModelProfile` resolves each model fact from overrides, the backend, models.dev, the xllama catalogue and defaults (`xlr model show`).
@@ -39,10 +40,7 @@
 
 ## Next
 
-- **Per-model values from the server** ([ADR 0002](adr/0002-scalable-structure.md), amendment 2026-11-27):
-  - on consoles with `/health` `model_sampling` (xllama v1.11, #622), read each model's `sampling` from `/v1/models` in the `ModelProfile` backend layer and send only `[models."<id>"]` overrides (#74, merged once a console runs a package with xllama #622 and #643). The per-model sampling in `api/catalog.py` stays as the fallback for consoles without the capability, as the catalogue already is for servers before #572;
-  - after PR 4, take download suggestions from `GET /api/catalog` when `/health` lists `catalog`, and retire the hand-written manifest copy (no suggestions, with a reason, on servers without it).
-  The LFM2.5 model-card values were measured (`scripts/console/card_sampling_eval.py`: no regression, no gain on either model) and go in the xllama manifest (xllama #643), not here.
+- **Download catalogue from the server** ([ADR 0002](adr/0002-scalable-structure.md), amendment 2026-11-27): once xllama v1.11 serves `GET /api/catalog` (`/health` lists `catalog`), take download suggestions from it and retire the hand-written manifest copy in `api/catalog.py`; servers without it get no suggestions, with the reason shown. The LFM2.5 model-card sampling was measured (`scripts/console/card_sampling_eval.py`: no regression, no gain) and lives in the xllama manifest (xllama #643).
 
 - **Follow-ups of the daemon**: hooks in the session's folder (#67), closing idle sessions (#68), `xlr run`'s limits through the daemon (#69), environment proxies and the LAN console (#70), model/tools/delete in the web client (#71), the owner's phone acceptance (#72).
 

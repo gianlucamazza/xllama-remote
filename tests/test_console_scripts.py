@@ -54,3 +54,31 @@ def test_probe_rows_score_malformed_calls_alike() -> None:
     assert broken["args_ok"] is False
     text = probes.probe_row("newline", 2, 200, {"content": "<|tool_call_start|>[write_file("})
     assert text["call"] is None and text["raw_marker_in_text"]
+
+
+def test_card_arm_is_sent_on_a_console_that_applies_model_values() -> None:
+    """replace() changed the values but not their source, so on a v1.11
+    console the card arm sent nothing and equalled the base arm."""
+    from xllama_remote.api.client import XllamaClient
+    from xllama_remote.api.sampling import Sampling
+    from xllama_remote.harness import models
+
+    card = _load("card_sampling_eval")
+    entry = {
+        "id": "m",
+        "sampling": {
+            "temperature": 0.1,
+            "top_p": 0.9,
+            "top_k": 40,
+            "repetition_penalty": 1.1,
+            "source": dict.fromkeys(
+                ("temperature", "top_p", "top_k", "repetition_penalty"), "default"
+            ),
+        },
+    }
+    info = {"capabilities": {"model_sampling": True}}
+    with XllamaClient("http://x.invalid/v1", negotiate_sampling=True, server_info=info) as client:
+        base = models.resolve("m", backend="xllama", client=client, entry=entry, overrides={})
+    arms = card.arms(base, {"temperature": 0.2, "top_k": 80, "repetition_penalty": 1.05})
+    assert arms["base"].sampling == Sampling()
+    assert arms["card"].sampling == Sampling(temperature=0.2, top_k=80, repetition_penalty=1.05)

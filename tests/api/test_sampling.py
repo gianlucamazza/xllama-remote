@@ -204,3 +204,28 @@ def test_other_backends_never_read_health_for_model_sampling() -> None:
         )
     assert not prof.server_sampling and prof.sampling == Sampling(top_k=5)
     assert health.call_count == 0
+
+
+def test_explicit_overrides_are_sent_on_every_backend() -> None:
+    from xllama_remote.harness import models
+
+    health = {"capabilities": {"model_sampling": True}, "sampling": XLLAMA_609}
+    with _client(health) as client:
+        prof = models.resolve(
+            "lfm25-1.2b-instruct",
+            backend="xllama",
+            client=client,
+            entry=V111_ENTRY,
+            overrides={},
+        )
+    assert prof.sampling == Sampling()  # the server applies its model values
+    chosen = prof.with_overrides(temperature=0.3, top_k=20)
+    assert chosen.sampling == Sampling(temperature=0.3, top_k=20)
+    assert chosen.sources["temperature"] == chosen.sources["top_k"] == "override"
+    assert chosen.sources["repetition_penalty"] == "backend (model)"  # untouched
+    assert prof.sampling == Sampling()  # the original is not changed
+
+    old = models.resolve("m", backend="openai", overrides={}, database={})
+    assert old.with_overrides(temperature=0.3).sampling == Sampling(temperature=0.3)
+    with pytest.raises(ValueError, match="not sampling fields: seed"):
+        prof.with_overrides(seed=1)
