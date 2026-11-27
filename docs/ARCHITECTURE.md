@@ -53,13 +53,13 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `harness/web/` | `web_search` (SearXNG / Brave providers) and `web_fetch`: pinned public-only GET, trafilatura extraction, BM25 passages, URL provenance |
 | `harness/mcp` | MCP client (official SDK, optional extra): servers from `[mcp.servers.*]`, tools in the same registry |
 | `harness/agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |
-| `harness/runtime` | `SessionRuntime`: one conversation without a terminal (state, model switch, `/clear`, `/compact`, agent and chat turns, saving, approvals through a callback). The REPL and `xlr run` drive it; the planned local daemon (#38) would hold one per open session |
+| `harness/runtime` | `SessionRuntime`: one conversation without a terminal (state, model switch, `/clear`, `/compact`, agent and chat turns, saving, approvals through a callback). The REPL and `xlr run` drive it; the local daemon holds one per open session |
 | `harness/evals/` | `xlr model eval`: `cases` (schema, loader, `cases/<suite>/<category>.jsonl`), `checks` (the check registry), `runner` (one executor per case mode, variants), `report` (results, summary, save, compare) |
 | `ui/repl` | Draws a `SessionRuntime` and reads keys: slash commands, streaming, footer, pickers |
 | `ui/doctor` | Config → TCP → `/health` → `/v1/models` → one-token chat |
 | `ui/render` | Streamed replies and agent events for humans and scripts (`-o`) |
 | `ui/output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |
-| `daemon/` | `xlr daemon` (optional `[daemon]` extra, [ADR 0001](adr/0001-local-daemon.md)): loopback-only Starlette app behind a Host/Origin allowlist and a bearer token (`0600` file), single instance by a lock held for its lifetime, state file for other processes; `service` runs sessions and turns (see [Local daemon](#local-daemon)) |
+| `daemon/` | `xlr daemon` (optional `[daemon]` extra, [ADR 0001](adr/0001-local-daemon.md)): Starlette app on loopback (or a private LAN address with `--allow-lan`) behind a Host/Origin allowlist and a bearer token (`0600` file), single instance by a lock held for its lifetime, state file for other processes; `service` runs sessions and turns (see [Local daemon](#local-daemon)) |
 | `harness/cancel` | Cooperative cancel of a turn on another thread: checked between steps, before each tool call and on every streamed line |
 | `cli/state` | What every command shares: `State` (config, client, model profiles), the common options, `fail` |
 | `cli/agent` | The agent a command runs: approvals, sandbox, permissions, hooks, MCP hub, web settings, `make_agent` |
