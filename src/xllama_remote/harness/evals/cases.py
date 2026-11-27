@@ -2,7 +2,11 @@
 """Eval cases: the schema and the loader.
 
 A suite is a folder, ``cases/<suite>/``, with one ``<category>.jsonl`` per
-category, loaded in :data:`CATEGORIES` order. Case ids are unique across the
+category, loaded in the order :data:`SUITES` gives for it. ``v1`` (the
+default) scores the first tool call of one step; ``task`` runs multi-step
+tasks in a fresh copy of a fixture project (``fixtures/<name>/``) and
+scores the outcome: the harness's own commands pass, only the allowed
+files changed, the run finished. Case ids are unique across the
 suite and never reused, so reports saved with an earlier layout stay
 comparable (:func:`xllama_remote.harness.evals.report.compare` pairs by id).
 """
@@ -28,6 +32,12 @@ CATEGORIES = (
     "abstention",
     "chat",
 )
+# Multi-step tasks on a fixture project: fix a failure, change code, answer
+# about it without changing anything.
+TASK_CATEGORIES = ("fix", "change", "inspect")
+SUITES: dict[str, tuple[str, ...]] = {SUITE: CATEGORIES, "task": TASK_CATEGORIES}
+# "{python}" in a verify command: python3 inside the sandbox verify runs in.
+PYTHON = "{python}"
 
 
 @dataclass(frozen=True)
@@ -47,6 +57,15 @@ class Case:
     web_tools: bool = False  # offer read + web_search/web_fetch (web cases)
     abstain: bool = False  # must say it cannot (checks.abstains)
     profile: str = "read"  # the built-in profile offered ("all": retrieval across built-ins)
+    # mode "task" only: the fixture copied for each run, the harness's commands
+    # that must exit 0 afterwards (argv lists, never a shell), the files the
+    # run may change (globs relative to the fixture; none = change nothing)
+    # and the step limit.
+    fixture: str | None = None
+    verify: tuple[tuple[str, ...], ...] = ()
+    allowed_changes: tuple[str, ...] = ()
+    max_steps: int = 12
+    read_any: tuple[str, ...] = ()  # the run must read one of these (inspect)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Case:
@@ -66,26 +85,50 @@ class Case:
             web_tools=bool(raw.get("web_tools", False)),
             abstain=bool(raw.get("abstain", False)),
             profile=str(raw.get("profile", "read")),
+            fixture=raw.get("fixture"),
+            verify=tuple(tuple(str(a) for a in cmd) for cmd in raw.get("verify") or ()),
+            allowed_changes=tuple(raw.get("allowed_changes") or ()),
+            max_steps=int(raw.get("max_steps", 12)),
+            read_any=tuple(raw.get("read_any") or ()),
         )
+
+    def __post_init__(self) -> None:
+        if self.mode == "task" and not self.fixture:
+            raise ValueError(f"{self.id}: a task case needs a fixture")
+        if self.mode != "task" and (
+            self.fixture or self.verify or self.allowed_changes or self.read_any
+        ):
+            raise ValueError(f"{self.id}: fixture, verify, allowed_changes, read_any: task only")
 
 
 def load_cases(suite: str = SUITE) -> list[Case]:
     """Every case of ``suite``, category by category."""
+    if suite not in SUITES:
+        raise ValueError(f"unknown suite {suite!r}; known: {', '.join(SUITES)}")
     return load_folder(resources.files(__package__).joinpath("cases", suite), suite)
+
+
+def fixture_folder(name: str) -> Traversable:
+    """A task fixture as packaged (``fixtures/<name>/``)."""
+    folder = resources.files(__package__).joinpath("fixtures", name)
+    if not folder.is_dir():
+        raise ValueError(f"unknown fixture {name!r}")
+    return folder
 
 
 def load_folder(folder: Traversable, suite: str = SUITE) -> list[Case]:
     """The cases in ``folder`` (one ``<category>.jsonl`` per category).
 
-    A file whose name is not in :data:`CATEGORIES`, or a case filed under
-    the wrong category, is an error: either would silently change what a
-    category measures."""
+    A file whose name is not among the suite's categories (:data:`SUITES`),
+    or a case filed under the wrong category, is an error: either would
+    silently change what a category measures."""
+    categories = SUITES.get(suite, CATEGORIES)
     found = {p.name.removesuffix(".jsonl") for p in folder.iterdir() if p.name.endswith(".jsonl")}
-    unknown = sorted(found - set(CATEGORIES))
+    unknown = sorted(found - set(categories))
     if unknown:
-        raise ValueError(f"suite {suite}: unknown category files {unknown}; add them to CATEGORIES")
+        raise ValueError(f"suite {suite}: unknown category files {unknown}; add them to SUITES")
     cases: list[Case] = []
-    for category in CATEGORIES:
+    for category in categories:
         if category not in found:
             continue
         text = folder.joinpath(f"{category}.jsonl").read_text("utf-8")

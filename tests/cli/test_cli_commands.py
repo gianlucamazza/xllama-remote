@@ -57,6 +57,21 @@ def test_chat_reads_stdin_and_prints_json(runner: CliRunner, configured_env: str
     assert result.exit_code == 0, cli_output(result)
     data = json.loads(result.stdout)
     assert data["final"] == "short" and data["usage"]["completion_tokens"] == 2
+    assert data["warnings"] == []
+    [step] = data["trace"]
+    assert step["step"] == 1 and step["tool_calls"] == 0 and step["empty"] is False
+
+
+@respx.mock
+def test_chat_json_counts_a_reasoning_only_reply_as_empty(
+    runner: CliRunner, configured_env: str
+) -> None:
+    respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(200, json=_completion("<think>hmm</think>"))
+    )
+    result = runner.invoke(app, ["run", "-t", "none", "hi", "-o", "json"])
+    assert result.exit_code == 0, cli_output(result)
+    assert json.loads(result.stdout)["trace"][0]["empty"] is True
 
 
 @respx.mock
@@ -384,6 +399,32 @@ def test_model_eval_repeat_prints_interval_and_noise_verdict(
     second = runner.invoke(app, [*args, "--compare", str(baseline)])
     assert second.exit_code == 0, cli_output(second)
     assert "95% CI" in second.stdout and "within noise" in second.stdout
+
+
+@respx.mock
+def test_model_eval_task_suite_prints_the_outcome_lines(
+    runner: CliRunner, configured_env: str
+) -> None:
+    respx.get(f"{BASE_URL}/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m", "active": True}]})
+    )
+    respx.get(url__regex=r".*/health$").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+    msg = {"role": "assistant", "content": "It is a calculator; run python3 -m unittest."}
+    respx.post(f"{BASE_URL}/chat/completions").mock(
+        return_value=httpx.Response(
+            200, json={"choices": [{"message": msg, "finish_reason": "stop"}]}
+        )
+    )
+    result = runner.invoke(app, ["model", "eval", "--suite", "task", "--only", "inspect"])
+    assert result.exit_code == 0, cli_output(result)
+    # A plausible answer without reading the project does not pass.
+    assert "suite task: 0/2" in result.stdout
+    assert "task_finished: 2/2" in result.stdout and "retrieval_recall" not in result.stdout
+    assert "looked=no stopped=done steps=1" in result.stderr
+    bad = runner.invoke(app, ["model", "eval", "--suite", "nope"])
+    assert bad.exit_code != 0 and "Unknown suite" in cli_output(bad)
 
 
 @respx.mock

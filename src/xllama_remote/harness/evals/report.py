@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from xllama_remote.harness.evals import stats
-from xllama_remote.harness.evals.checks import CHECKS, passed
+from xllama_remote.harness.evals.checks import CHECKS, TASK_CHECKS, passed
 
 
 @dataclass
@@ -52,6 +52,16 @@ class CaseResult:
     # The last request's finish_reason: with an empty reply, "length" means the
     # budget ran out (inside the reasoning when reasoning_tokens is all of it).
     finish_reason: str | None = None
+    # mode "task": how the run ended, its steps, whether the verify commands
+    # passed (None: the case has none) and the paths it added, changed or deleted.
+    stopped: str | None = None
+    steps: int | None = None
+    verified: bool | None = None
+    changed: list[str] = field(default_factory=list)
+    read: list[str] = field(default_factory=list)  # paths given to read_file/grep
+    # One entry per request of the run (harness.agent.StepTrace.as_dict):
+    # its finish_reason, own usage, tool calls and whether it was empty.
+    trace: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def empty(self) -> bool:
@@ -83,6 +93,22 @@ def _tokens(results: list[CaseResult], part: str, whole: str, missing: str) -> s
     return f"{sum(getattr(r, part) or 0 for r in rows)}/{sum(getattr(r, whole) or 0 for r in rows)}"
 
 
+def _empty_steps(results: list[CaseResult]) -> str:
+    """Requests that answered with no text and no call, by finish_reason, over
+    every request of every run: where a multi-step run stalls, and why."""
+    steps = [s for r in results for s in r.trace]
+    empty = [s for s in steps if s.get("empty")]
+    causes: defaultdict[str, int] = defaultdict(int)
+    for s in empty:
+        causes[str(s.get("finish_reason") or "unknown")] += 1
+    detail = ", ".join(f"{k} {v}" for k, v in sorted(causes.items()))
+    return f"{len(empty)}/{len(steps)}" + (f" ({detail})" if empty else "")
+
+
+def _median(values: list[int]) -> int | str:
+    return sorted(values)[len(values) // 2] if values else "n/a"
+
+
 def _language(results: list[CaseResult]) -> str:
     judged = [r for r in results if r.lang_ok is not None]
     if not judged:
@@ -111,7 +137,12 @@ METRICS: dict[str, Callable[[list[CaseResult]], Any]] = {
     "language_match": _language,
     "median_seconds": lambda rs: round(sorted(r.seconds for r in rs)[len(rs) // 2], 2) if rs else 0,
 }
-# What the CLI prints after the headline, in this order.
+# Only in a task report's summary (a v1 summary keeps its keys).
+TASK_METRICS: dict[str, Callable[[list[CaseResult]], Any]] = {
+    "median_steps": lambda rs: _median([r.steps for r in rs if r.steps is not None]),
+    "empty_steps": lambda rs: _empty_steps(rs),
+}
+# What the CLI prints after the headline, in this order, per suite.
 SHOWN = (
     "by_category",
     "retrieval_recall",
@@ -120,15 +151,26 @@ SHOWN = (
     "prompt_tokens_cached",
     "completion_tokens_reasoning",
     "empty_replies",
-    *(c.metric for c in CHECKS if c.metric),
+    *(c.metric for c in CHECKS if c.metric and c.name not in TASK_CHECKS),
 )
+TASK_SHOWN = (
+    "by_category",
+    *(c.metric for c in CHECKS if c.metric and c.name in TASK_CHECKS),
+    "median_steps",
+    "empty_steps",
+    "empty_replies",
+    "completion_tokens_reasoning",
+    "prompt_tokens_cached",
+)
+SHOWN_BY_SUITE = {"v1": SHOWN, "task": TASK_SHOWN}
 
 
-def check_metrics(results: list[CaseResult]) -> dict[str, str]:
-    """One "passed/applicable" line per check that declares a metric."""
+def check_metrics(results: list[CaseResult], suite: str = "v1") -> dict[str, str]:
+    """One "passed/applicable" line per check of ``suite`` that declares a metric."""
+    task = suite == "task"
     out: dict[str, str] = {}
     for check in CHECKS:
-        if check.metric:
+        if check.metric and (check.name in TASK_CHECKS) == task:
             verdicts = [r.checks.get(check.name) for r in results]
             judged = [v for v in verdicts if v is not None]
             out[check.metric] = f"{sum(judged)}/{len(judged)}"
@@ -155,8 +197,13 @@ class EvalReport:
             "passed": sum(r.ok for r in self.results),
             "total": len(self.results),
             "by_category": {k: _fraction(v, lambda r: r.ok) for k, v in sorted(by_cat.items())},
-            **check_metrics(self.results),
+            **check_metrics(self.results, self.suite),
             **{name: metric(self.results) for name, metric in METRICS.items()},
+            **(
+                {name: metric(self.results) for name, metric in TASK_METRICS.items()}
+                if self.suite == "task"
+                else {}
+            ),
             **rates(self.results, self.trials),
         }
 
@@ -200,7 +247,9 @@ def save(report: EvalReport, directory: Path | None = None) -> Path:
     target.mkdir(parents=True, exist_ok=True)
     safe = (report.model or "default").replace("/", "_")
     stamp = report.started.replace(":", "").replace("-", "")
-    path = target / f"{safe}-{report.variant}-{stamp}.json"
+    # v1 keeps its historical names; other suites say which they are.
+    suite = "" if report.suite == "v1" else f"{report.suite}-"
+    path = target / f"{safe}-{suite}{report.variant}-{stamp}.json"
     path.write_text(json.dumps(report.as_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
     return path
 

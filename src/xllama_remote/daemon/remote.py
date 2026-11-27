@@ -21,7 +21,7 @@ from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.daemon.client import DaemonClient, DaemonError, StreamLost
 from xllama_remote.harness import model_choice
-from xllama_remote.harness.agent import AgentEvent, AgentResult, Stopped
+from xllama_remote.harness.agent import AgentEvent, AgentResult, StepTrace, Stopped
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.context import estimate_tokens, reply_reserve
 from xllama_remote.harness.model_choice import ModelChoice
@@ -342,6 +342,8 @@ class RemoteRuntime(Generic[S]):
             usage,
             model,
             dict(end.get("last_usage") or {}),
+            finish if isinstance(finish := end.get("finish_reason"), str) else None,
+            [step for raw in end.get("trace") or [] if (step := StepTrace.from_dict(raw))],
         )
 
     def chat_turn(
