@@ -25,6 +25,14 @@ uv run pytest
 
 CI runs them on Ubuntu with `uv sync --frozen --group dev --all-extras`: ruff and mypy on Python 3.12, pytest on 3.11, 3.12 and 3.13.
 
+## Testing without a console
+
+`tests/fakes/xllama.py` is a fake xllama LAN API with no model: `/health`, `/v1/models`, and chat completions as JSON or SSE in the v1.10 shapes (role delta, `content` and `reasoning_content` deltas, a final chunk with `finish_reason` and usage including `cached_tokens` and `reasoning_tokens`, `[DONE]`, keepalives, a tool proposal in one delta). It has one compute slot, so a second request at the same time gets `503 busy`. Markers in the last user message pick the path: `[read PATH]`, `[write PATH]`, `[shell CMD]`, `[think]`, `[length]`, `[slow]`, `[error]`; anything else answers `ok: <message>`, and a tool result answers `done: …`.
+
+- `tests/e2e/` runs real `xlr` processes and a real `xlr daemon start` against it over sockets: in-process runs, `xlr run` and the REPL through the daemon, approvals over the API, one console request at a time, cancel, reasoning and `length` replies, the web page, a clean stop.
+- To try xlr by hand: `uv run python -m tests.fakes.xllama --port 18999`, then `XLR_BASE_URL=http://127.0.0.1:18999/v1 xlr …` (use separate `XDG_*` dirs to keep your real sessions and config out of it).
+- `tests/live/` is the other way round: the same contract against a real console (`XLR_LIVE_BASE_URL`), which needs the console to yourself.
+
 ## Rules
 
 - The console script is `xlr`. Do not name a binary, module, or extra `xllama-cli`.
