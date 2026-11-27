@@ -32,16 +32,17 @@
 - **Ruled out, with reasons**:
   - a second "small" model for `/compact`: on a single slot it evicts the conversation's cached prefix, and Claude Code and opencode do not route compaction to their small model either;
   - client-side grammars / JSON schema: xllama exposes none (it constrains tool calls from the model's own template), and studies find constraints fix format errors, not wrong tool choices;
-  - `cache_prompt` and other llama.cpp request flags: xllama ignores them and reuses the prefix on its own.
+  - `cache_prompt` and other llama.cpp request flags: xllama ignores them and reuses the prefix on its own;
+  - a `<tools>` line in the environment block (the tools offered with each turn, `none` in plain chat) and a tool set kept across turns (add what a request matches, drop the least recently called), measured on lfm25-1.2b-instruct on the console (2026-11-26): abstention 62/63 without, 61/63 with; cached prompt tokens over a 6-turn, 16-tool conversation 25% vs 24%, the set changing 3 times in 6 turns either way. No measurable gain, so neither went in.
 
 - **Retrieval in the user's language**: the built-in tools carry everyday words in it/es/fr/de/pt (`harness/tools/keywords.py`, in `Tool.doc`: indexed by BM25, never sent). Measured offline (selection only, `max_tools` 6): the 12 new built-in `retrieval` cases (`profile: all`) went 4/12 → 12/12, the 23 MCP-style cases stayed 17/23 (a first draft with function words like "che" dropped one: "che tempo fa" pulled in the clock; "data", "tag", "now" were dropped as common English). `run_shell` and `write_file` cases pass even without the words, because zero-score ties fill the free slots in profile order. An independent probe of 55 prompts in five languages: 39/55 → 54/55, no regressions. Live on LFM2.5-1.2B: "cerca online ultime news su anthropic stocks" with `/tools all` now calls `web_search`.
 
 ## Next
 
 - **Per-model values from the server** ([ADR 0002](adr/0002-scalable-structure.md), amendment 2026-11-27):
-  - after xllama v1.11 PR 2, read each model's `sampling` from `/v1/models` in the `ModelProfile` backend layer, send only `[models."<id>"]` overrides, and drop the per-model sampling from `api/catalog.py`;
+  - on consoles with `/health` `model_sampling` (xllama v1.11, #622), read each model's `sampling` from `/v1/models` in the `ModelProfile` backend layer and send only `[models."<id>"]` overrides (#74, merged once a console runs a package with xllama #622 and #643). The per-model sampling in `api/catalog.py` stays as the fallback for consoles without the capability, as the catalogue already is for servers before #572;
   - after PR 4, take download suggestions from `GET /api/catalog` when `/health` lists `catalog`, and retire the hand-written manifest copy (no suggestions, with a reason, on servers without it).
-  The LFM2.5 model-card values are measured with `xlr model eval --compare` and, if nothing regresses, go in the xllama manifest, not here.
+  The LFM2.5 model-card values were measured (`scripts/console/card_sampling_eval.py`: no regression, no gain on either model) and go in the xllama manifest (xllama #643), not here.
 
 - **Follow-ups of the daemon**: hooks in the session's folder (#67), closing idle sessions (#68), `xlr run`'s limits through the daemon (#69), environment proxies and the LAN console (#70), model/tools/delete in the web client (#71), the owner's phone acceptance (#72).
 
@@ -49,14 +50,14 @@
 
 - **Tool retrieval, next steps** (from current practice: Anthropic's tool search recommends "keywords that match how users describe tasks", which is what `keywords.py` does; ToolRet, Toolshed and Tool2Vec show enriched documents and query context help any retriever), cheapest first:
   - accent folding and light stemming (Snowball it/es/fr/de/pt) in `harness/bm25.tokens`, so "cercami", "météo"/"meteo" and German compounds match;
-  - the query from the last user turn plus the previous one or two at lower weight, and tools called in recent turns kept in the set (fewer set changes, so fewer full re-prefills: chat templates render tools at the start of the prompt);
+  - the previous user request is already part of the query (`harness/turn.py:retrieval_query`); giving it a lower weight, or adding one more turn, is still open. Keeping recently called tools in the set was measured and ruled out (above);
   - generated example requests per tool and language (offline, by a larger model) instead of hand-kept word lists;
   - hybrid BM25 + a small multilingual embedding model on the client CPU (multilingual-e5-small 118M or EmbeddingGemma-300m), fused by reciprocal rank, if the per-language recall still shows misses. A model-driven `search_tools` meta-tool only as a fallback: every search costs a full generation on the single slot.
 - **Semantic tool retrieval**, only if MCP use shows BM25 misses that matter: embeddings from a backend with a separate embedding endpoint. Not on xllama, where embeddings share the single resident session with chat.
 
 ## Asks for the xllama server
 
-Open: backport of the upstream LFM2 tool-call parser fixes (xllama #610). Delivered and used: `top_k`/`repetition_penalty` with the accepted fields in `/health` `sampling` (#609, used by `api/sampling.py`), the llama.cpp commit and applied patches in `/health` `runtime` (#611); also used when the server reports them: `/health` `version` and capabilities and `/v1/models` `n_ctx`/`kind`/`role`/display name (#572), `reasoning_content` (#574), `usage.completion_tokens_details.reasoning_tokens` (#585), `usage.prompt_tokens_details.cached_tokens` (#595). `api/catalog.py` stays as the fallback for servers before #572.
+Open: per-model sampling in `/v1/models` and the manifest (xllama #622, #643; v1.11), and `GET /api/catalog` (v1.11). Delivered: the upstream LFM2 tool-call parser fixes (#610, #625; measured with `scripts/console/lfm2_parser_probes.py`: on lfm25-8b-a1b an undeclared call is returned as made, 6/8, instead of forced onto a declared tool; receipts #644). Delivered and used: `top_k`/`repetition_penalty` with the accepted fields in `/health` `sampling` (#609, used by `api/sampling.py`), the llama.cpp commit and applied patches in `/health` `runtime` (#611); also used when the server reports them: `/health` `version` and capabilities and `/v1/models` `n_ctx`/`kind`/`role`/display name (#572), `reasoning_content` (#574), `usage.completion_tokens_details.reasoning_tokens` (#585), `usage.prompt_tokens_details.cached_tokens` (#595). `api/catalog.py` stays as the fallback for servers before #572.
 
 ## Not planned
 

@@ -66,7 +66,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `cli/trust` | `ensure_trust`: tools in a folder only if trusted, asked once, or refused |
 | `cli/` (commands) | Thin typer layer: argument parsing and wiring only |
 
-Tests mirror the layers: `tests/api`, `tests/harness`, `tests/ui`, `tests/daemon`, `tests/cli`, plus `tests/e2e` (real `xlr` processes and daemon against the fake xllama in `tests/fakes`), `tests/live` against a console and `tests/test_layers.py` for the import rule.
+`scripts/console/` holds the hardware-in-the-loop measurements (card sampling vs server defaults, tool calls before and after a server build) with the rules for the shared console; their receipts live in xllama `bench/results/`. Tests mirror the layers: `tests/api`, `tests/harness`, `tests/ui`, `tests/daemon`, `tests/cli`, plus `tests/e2e` (real `xlr` processes and daemon against the fake xllama in `tests/fakes`), `tests/live` against a console and `tests/test_layers.py` for the import rule.
 
 ## Wire contract (xllama `docs/api-endpoint.md`)
 
