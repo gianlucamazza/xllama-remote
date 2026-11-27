@@ -85,6 +85,6 @@ quote-style = "double"
 [tool.mypy]
 python_version = "3.11"
 strict = true
-files = ["src", "tests/fakes"]
+files = ["src", "tests/fakes", "scripts/console"]
 warn_unused_ignores = true
 show_error_codes = true
