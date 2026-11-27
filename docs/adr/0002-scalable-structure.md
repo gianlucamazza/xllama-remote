@@ -66,3 +66,12 @@ xllama #609 shipped (xllama #616, in v1.10.0): `/health` lists the sampling fiel
 - One difference from the decision text: `seed` stays a per-request option. The evals vary it per trial, and no model card sets it.
 - Model-card values for the catalogue (`api/catalog.py`) still enter only after `xlr model eval --compare` shows no regression; this change adds none.
 
+## Amendment, 2026-11-27: where per-model values live
+
+Decided with the xllama maintainers. It replaces the line above about model-card values entering `api/catalog.py`, and the 2026-11-26 sentence that called them "for the xllama catalogue".
+
+- **The server owns per-model defaults.** Sampling values from a model card go in the xllama manifest (`uwp/models/manifest.json`, milestone v1.11.0). There they serve every client (GUI, Open WebUI, scripts, xlr) from one source. On xllama a request field that is left out takes the model's value, then the server's global default (`sampling.h`: top_p 0.9, top_k 40, repetition_penalty 1.1). The xllama precedence is request > user setting > model > global.
+- **xlr sends only what the user chose.** Once `/v1/models` reports each model's effective `sampling` with sources (xllama v1.11 PR 2), the `ModelProfile` backend layer reads it from there, for display and checks. Requests then carry only explicit `[models."<id>"]` overrides. The per-model values in `api/catalog.py` (temperature 0.1 on every LFM model) are removed then, not before: removing them earlier would drop LFM requests to the server's global temperature 0.8.
+- **Download suggestions come from the server.** When `/health` lists `catalog` (xllama v1.11 PR 4), xlr reads `GET /api/catalog`, and the hand-written copy of the manifest in `api/catalog.py` is retired. A server without the route gets no suggestions, and xlr says why.
+- **Unchanged:** sampling negotiation (decision 5, the `/health` `sampling` list) and xlr's context trimming. Trimming is the client's policy for its own transcript; the server's prompt fit is a safety net, not a replacement.
+
