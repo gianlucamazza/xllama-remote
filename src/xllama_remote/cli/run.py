@@ -7,7 +7,6 @@ import sys
 import time
 from collections.abc import Callable
 from contextlib import ExitStack, closing, suppress
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import urlsplit
@@ -152,7 +151,8 @@ def run(
         target = latest.id if latest else None
     # Through the daemon only what it can run as asked: tools in a folder
     # trusted for good, no --yolo (over HTTP everything asks), and the
-    # daemon's own step and token limits. Everything else stays here, and
+    # daemon's own step and token limits and the model's own sampling (a turn
+    # over HTTP carries no per-request --temperature). Everything else stays here, and
     # then a session the daemon has open is refused (two writers).
     remote = (
         tools != "none"
@@ -188,13 +188,13 @@ def run(
         with st.client() as probe:
             model = st.pick_model(probe, model, session_model=session.model if session else None)
             prof = st.model_profile(probe, model)
+            if temperature is not None:  # --temperature is an override on both paths
+                prof = prof.with_overrides(temperature=temperature)
     except XlrError as exc:
         fail(exc)
     warn_language(model, prof, language)
     if tools == "none":
         sampling = prof.sampling
-        if temperature is not None:  # --temperature wins over the model's value
-            sampling = replace(sampling, temperature=temperature)
         max_tokens = reply_budget(max_tokens, prof)
         _chat(
             st,

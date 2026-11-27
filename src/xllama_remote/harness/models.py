@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -99,6 +99,25 @@ class ModelProfile:
         if self.server_sampling:
             values = {k: v for k, v in values.items() if self.sources.get(k) == "override"}
         return Sampling(**values)
+
+    def with_overrides(self, **values: float | int) -> ModelProfile:
+        """This profile with explicit sampling values, marked as overrides.
+
+        The one way to set a value the user chose (``--temperature``, an
+        eval arm): an override is sent on every backend, including one that
+        applies its own model values (``server_sampling``), while a plain
+        ``dataclasses.replace`` would change the value but not its source."""
+        unknown = sorted(set(values) - set(SAMPLING_FIELDS))
+        if unknown:
+            raise ValueError(f"not sampling fields: {', '.join(unknown)}")
+        missing = sorted(k for k, v in values.items() if v is None)
+        if missing:
+            raise ValueError(f"no value for: {', '.join(missing)}")
+        changes: dict[str, Any] = {
+            **values,
+            "sources": {**self.sources, **dict.fromkeys(values, "override")},
+        }
+        return replace(self, **changes)
 
     def covers(self, language: str | None) -> bool | None:
         """Whether the model lists ``language`` (ISO 639-1); None if unknown."""

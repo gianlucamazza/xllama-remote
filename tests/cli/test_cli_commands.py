@@ -621,3 +621,40 @@ def test_a_resumed_sessions_missing_model_falls_back_with_a_note(
     chosen = st.pick_model(None, None, session_model="gone-model")  # type: ignore[arg-type]
     assert chosen == "lfm25-350m"
     assert "gone-model is not on this console" in capsys.readouterr().err
+
+
+@respx.mock
+def test_run_temperature_reaches_the_agent_request(
+    runner: CliRunner, configured_env: str, tmp_path: Path
+) -> None:
+    """--temperature used to reach only the plain-chat path; with tools it was dropped."""
+    respx.get(f"{BASE_URL.removesuffix('/v1')}/health").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+    respx.get(f"{BASE_URL}/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m", "active": True}]})
+    )
+    sent: list[dict[str, Any]] = []
+
+    def _reply(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json=_completion("done"))
+
+    respx.post(CHAT_URL).mock(side_effect=_reply)
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "-t",
+            "read",
+            "--trust",
+            "--no-daemon",
+            "--cwd",
+            str(tmp_path),
+            "--temperature",
+            "0.3",
+            "hi",
+        ],
+    )
+    assert result.exit_code == 0, cli_output(result)
+    assert sent and sent[0]["temperature"] == 0.3 and sent[0].get("tools")

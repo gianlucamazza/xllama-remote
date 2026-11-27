@@ -113,6 +113,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 
 ### Fixed
 
+- `xlr run --temperature` reaches the request with tools on, the default; only plain chat (`-t none`) used it. Explicit sampling values now go through one place (`ModelProfile.with_overrides`), which also fixes `scripts/console/card_sampling_eval.py` on consoles that apply their own model values: its card arm was sent as the base arm.
 - `xlr model eval`: `pass_rate`, `pass_all_trials` and `--compare` ignored the abstention check (they re-implemented a case's pass without it), so a failed abstention case counted as passed there. They now share one definition with the summary.
 - Plain chat (`-t none`, or an untrusted folder such as home) tells the model that no tools are available, so it no longer claims it can read files or invents a folder listing; the REPL says so at startup too. The agent's system message is rebuilt every run and no longer saved in the session (a first agent turn after chat turns used to store it mid-history). Tool retrieval also uses the previous user request, so a follow-up such as "riprova" finds the tools the request before it needed; the evals do the same and gain follow-up cases.
 - **Reasoning models:**

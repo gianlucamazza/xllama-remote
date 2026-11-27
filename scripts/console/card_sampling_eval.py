@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +51,13 @@ def parse_card(spec: str) -> tuple[str, dict[str, Any]]:
         except ValueError as exc:
             raise argparse.ArgumentTypeError(f"{item!r}: {exc}") from exc
     return model, values
+
+
+def arms(base: models.ModelProfile, card: dict[str, Any]) -> dict[str, models.ModelProfile]:
+    """The two arms: the profile as resolved, and the same with the card's
+    values as explicit overrides, so they are sent on every backend (a
+    console that applies its own model values sends only overrides)."""
+    return {"base": base, "card": base.with_overrides(**card)}
 
 
 def parser() -> argparse.ArgumentParser:
@@ -83,8 +89,7 @@ def main(argv: list[str] | None = None) -> None:
         for model, card in args.card:
             entry = listed[model].raw if model in listed else None
             base = models.resolve(model, backend="xllama", client=client, entry=entry)
-            arms = {"base": base, "card": replace(base, **card)}
-            for arm, prof in arms.items():
+            for arm, prof in arms(base, card).items():
                 print(
                     f"== {model} {arm} {prof.sampling} {len(cases)} cases × {args.trials}",
                     flush=True,
