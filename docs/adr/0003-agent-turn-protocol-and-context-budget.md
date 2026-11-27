@@ -49,7 +49,9 @@ The other causes belong to the server and are tracked there: xllama #655 (Qwen3 
 3. **Which models enforce it is a per-model fact, `ModelProfile.tool_choice_required`,** resolved like the other profile fields:
    - **xllama with `/v1/models` per-model capabilities (#572):** the model's `capabilities.tools`. Wherever a tool proposal is accepted, xllama always enforces `required`: the reply starts with the call, after the reasoning for a thinking model, on JSON and SSE alike (#563). Every unsupported case is a `400` before the model loads; it is never "accepted and ignored". The xllama maintainers confirmed this. `/health` `capabilities.tools` is build-wide and is not used for this.
    - **xllama without per-model capabilities:** `False`. The catalogue fallback's `tools = True` (`from_xllama_catalogue`) says a model can take tools, not that `required` is enforced, so nothing is inferred from a server's age.
-   - **`openai` backends:** `True`, since `required` is part of the API they implement. One kind covers OpenAI, llama.cpp, vLLM and Ollama, and Ollama accepts the field and ignores it. `[models."<id>"] tool_choice_required = false` is the override for such a server.
+   - **Ollama:** `False`. xlr already recognises it (`probe_ollama`, for `owned_by` `library`/`ollama`), and its OpenAI layer accepts the field and ignores it.
+   - **Other `openai` backends** (OpenAI, llama.cpp, vLLM): `True`, since `required` is part of the API they implement.
+   - **Override:** `[models."<id>"] tool_choice_required = …` covers a server xlr cannot tell apart.
    - **Where it is `False`:** the loop works as today, and a text reply is the answer.
 4. **One stored form.** `finish` and `ask_user` exist only inside a run.
    - **Saved history:** the answer or question is saved as an ordinary assistant text message (`{"role": "assistant", "content": answer}`), never as the control call. During the run, the control call is not sent back to the model: the run ends on it.
