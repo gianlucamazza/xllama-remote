@@ -7,7 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no release is tagged yet. Entries describe the current behaviour; intermediate steps are in the git history.
+## [0.2.0] - 2026-11-27
+
+Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behaviour at release; intermediate steps are in the git history.
 
 ### Added
 

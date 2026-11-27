@@ -1,6 +1,6 @@
 # Roadmap
 
-## v0.2
+## v0.2.0 (released 2026-11-27)
 
 - Every LAN API endpoint as a command: `health`, `model ls`/`show`/`pull`, `run -t none` (chat), `embed`, `image`, `train status`/`prefs`
 - Config profiles; `--json` on read commands; stable exit codes; `xlr doctor`
@@ -11,7 +11,7 @@
 - The REPL (bare `xlr`) with slash commands, multiline editing, history search, completion, request progress, session selection, tool approvals, and streamed chat and agent previews
 - Live contract suite (`tests/live`, gated by `XLR_LIVE_BASE_URL`)
 
-## Done since v0.2
+## Also in v0.2.0
 
 - **Per-model sampling from the console** (#74, [ADR 0002](adr/0002-scalable-structure.md)): on consoles with `/health` `model_sampling` (xllama ≥ 1.11) each model's values come from `/v1/models` and requests carry only explicit overrides (`[models."<id>"]`, `--temperature`, `ModelProfile.with_overrides`); checked on 1.10.0.2045. The catalogue's sampling remains the fallback for older consoles.
 - **Local runtime daemon** ([ADR 0001](adr/0001-local-daemon.md), #38–#47): `xlr daemon start` (#50) on loopback (or a private LAN address with `--allow-lan`) with HTTP+SSE and an always-required bearer token. In-process `SessionRuntime` (#49); sessions and turns over the API (#52); tool approvals asked of the attached client, denied when nobody answers (#55); one controller per session and one console request at a time (#58); `xlr`, `xlr sessions resume` and `xlr run` with tools attach to it automatically and `xlr attach [ID]` explicitly, `--no-daemon` opts out (#61); `--allow-lan` (#62); a thin web client for a phone (#64). A fake xllama and end-to-end tests run all of it in CI without a console (#65).
