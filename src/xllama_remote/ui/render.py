@@ -96,11 +96,30 @@ def jsonl_event(event: AgentEvent) -> None:
 
 
 def event_printer(
-    fmt: OutputFormat, quiet: bool = False, *, cwd: Path | None = None
+    fmt: OutputFormat,
+    quiet: bool = False,
+    *,
+    cwd: Path | None = None,
+    warnings: list[str] | None = None,
 ) -> Callable[[AgentEvent], None] | None:
+    """How agent events reach the user. With ``warnings``, the run's warnings
+    are also collected there for the result object's ``warnings`` key (``json``
+    prints nothing else; ``stream-json`` has streamed them as events too)."""
+
+    def collect(event: AgentEvent) -> None:
+        if warnings is not None and event.kind == "warning":
+            warnings.append(event.message)
+
     if fmt == "stream-json":
-        return jsonl_event
-    if fmt == "json" or quiet:
+
+        def stream(event: AgentEvent) -> None:
+            jsonl_event(event)
+            collect(event)
+
+        return stream
+    if fmt == "json":
+        return collect if warnings is not None else None
+    if quiet:
         return None
     return lambda event: print_event(event, cwd=cwd)
 
@@ -341,6 +360,20 @@ class ReplStream:
 
 
 def result_object(**fields: Any) -> dict[str, Any]:
-    """The single ``--output-format json`` object (same keys for chat and agent)."""
-    keys = ("final", "stopped", "steps", "model", "finish_reason", "usage", "session", "messages")
+    """The single ``--output-format json`` object (same keys for chat and agent).
+
+    ``trace`` has one entry per request (``StepTrace.as_dict``); ``warnings``
+    the run's warnings, which ``json`` does not print as they happen."""
+    keys = (
+        "final",
+        "stopped",
+        "steps",
+        "model",
+        "finish_reason",
+        "usage",
+        "trace",
+        "warnings",
+        "session",
+        "messages",
+    )
     return {k: fields.get(k) for k in keys}

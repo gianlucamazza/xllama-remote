@@ -12,7 +12,7 @@ import respx
 
 from tests.conftest import BASE_URL
 from xllama_remote.api.client import XllamaClient
-from xllama_remote.harness.agent import Agent, AgentEvent
+from xllama_remote.harness.agent import Agent, AgentEvent, StepTrace
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.tools import get_tools
 
@@ -310,3 +310,73 @@ def test_every_step_of_a_run_sends_the_same_environment_block(
     ]
     assert len(blocks) == 2 and blocks[0] == blocks[1]
     assert sent[0]["tools"] == sent[1]["tools"]
+
+
+@respx.mock
+def test_trace_has_one_entry_per_request_with_its_own_usage(tmp_path: Path) -> None:
+    (tmp_path / "notes.txt").write_text("42\n")
+    call = _call("read_file", {"path": "notes.txt"})
+    call_body = json.loads(call.content)
+    call_body["usage"] = {"prompt_tokens": 300, "completion_tokens": 20}
+    empty = {
+        "choices": [{"message": {"role": "assistant", "content": ""}, "finish_reason": "length"}],
+        "usage": {"prompt_tokens": 400, "completion_tokens": 90},
+    }
+    replies = iter([httpx.Response(200, json=call_body), httpx.Response(200, json=empty)])
+    respx.post(CHAT_URL).mock(side_effect=lambda _r: next(replies))
+
+    events: list[AgentEvent] = []
+    result = _agent(tmp_path, events).run("What is in notes.txt?")
+
+    assert [s.as_dict() for s in result.trace] == [
+        {
+            "step": 1,
+            "finish_reason": "tool_calls",
+            "usage": {"prompt_tokens": 300, "completion_tokens": 20},
+            "tool_calls": 1,
+            "empty": False,
+        },
+        {
+            "step": 2,
+            "finish_reason": "length",
+            "usage": {"prompt_tokens": 400, "completion_tokens": 90},
+            "tool_calls": 0,
+            "empty": True,
+        },
+    ]
+    assert result.finish_reason == "length"
+    assert result.usage["prompt_tokens"] == 700  # the sum stays as before
+    assert any(e.kind == "warning" for e in events)
+
+
+@respx.mock
+def test_a_context_retry_is_not_a_step_of_the_trace(tmp_path: Path) -> None:
+    full = httpx.Response(
+        400,
+        json={
+            "error": {
+                "message": "context full",
+                "code": "context_length_exceeded",
+                "param": "tools",
+            }
+        },
+    )
+    replies = iter([full, _text("ok")])
+    respx.post(CHAT_URL).mock(side_effect=lambda _r: next(replies))
+    result = _agent(tmp_path).run("hi")
+    assert result.stopped == "done"
+    assert [(s.step, s.finish_reason) for s in result.trace] == [(1, "stop")]
+
+
+def test_a_serialized_step_reads_back_and_malformed_entries_are_none() -> None:
+    step = StepTrace(2, "stop", {"prompt_tokens": 5}, 0, empty=True)
+    assert StepTrace.from_dict(step.as_dict()) == step
+    assert StepTrace.from_dict({"step": "2", "tool_calls": 0, "usage": {}}) is None
+    assert StepTrace.from_dict("nope") is None
+    odd = StepTrace.from_dict(
+        {"step": 1, "tool_calls": 0, "usage": {"a": 1, "b": "x"}, "finish_reason": 3}
+    )
+    assert odd == StepTrace(1, None, {"a": 1}, 0, empty=False)
+    assert StepTrace.from_dict({"step": True, "tool_calls": 0, "usage": {}}) is None
+    flags = StepTrace.from_dict({"step": 1, "tool_calls": 0, "usage": {"n": True}, "empty": 1})
+    assert flags == StepTrace(1, None, {}, 0, empty=False)

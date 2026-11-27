@@ -103,7 +103,7 @@ Use `--no-agent-stream` with `xlr` or `xlr sessions resume` to wait for full age
 | `-c/--continue` · `--no-save` (REPL) | Continue the last session (`run` also takes `--cid ID`) · keep this run in memory only |
 | `--max-steps N` · `--max-tokens N` (run) | Tool rounds (default 8) · reply tokens (default 512; reasoning models get what the prompt leaves) |
 | `--lang CODE` · `--temperature T` · `--system TEXT` (run) | Reply language · sampling · system message (`-t none`) |
-| `-o text\|json\|stream-json` · `--stream/--no-stream` (run) | Output format · token streaming (`-t none`) |
+| `-o text\|json\|stream-json` · `--stream/--no-stream` (run) | Output format (`json`: one object with `final`, `stopped`, `finish_reason`, `usage`, `trace` (one entry per request: `finish_reason`, its `usage`, `tool_calls`, `empty`) and `warnings`) · token streaming (`-t none`) |
 
 ### Environment variables
 
