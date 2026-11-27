@@ -75,3 +75,5 @@ Decided with the xllama maintainers. It replaces the line above about model-card
 - **Download suggestions come from the server.** When `/health` lists `catalog` (xllama v1.11 PR 4), xlr reads `GET /api/catalog`, and the hand-written copy of the manifest in `api/catalog.py` is retired. A server without the route gets no suggestions, and xlr says why.
 - **Unchanged:** sampling negotiation (decision 5, the `/health` `sampling` list) and xlr's context trimming. Trimming is the client's policy for its own transcript; the server's prompt fit is a safety net, not a replacement.
 
+Implementation note (2026-11-27): the server-wide signal is `/health` `capabilities.model_sampling` (xllama #622); `/v1/models` gives every chat entry its effective `sampling` with a `source` per field (`model` or `default`). With the capability, `ModelProfile.server_sampling` is set and `profile.sampling` keeps only override-sourced fields. A console without it (v1.10 and earlier) keeps the previous behaviour, so the per-model values in `api/catalog.py` are not deleted but kept as that fallback, in the role the catalogue already has for servers before #572.
+

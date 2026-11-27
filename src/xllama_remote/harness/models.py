@@ -82,11 +82,23 @@ class ModelProfile:
     system_prompt: str | None
     keep_reasoning: bool
     sources: dict[str, str] = field(default_factory=dict)
+    # The server applies each model's own sampling to fields a request leaves
+    # out (xllama model_sampling): then a request carries only overrides.
+    server_sampling: bool = False
 
     @property
     def sampling(self) -> Sampling:
-        """The model's sampling settings, as one value for a request."""
-        return Sampling(self.temperature, self.top_p, self.top_k, self.repetition_penalty)
+        """The sampling a request carries.
+
+        Where the server applies per-model values itself, only the user's
+        ``[models."<id>"]`` overrides: the server's model and global values
+        fill the rest, so one place (its manifest) holds them for every
+        client. Elsewhere, every resolved value (overrides, models.dev, the
+        catalogue fallback)."""
+        values = {name: getattr(self, name) for name in SAMPLING_FIELDS}
+        if self.server_sampling:
+            values = {k: v for k, v in values.items() if self.sources.get(k) == "override"}
+        return Sampling(**values)
 
     def covers(self, language: str | None) -> bool | None:
         """Whether the model lists ``language`` (ISO 639-1); None if unknown."""
@@ -123,6 +135,7 @@ def from_models_entry(entry: dict[str, Any]) -> dict[str, Any]:
     )
     if n_ctx:
         found["n_ctx"] = n_ctx
+    found.update(_entry_sampling(entry))
     caps = entry.get("capabilities")
     params = entry.get("supported_parameters")
     tool_keys = {"tools", "tool_use", "trained_for_tool_use", "function_calling"}
@@ -143,6 +156,38 @@ def from_models_entry(entry: dict[str, Any]) -> dict[str, Any]:
         found["tools"] = bool(names & tool_keys)
         found["reasoning"] = bool(names & reasoning_keys)
     return found
+
+
+SAMPLING_FIELDS = ("temperature", "top_p", "top_k", "repetition_penalty")
+
+
+def _entry_sampling(entry: dict[str, Any]) -> dict[str, Any]:
+    """xllama's per-model ``sampling`` (v1.11): the values the server applies
+    to a request that leaves them out, with ``_sampling_sources`` saying which
+    come from the model's card ("model") and which are global ("default")."""
+    raw = entry.get("sampling")
+    if not isinstance(raw, dict):
+        return {}
+    found: dict[str, Any] = {}
+    for name in SAMPLING_FIELDS:
+        value: Any = raw.get(name)
+        if _number(value) and not (name == "top_k" and not float(value).is_integer()):
+            found[name] = int(value) if name == "top_k" else float(value)
+    origin = raw.get("source")
+    if isinstance(origin, dict):
+        found["_sampling_sources"] = {
+            k: str(v) for k, v in origin.items() if k in found and isinstance(v, str)
+        }
+    return found
+
+
+def server_applies_model_sampling(client: XllamaClient | None) -> bool:
+    """The server fills a request's missing sampling fields with each model's
+    own values (xllama ``/health`` ``capabilities.model_sampling``)."""
+    if client is None:
+        return False
+    caps = client.server_info().get("capabilities")
+    return isinstance(caps, dict) and caps.get("model_sampling") is True
 
 
 def probe_llamacpp(client: XllamaClient) -> dict[str, Any]:
@@ -324,6 +369,7 @@ def resolve(
             probed.update(probe_llamacpp(client))
         if client is not None and model_id and entry.get("owned_by") in ("library", "ollama"):
             probed.update(probe_ollama(client, model_id))
+    entry_sources = probed.pop("_sampling_sources", {})
     layers.append(("backend", probed))
     if model_id and backend != "xllama":
         db = database if database is not None else load_models_dev()
@@ -346,6 +392,10 @@ def resolve(
         else:
             values[name] = DEFAULTS[name]
             sources[name] = "default"
+    # Say where the server's sampling value comes from: its model card or global.
+    for name, origin in entry_sources.items():
+        if sources.get(name) == "backend":
+            sources[name] = f"backend ({origin})"
     languages = values["languages"]
     return ModelProfile(
         id=model_id,
@@ -361,6 +411,7 @@ def resolve(
         system_prompt=values["system_prompt"],
         keep_reasoning=bool(values["keep_reasoning"]),
         sources=sources,
+        server_sampling=backend == "xllama" and server_applies_model_sampling(client),
     )
 
 

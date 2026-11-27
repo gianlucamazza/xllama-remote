@@ -63,6 +63,9 @@ CATALOG: dict[str, CatalogEntry] = {
 
 # Model-card facts. LFM2.5: "English, Arabic, Chinese, French, German, Japanese,
 # Korean, Spanish", temperature 0.1 (huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct).
+# The sampling here only serves consoles before xllama v1.11: from v1.11 the
+# server applies each model's values itself (model_sampling, ADR 0002), and a
+# request carries only the user's overrides.
 # Llama 3.2: English, German, French, Italian, Portuguese, Hindi, Spanish, Thai.
 LFM_LANGS = ("en", "ar", "zh", "fr", "de", "ja", "ko", "es")
 LLAMA32_LANGS = ("en", "de", "fr", "it", "pt", "hi", "es", "th")

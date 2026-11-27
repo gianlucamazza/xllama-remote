@@ -122,3 +122,85 @@ def test_model_show_says_which_sampling_values_the_backend_ignores(
     shown = json.loads(runner.invoke(app, ["model", "show", "lfm25-350m", "--json"]).stdout)
     assert shown["top_k"] == 50 and shown["sources"]["top_k"] == "override"
     assert shown["sampling_ignored"] == ["top_k"]  # an xllama before #609 does not list it
+
+
+V111_ENTRY = {
+    "id": "lfm25-1.2b-instruct",
+    "kind": "gguf",
+    "sampling": {
+        "temperature": 0.1,
+        "top_p": 0.9,
+        "top_k": 50,
+        "repetition_penalty": 1.05,
+        "source": {
+            "temperature": "model",
+            "top_p": "default",
+            "top_k": "model",
+            "repetition_penalty": "model",
+        },
+    },
+}
+
+
+def _client(health: dict[str, Any]) -> XllamaClient:
+    return XllamaClient(BASE_URL, negotiate_sampling=True, server_info=health)
+
+
+def test_a_console_that_applies_model_sampling_gets_only_overrides() -> None:
+    from xllama_remote.harness import models
+
+    health = {"capabilities": {"model_sampling": True}, "sampling": XLLAMA_609}
+    with _client(health) as client:
+        prof = models.resolve(
+            "lfm25-1.2b-instruct",
+            backend="xllama",
+            client=client,
+            entry=V111_ENTRY,
+            overrides={"top_k": 20},
+        )
+    assert prof.server_sampling
+    # Shown as the server reports them, with where each value comes from.
+    assert (prof.temperature, prof.top_p, prof.top_k, prof.repetition_penalty) == (
+        0.1,
+        0.9,
+        20,
+        1.05,
+    )
+    assert prof.sources["temperature"] == "backend (model)"
+    assert prof.sources["top_p"] == "backend (default)"
+    assert prof.sources["top_k"] == "override"
+    # Sent: the user's override only; the server fills the rest from its manifest.
+    assert prof.sampling == Sampling(top_k=20)
+
+
+def test_a_1_10_console_keeps_the_catalogue_fallback() -> None:
+    from xllama_remote.harness import models
+
+    with _client({"service": "xllama", "sampling": XLLAMA_609}) as client:  # no model_sampling
+        prof = models.resolve(
+            "lfm25-1.2b-instruct",
+            backend="xllama",
+            client=client,
+            entry={"id": "lfm25-1.2b-instruct"},
+            overrides={},
+        )
+    assert not prof.server_sampling
+    assert prof.sampling == Sampling(temperature=0.1) and prof.sources["temperature"] == "xllama"
+
+
+@respx.mock
+def test_other_backends_never_read_health_for_model_sampling() -> None:
+    from xllama_remote.harness import models
+
+    health = respx.get(HEALTH_URL).mock(return_value=httpx.Response(200, json={}))
+    with XllamaClient(BASE_URL) as client:
+        prof = models.resolve(
+            "some-model",
+            backend="openai",
+            client=client,
+            entry={"id": "some-model"},
+            overrides={"top_k": 5},
+            database={},
+        )
+    assert not prof.server_sampling and prof.sampling == Sampling(top_k=5)
+    assert health.call_count == 0

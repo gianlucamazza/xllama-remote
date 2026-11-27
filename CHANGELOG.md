@@ -11,6 +11,7 @@ Everything since the 0.1.0 scaffold; `pyproject.toml` already says 0.2.0, no rel
 
 ### Added
 
+- Per-model sampling from the console: on xllama ≥ 1.11 (`/health` `model_sampling`), each model's values come from `/v1/models` `sampling` (`xlr model show` labels them `backend (model)` or `backend (default)`), and requests carry only your `[models."<id>"]` overrides, so the console's manifest is the one place that holds them. Older consoles keep xlr's catalogue values.
 - `scripts/console/`: the console measurements behind the LFM2.5 card sampling and the LFM2 parser backports in xllama (`card_sampling_eval.py`, `lfm2_parser_probes.py`), with `--base-url` from the active profile and the rules for the shared console.
 - A fake xllama for development and tests (`tests/fakes/xllama.py`, `python -m tests.fakes.xllama`): the v1.10 LAN API shapes with no model, one compute slot, paths picked by markers in the message. `tests/e2e/` runs real `xlr` processes and a real daemon against it (CONTRIBUTING «Testing without a console»).
 - The daemon's web client (#46, #47) at `/`: a phone or a browser pastes the token once (kept in that tab), lists and starts sessions, chats with streamed replies, and allows or denies tool calls on cards; a reload resumes the session, a running turn and an open question. Strict CSP, text-only rendering, the token never in a URL. The `turn` event now carries the user's message.
