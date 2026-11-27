@@ -37,7 +37,10 @@
 
 ## Next
 
-- **Model-card sampling values**: measure the LFM2.5 cards' `top_k`/`repetition_penalty` (8B: 0.2/80/1.05; 1.2B: 0.1/50/1.05) with `xlr model eval --compare` and add them to `api/catalog.py` if nothing regresses.
+- **Per-model values from the server** ([ADR 0002](adr/0002-scalable-structure.md), amendment 2026-11-27):
+  - after xllama v1.11 PR 2, read each model's `sampling` from `/v1/models` in the `ModelProfile` backend layer, send only `[models."<id>"]` overrides, and drop the per-model sampling from `api/catalog.py`;
+  - after PR 4, take download suggestions from `GET /api/catalog` when `/health` lists `catalog`, and retire the hand-written manifest copy (no suggestions, with a reason, on servers without it).
+  The LFM2.5 model-card values are measured with `xlr model eval --compare` and, if nothing regresses, go in the xllama manifest, not here.
 
 - **Local runtime daemon** ([ADR 0001](adr/0001-local-daemon.md), #38–#47): `xlr daemon` on loopback with HTTP+SSE and an always-required bearer token. It keeps several sessions open, each with one controller, and runs one console request at a time. The CLI attaches to it automatically (`--no-daemon` opts out), `--allow-lan` is opt-in, and a thin web client lets a phone continue a session while tools run on the PC. Order: `SessionRuntime` (#39), server (#40), sessions and turns (#41), approvals (#42), auto-attach (#43), several sessions (#44), LAN (#45), web client (#46, #47).
 
