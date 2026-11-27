@@ -1,6 +1,6 @@
 # ADR 0001: a local runtime daemon (HTTP+SSE)
 
-- **Status:** accepted (architecture and policy, «Decision»). The items under «Defaults this ADR proposes» are proposals: the implementing issue may change them, and says so in its PR.
+- **Status:** implemented (#49, #50, #52, #55, #58, #61, #62, #64; 2026-11-27). The items under «Defaults this ADR proposes» were proposals; where an implementing issue changed one, an *Amended in #…* note (the issue's number) says so next to it. Follow-ups: #67–#72.
 - **Date:** 2026-11-26
 - **Issues:** #38 (this ADR), #39–#47 (implementation)
 
