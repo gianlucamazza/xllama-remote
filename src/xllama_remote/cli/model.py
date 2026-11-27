@@ -17,6 +17,8 @@ from xllama_remote.api.wire import ModelInfo
 from xllama_remote.cli.state import JsonOpt, State, fail, state
 from xllama_remote.ui import output
 
+SAMPLING_FIELDS = ("temperature", "top_p", "top_k", "repetition_penalty")
+
 model_app = typer.Typer(help="Models on the console.", no_args_is_help=True)
 
 
@@ -86,10 +88,14 @@ def show(
                 st, client, model_id, found.active if found else None, found.raw if found else None
             )
             backend = st.backend(client)
+            accepted = client.sampling_fields()
     except XlrError as exc:
         fail(exc)
     info["on_backend"] = on_backend
     info["backend"] = backend
+    # The model's sampling values this backend would not take (api/sampling.py).
+    profile_sampling = {k: info[k] for k in SAMPLING_FIELDS if info.get(k) is not None}
+    info["sampling_ignored"] = sorted(k for k in profile_sampling if k not in accepted)
     if as_json:
         output.emit_json(info)
         return
@@ -99,10 +105,11 @@ def show(
     status = "active" if info["active"] else "available" if on_backend else "not on this backend"
     con.print(f"  status: {status}", markup=False)
     src = info["sources"]
-    for name in ("n_ctx", "tools", "reasoning", "languages", "temperature", "max_tools"):
+    for name in ("n_ctx", "tools", "reasoning", "languages", *SAMPLING_FIELDS, "max_tools"):
         value = info[name]
         shown = ", ".join(value) if isinstance(value, list) else value
-        con.print(f"  {name}: {shown}  [{src.get(name, 'default')}]", markup=False)
+        ignored = "  (ignored by this backend)" if name in info["sampling_ignored"] else ""
+        con.print(f"  {name}: {shown}  [{src.get(name, 'default')}]{ignored}", markup=False)
 
 
 @model_app.command("pull")

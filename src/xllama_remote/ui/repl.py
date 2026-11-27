@@ -59,7 +59,7 @@ ALIASES = {"/models": "/model", "/m": "/model", "/quit": "/exit", "/q": "/exit",
 DETAILS = {
     "/model": "/model ID switches to a chat model the backend serves; a mistyped id gets "
     "suggestions. Bare /model opens a picker (a list with --plain-repl).\n"
-    "Context, tool count, reply budget and temperature follow the model.",
+    "Context, tool count, reply budget and sampling follow the model.",
     "/tools": "/tools PROFILE sets the tools offered to the model: none (plain chat), "
     "read, edit, shell, web, all. The status bar shows the current one.",
     "/compact": "/compact asks the model to summarize older turns (kept facts survive); "
@@ -312,7 +312,7 @@ class Repl:
         return None
 
     def apply_profile(self, prof: ModelProfile) -> None:
-        """Context, tools, reply budget, reasoning and temperature from a profile:
+        """Context, tools, reply budget, reasoning and sampling from a profile:
         one rule at startup and on /model."""
         self.runtime.apply_profile(prof)
 

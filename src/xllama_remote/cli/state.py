@@ -54,17 +54,24 @@ class State:
         cfg = self.cfg()
         retry = RetryPolicy(enabled=self.wait_s > 0, budget_s=self.wait_s, on_retry=notice)
         timeout = httpx.Timeout(cfg.timeout_s, connect=5.0, write=30.0, pool=5.0)
-        return XllamaClient(cfg.base_url, retry=retry, api_key=cfg.api_key, timeout=timeout)
+        return XllamaClient(
+            cfg.base_url,
+            retry=retry,
+            api_key=cfg.api_key,
+            timeout=timeout,
+            # Only an xllama console's /health lists the sampling fields it takes.
+            negotiate_sampling=cfg.backend in ("auto", "xllama"),
+            server_info=self._health_body,
+        )
 
     def model(self, explicit: str | None) -> str | None:
         return explicit or self.cfg().model
 
     def _health(self, client: XllamaClient) -> dict[str, Any]:
+        # Best effort, like all metadata: {} falls back to the tables. Read
+        # once per command; the clients made after it start with it.
         if self._health_body is None:
-            try:
-                self._health_body = client.health()
-            except Exception:  # best effort, like all metadata: fall back to the table
-                self._health_body = {}
+            self._health_body = client.server_info()
         return self._health_body
 
     def backend(self, client: XllamaClient) -> str:

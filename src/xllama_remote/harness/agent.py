@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 from xllama_remote.api.client import ProgressCallback, XllamaClient
 from xllama_remote.api.errors import ApiError, ContextLengthError
+from xllama_remote.api.sampling import Sampling
 from xllama_remote.api.wire import Completion, StreamEvent, ToolCall
 from xllama_remote.harness import environment
 from xllama_remote.harness.cancel import CancelToken
@@ -143,7 +144,7 @@ class Agent:
         model: str | None = None,
         hooks: list[HookSpec] | None = None,
         max_steps: int = 8,
-        temperature: float | None = None,
+        sampling: Sampling | None = None,
         max_tokens: int = 512,
         n_ctx: int | None = None,
         on_event: Callable[[AgentEvent], None] | None = None,
@@ -170,9 +171,9 @@ class Agent:
         self.model = model
         self.hooks = hooks or []
         self.max_steps = max_steps
-        # None = the backend's default; profiles carry model-card recommendations.
-        self.temperature = (
-            temperature if temperature is not None else (profile.temperature if profile else None)
+        # Unset fields are the backend's default; profiles carry model-card values.
+        self.sampling = (
+            sampling if sampling is not None else (profile.sampling if profile else Sampling())
         )
         self.max_tokens = reply_budget(max_tokens, profile)
         self.reasoning = bool(profile and profile.reasoning)
@@ -214,7 +215,7 @@ class Agent:
         options: dict[str, Any] = {
             "model": self.model,
             "max_tokens": self.last_budget,
-            "temperature": self.temperature,
+            "sampling": self.sampling,
             "seed": self.seed,
             "tools": schemas or None,
             "tool_choice": tool_choice if schemas else None,

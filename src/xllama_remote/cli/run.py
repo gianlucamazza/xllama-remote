@@ -7,6 +7,7 @@ import sys
 import time
 from collections.abc import Callable
 from contextlib import ExitStack, closing, suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any
 from urllib.parse import urlsplit
@@ -14,6 +15,7 @@ from urllib.parse import urlsplit
 import typer
 
 from xllama_remote.api.errors import ConfigError, StreamTruncatedError, XlrError
+from xllama_remote.api.sampling import Sampling
 from xllama_remote.cli.agent import (
     language_note,
     make_agent,
@@ -190,7 +192,9 @@ def run(
         fail(exc)
     warn_language(model, prof, language)
     if tools == "none":
-        temp = temperature if temperature is not None else prof.temperature
+        sampling = prof.sampling
+        if temperature is not None:  # --temperature wins over the model's value
+            sampling = replace(sampling, temperature=temperature)
         max_tokens = reply_budget(max_tokens, prof)
         _chat(
             st,
@@ -200,7 +204,7 @@ def run(
             model,
             system,
             stream,
-            temp,
+            sampling,
             max_tokens,
             prof.n_ctx,
             language=language,
@@ -352,7 +356,7 @@ def _chat(
     model: str | None,
     system: str | None,
     stream: bool | None,
-    temperature: float | None,
+    sampling: Sampling,
     max_tokens: int,
     n_ctx: int,
     *,
@@ -373,7 +377,7 @@ def _chat(
         built[0] = {"role": "system", "content": system}
     # max_tokens already went through reply_budget() in run().
     messages, max_tokens = fit_chat(built, n_ctx=n_ctx, max_tokens=max_tokens, reasoning=reasoning)
-    opts: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "temperature": temperature}
+    opts: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "sampling": sampling}
     use_stream = fmt == "stream-json" or (
         fmt == "text" and (stream if stream is not None else output.is_tty())
     )

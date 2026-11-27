@@ -30,6 +30,7 @@ from xllama_remote.api import catalog
 from xllama_remote.api import config as cfgmod
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import ConfigError
+from xllama_remote.api.sampling import Sampling
 
 MODELS_DEV_URL = "https://models.dev/api.json"
 CACHE_TTL_S = 24 * 3600
@@ -40,6 +41,9 @@ FIELDS = (
     "languages",
     "max_tools",
     "temperature",
+    "top_p",
+    "top_k",
+    "repetition_penalty",
     "system_prompt",
     "keep_reasoning",
 )
@@ -50,6 +54,9 @@ DEFAULTS: dict[str, Any] = {
     "languages": None,
     "max_tools": 6,
     "temperature": None,
+    "top_p": None,
+    "top_k": None,
+    "repetition_penalty": None,
     "system_prompt": None,
     "keep_reasoning": False,
 }
@@ -69,9 +76,17 @@ class ModelProfile:
     languages: tuple[str, ...] | None
     max_tools: int
     temperature: float | None
+    top_p: float | None
+    top_k: int | None
+    repetition_penalty: float | None
     system_prompt: str | None
     keep_reasoning: bool
     sources: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def sampling(self) -> Sampling:
+        """The model's sampling settings, as one value for a request."""
+        return Sampling(self.temperature, self.top_p, self.top_k, self.repetition_penalty)
 
     def covers(self, language: str | None) -> bool | None:
         """Whether the model lists ``language`` (ISO 639-1); None if unknown."""
@@ -232,8 +247,9 @@ def from_xllama_catalogue(model_id: str) -> dict[str, Any]:
     found.update(tools=entry.tools, reasoning=entry.reasoning)
     if entry.languages:
         found["languages"] = entry.languages
-    if entry.temperature is not None:
-        found["temperature"] = entry.temperature
+    for name in ("temperature", "top_p", "top_k", "repetition_penalty"):
+        if getattr(entry, name) is not None:
+            found[name] = getattr(entry, name)
     return found
 
 
@@ -261,8 +277,18 @@ _CHECKS: dict[str, tuple[str, Any]] = {
         lambda v: isinstance(v, list) and all(isinstance(x, str) and x for x in v),
     ),
     "temperature": ("a number from 0 to 2", lambda v: _number(v) and 0 <= v <= 2),
+    "top_p": ("a number from 0 to 1", lambda v: _number(v) and 0 <= v <= 1),
+    "top_k": (
+        "a whole number >= 0",
+        lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0,
+    ),
+    "repetition_penalty": ("a number from 0 to 2", lambda v: _number(v) and 0 <= v <= 2),
     "system_prompt": ("a non-empty string", lambda v: isinstance(v, str) and bool(v.strip())),
 }
+
+
+def _float(value: Any) -> float | None:
+    return float(value) if value is not None else None
 
 
 def check_overrides(model_id: str | None, raw: dict[str, Any]) -> dict[str, Any]:
@@ -328,7 +354,10 @@ def resolve(
         reasoning=bool(values["reasoning"]),
         languages=tuple(str(x).lower() for x in languages) if languages else None,
         max_tools=int(values["max_tools"]),
-        temperature=float(values["temperature"]) if values["temperature"] is not None else None,
+        temperature=_float(values["temperature"]),
+        top_p=_float(values["top_p"]),
+        top_k=int(values["top_k"]) if values["top_k"] is not None else None,
+        repetition_penalty=_float(values["repetition_penalty"]),
         system_prompt=values["system_prompt"],
         keep_reasoning=bool(values["keep_reasoning"]),
         sources=sources,

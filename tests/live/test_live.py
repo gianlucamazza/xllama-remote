@@ -19,6 +19,7 @@ import pytest
 
 from xllama_remote.api.client import RetryPolicy, XllamaClient
 from xllama_remote.api.errors import ApiBusyError
+from xllama_remote.api.sampling import Sampling
 from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.tools import get_tools
@@ -46,10 +47,10 @@ def test_health_and_models(client: XllamaClient) -> None:
 
 
 def test_chat_json_and_stream(client: XllamaClient) -> None:
-    done = client.complete(USER, model=MODEL, max_tokens=8, temperature=0)
+    done = client.complete(USER, model=MODEL, max_tokens=8, sampling=Sampling(temperature=0))
     assert done.content and done.finish_reason in {"stop", "length"}
     assert done.usage.get("completion_tokens", 0) >= 1
-    events = list(client.stream(USER, model=MODEL, max_tokens=8, temperature=0))
+    events = list(client.stream(USER, model=MODEL, max_tokens=8, sampling=Sampling(temperature=0)))
     assert "".join(e.text for e in events).strip()
     assert events[-1].finish_reason in {"stop", "length"}  # [DONE] seen, else truncated
 
@@ -79,7 +80,7 @@ def test_agent_round_trip(tmp_path: Path, client: XllamaClient) -> None:
         permissions=Permissions(cwd=tmp_path),
         model=TOOLS_MODEL,
         max_steps=4,
-        temperature=0,
+        sampling=Sampling(temperature=0),
     )
     result = agent.run("Read secret-number.txt and tell me the secret number.")
     tool_msgs = [m for m in result.messages if m["role"] == "tool"]

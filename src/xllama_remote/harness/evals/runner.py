@@ -219,7 +219,7 @@ def _run_chat(s: _Setup) -> _Run:
         messages,
         model=s.model,
         max_tokens=budget,
-        temperature=prof.temperature if prof is not None else None,
+        sampling=prof.sampling if prof is not None else None,
         seed=s.options.get("seed"),
     )
     # As on the agent path: servers without reasoning_content inline <think>.

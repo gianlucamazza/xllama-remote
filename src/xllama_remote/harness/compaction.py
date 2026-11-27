@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from xllama_remote.api.client import XllamaClient
+from xllama_remote.api.sampling import Sampling
 from xllama_remote.harness import environment
 from xllama_remote.harness.context import estimate_tokens, reply_reserve, truncate_text
 from xllama_remote.harness.language import instruction
@@ -114,7 +115,7 @@ def compact(
     model: str | None,
     n_ctx: int,
     max_tokens: int = SUMMARY_TOKENS,
-    temperature: float | None = None,
+    sampling: Sampling | None = None,
     language: str | None = None,
 ) -> Compacted:
     """Summarise everything before the latest exchange (system message kept)."""
@@ -130,7 +131,7 @@ def compact(
         request(older, n_ctx=n_ctx, max_tokens=max_tokens, language=language),
         model=model,
         max_tokens=max_tokens,
-        temperature=temperature,
+        sampling=sampling,
     )
     summary = strip_reasoning(done.content or "").strip()
     if not summary:

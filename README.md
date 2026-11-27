@@ -138,6 +138,7 @@ model = "meta-llama/llama-3.1-8b-instruct"
 n_ctx = 16384
 max_tools = 6
 # tools = true, reasoning = false, languages = ["en", "it"], temperature = 0.2,
+# top_p = 0.9, top_k = 80, repetition_penalty = 1.05 (sent only where the server takes them),
 # system_prompt = "...", keep_reasoning = false (true: send reasoning back, e.g. DeepSeek)
 
 [models]
@@ -158,7 +159,7 @@ matcher = "run_shell"
 command = "~/bin/xlr-audit"
 ```
 
-What xlr knows about a model (context size, tool support, reasoning, languages, temperature) is resolved per field: your `[models."<id>"]` override → what the backend reports (llama.cpp `/props`, vLLM, Ollama `/api/show`, LM Studio, OpenRouter) → [models.dev](https://models.dev) (cached 24 h; `XLR_OFFLINE=1` or `[models] database = false` to skip) → the xllama catalogue (xllama only) → defaults. `xlr model show ID` prints each value with its source.
+What xlr knows about a model (context size, tool support, reasoning, languages, sampling) is resolved per field: your `[models."<id>"]` override → what the backend reports (llama.cpp `/props`, vLLM, Ollama `/api/show`, LM Studio, OpenRouter) → [models.dev](https://models.dev) (cached 24 h; `XLR_OFFLINE=1` or `[models] database = false` to skip) → the xllama catalogue (xllama only) → defaults. `xlr model show ID` prints each value with its source. Requests carry the OpenAI sampling fields (`temperature`, `top_p`, `seed`) everywhere; `top_k` and `repetition_penalty` only to an xllama console whose `/health` lists them (xllama ≥ 1.10, [ADR 0002](docs/adr/0002-scalable-structure.md)). `xlr model show` marks a value the backend would ignore.
 
 xllama-only commands (`model pull`, `image`, `train`) say so on other backends.
 

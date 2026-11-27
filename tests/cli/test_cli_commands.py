@@ -187,6 +187,7 @@ def test_model_show_and_stream_json(runner: CliRunner, configured_env: str) -> N
     shown = json.loads(runner.invoke(app, ["model", "show", "lfm25-350m", "--json"]).stdout)
     assert shown["on_backend"] and shown["active"] and shown["tools"] and shown["n_ctx"] == 2048
     assert shown["languages"][:2] == ["en", "ar"] and shown["temperature"] == 0.1
+    assert shown["top_k"] is None and shown["sampling_ignored"] == []  # temperature is standard
     missing = json.loads(runner.invoke(app, ["model", "show", "phi4-mini", "--json"]).stdout)
     assert missing["on_backend"] is False and missing["n_ctx"] == 4096
     sse = (
