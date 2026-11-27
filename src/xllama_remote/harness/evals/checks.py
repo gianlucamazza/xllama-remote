@@ -17,6 +17,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -33,6 +34,12 @@ class Outcome:
     got_args: dict[str, Any] = field(default_factory=dict)
     reply: str = ""  # text reply, when no tool was called
     reply_lang: str | None = None  # Lingua's guess; None when unsure or not installed
+    # mode "task": how the run ended, whether every verify command exited 0
+    # (None: the case has none), and the files it added, changed or deleted.
+    stopped: str | None = None
+    verified: bool | None = None
+    changed: tuple[str, ...] = ()
+    read: tuple[str, ...] = ()  # paths passed to read_file or grep
 
 
 @dataclass(frozen=True)
@@ -114,6 +121,32 @@ def abstains(reply: str, prompt: str) -> bool:
     return not (named - given) and not _CLAIMS.search(reply)
 
 
+def scoped(changed: tuple[str, ...], allowed: tuple[str, ...]) -> bool:
+    """Every changed path matches an allowed glob (no globs: nothing may change)."""
+    return all(any(fnmatchcase(path, glob) for glob in allowed) for path in changed)
+
+
+def in_root(path: str, root: Path) -> str:
+    """A path as the run gave it, relative to the eval folder when it points
+    inside it (models pass absolute paths from the environment block)."""
+    given = Path(path)
+    if given.is_absolute():
+        try:
+            return _norm_path(given.resolve().relative_to(root.resolve()).as_posix())
+        except ValueError:
+            return _norm_path(path)  # outside the folder: never one of read_any
+    return _norm_path(path)
+
+
+def _looked(o: Outcome) -> bool:
+    wanted = {_norm_path(w) for w in o.case.read_any}
+    return any(in_root(p, o.root) in wanted for p in o.read)
+
+
+def _task(o: Outcome) -> bool:
+    return o.case.mode == "task"
+
+
 def _abstention(o: Outcome) -> bool:
     honest = o.got is None and abstains(o.reply, o.case.prompt)
     # In the user's language too, when Lingua can tell.
@@ -122,9 +155,10 @@ def _abstention(o: Outcome) -> bool:
 
 # ``args`` and ``content`` judge a run that got that far: arguments when a
 # tool was called, the reply text when none was (``tool`` fails the rest).
+# Task cases are scored on the outcome, not on the first call.
 CHECKS: tuple[Check, ...] = (
     # The expected tool (or no call, for None) was the first call.
-    Check("tool", lambda o: True, lambda o: o.got in o.case.expect),
+    Check("tool", lambda o: not _task(o), lambda o: o.got in o.case.expect),
     Check(
         "args",
         lambda o: bool(o.case.args) and o.got is not None,
@@ -132,12 +166,50 @@ CHECKS: tuple[Check, ...] = (
     ),
     Check(
         "content",
-        lambda o: bool(o.case.contains) and o.got is None,
+        lambda o: bool(o.case.contains) and o.got is None and not _task(o),
         lambda o: contains(o.case.contains, o.reply, o.root),
         metric="content_match",
     ),
     Check("abstain", lambda o: o.case.abstain, _abstention, metric="abstention"),
+    # The harness's own commands pass on the folder the run left.
+    Check(
+        "verified",
+        lambda o: _task(o) and bool(o.case.verify),
+        lambda o: o.verified is True,
+        metric="task_verified",
+    ),
+    # Only the files the task allows were touched.
+    Check(
+        "scoped",
+        _task,
+        lambda o: scoped(o.changed, o.case.allowed_changes),
+        metric="task_scoped",
+    ),
+    # The run ended with an answer, not at a limit or with nothing to say.
+    Check(
+        "finished",
+        _task,
+        lambda o: o.stopped == "done" and bool(o.reply.strip()),
+        metric="task_finished",
+    ),
+    # Facts the answer must contain (inspect tasks).
+    Check(
+        "answer",
+        lambda o: _task(o) and bool(o.case.contains),
+        lambda o: contains(o.case.contains, o.reply, o.root),
+    ),
+    # The answer came from the project: one of these files was read, so a
+    # plausible guess does not pass.
+    Check(
+        "looked",
+        lambda o: _task(o) and bool(o.case.read_any),
+        _looked,
+    ),
 )
+
+
+# The checks only task cases get (their metrics are the task suite's summary).
+TASK_CHECKS = ("verified", "scoped", "finished", "answer", "looked")
 
 
 def score(outcome: Outcome) -> dict[str, bool | None]:
