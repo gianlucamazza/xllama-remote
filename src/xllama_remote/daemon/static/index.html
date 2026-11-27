@@ -22,6 +22,7 @@
       on the PC: open that file and copy its one line. The token stays in this tab only.</p>
     <form id="login-form" autocomplete="off">
       <input id="token" type="password" placeholder="token" required minlength="32"
+             aria-label="Daemon token" autocomplete="off"
              autocapitalize="off" autocorrect="off" spellcheck="false">
       <button type="submit">Connect</button>
     </form>
@@ -36,7 +37,8 @@
         <option value="edit">Edit files</option>
         <option value="shell">Shell</option>
       </select>
-      <input id="new-cwd" placeholder="folder on the PC (for tools)" autocapitalize="off"
+      <input id="new-cwd" placeholder="folder on the PC (for tools)" aria-label="Folder on the PC"
+             autocapitalize="off"
              autocorrect="off" spellcheck="false">
       <button type="submit">New</button>
     </form>
@@ -45,11 +47,12 @@
   </section>
 
   <section id="chat" hidden>
-    <p id="chat-banner" class="banner" hidden></p>
-    <ol id="messages" aria-live="polite"></ol>
-    <div id="approvals"></div>
+    <p id="chat-banner" class="banner" role="status" hidden></p>
+    <ol id="messages" aria-live="polite" aria-busy="false"></ol>
+    <div id="approvals" aria-live="assertive"></div>
     <form id="send-form" class="row composer">
-      <textarea id="input" rows="2" placeholder="Message" required></textarea>
+      <textarea id="input" rows="2" placeholder="Message (Ctrl+Enter sends)" aria-label="Message"
+                required></textarea>
       <button id="send" type="submit">Send</button>
       <button id="stop" type="button" hidden>Stop</button>
     </form>

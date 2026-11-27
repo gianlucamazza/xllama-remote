@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from importlib import resources
+from pathlib import Path
 
 import pytest
 
@@ -98,3 +101,38 @@ def test_the_script_keeps_the_rules_of_the_page() -> None:
     assert "/approvals/" in js and '"Allow"' in js and '"Deny"' in js
     assert "allow: true" not in js  # never an allow without the user's tap
     assert "X-Xlr-Client" in js and "controller_attached" in js
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+def test_the_script_behaves_under_a_fake_dom() -> None:
+    """Session switches abort the old stream, reconnects resume after the last
+    event, a failed open is never a blank page, 401 returns to the login,
+    approvals answer their own session only on a tap, CRLF frames parse, and
+    a duplicated tab gets its own client id (tests/daemon/web/run.js)."""
+    here = Path(__file__).parent / "web"
+    app = resources.files("xllama_remote.daemon").joinpath("static", "app.js")
+    result = subprocess.run(
+        ["node", str(here / "run.js"), str(app)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_the_turn_event_carries_the_question(tmp_path: Path) -> None:
+    from tests.daemon.test_sessions import Console, _events, _reply, _setup, _wait_idle
+
+    http, service, _, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    http.post(f"/v1/sessions/{sid}/messages", json={"content": "ciao dal telefono"})
+    first = _events(http, sid)[0][1]
+    assert first["type"] == "turn" and first["content"] == "ciao dal telefono"
+    _wait_idle(service, sid)
+
+
+def test_favicon_is_answered_empty_not_401() -> None:
+    reply = _client().get("/favicon.ico")
+    assert reply.status_code == 204
+    assert reply.headers["cross-origin-resource-policy"] == "same-origin"

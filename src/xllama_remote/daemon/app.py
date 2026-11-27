@@ -45,6 +45,7 @@ PAGES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/favicon.ico": ("", ""),  # browsers ask for it; answered empty, not 401
 }
 # Every response: no framing, no sniffing, no referrer, no caching; the page
 # may load only its own files and talk only to this daemon.
@@ -52,8 +53,11 @@ SECURITY_HEADERS = (
     (
         b"content-security-policy",
         b"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
-        b"img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        b"img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; "
+        b"require-trusted-types-for 'script'",
     ),
+    (b"cross-origin-resource-policy", b"same-origin"),  # no <script src> from other sites
+    (b"cross-origin-opener-policy", b"same-origin"),
     (b"x-content-type-options", b"nosniff"),
     (b"referrer-policy", b"no-referrer"),
     (b"cache-control", b"no-store"),
@@ -352,7 +356,9 @@ def build(
         return JSONResponse({"service": "xlr-daemon", "version": __version__, "bind": bind})
 
     async def page(request: Request) -> Response:
-        name, media_type = PAGES[request.url.path]
+        name, media_type = PAGES[request.scope["path"]]
+        if not name:
+            return Response(status_code=204)
         body = resources.files("xllama_remote.daemon").joinpath("static", name).read_bytes()
         return Response(body, media_type=media_type)
 

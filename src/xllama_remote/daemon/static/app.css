@@ -6,17 +6,21 @@
 @media (prefers-color-scheme: dark) {
   :root { --bg: #121212; --fg: #e8e8ea; --muted: #9a9aa0; --line: #333;
           --you: #1f2a3d; --tool: #1e1e1e; --warn: #3a2c16; --error: #f2b8b5; --accent: #8ab4f8; }
+  button:not(.link):not(.icon) { color: #111; } /* dark text on the light dark-mode buttons */
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html, body { margin: 0; height: 100%; height: 100dvh; }
 body { background: var(--bg); color: var(--fg);
        font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
        display: flex; flex-direction: column; }
-header { display: flex; align-items: center; gap: .5rem; padding: .6rem 1rem;
+header { display: flex; align-items: center; gap: .5rem;
+         padding: calc(.6rem + env(safe-area-inset-top)) calc(1rem + env(safe-area-inset-right))
+                  .6rem calc(1rem + env(safe-area-inset-left));
          border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--bg); }
 header h1 { font-size: 1.05rem; margin: 0; flex: 1; overflow: hidden; text-overflow: ellipsis;
             white-space: nowrap; }
-main { flex: 1; overflow: auto; padding: 1rem; max-width: 52rem; width: 100%; margin: 0 auto; }
+main { flex: 1; overflow: auto; padding: 1rem; max-width: 52rem; width: 100%; margin: 0 auto;
+       scroll-padding-bottom: 9rem; } /* what scrolls into view clears the composer */
 .muted { color: var(--muted); font-size: .85rem; }
 .error { color: var(--error); min-height: 1.2em; }
 .banner { background: var(--warn); padding: .6rem .8rem; border-radius: .5rem; }
@@ -47,4 +51,6 @@ button:disabled { opacity: .5; cursor: default; }
 .approval { background: var(--warn); border-radius: .6rem; padding: .8rem; margin-bottom: 1rem; }
 .approval pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: .5rem 0;
                 font: .85rem/1.4 ui-monospace, monospace; }
-.composer { position: sticky; bottom: 0; background: var(--bg); padding: .5rem 0; }
+.composer { position: sticky; bottom: 0; background: var(--bg);
+            padding: .5rem 0 calc(.5rem + env(safe-area-inset-bottom)); }
+#approvals { padding-bottom: .5rem; }
