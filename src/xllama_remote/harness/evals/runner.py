@@ -160,6 +160,7 @@ class _Run:
     verified: bool | None = None
     changed: tuple[str, ...] = ()
     read: tuple[str, ...] = ()  # paths the run read (read_file, grep)
+    trace: list[dict[str, Any]] = field(default_factory=list)  # StepTrace.as_dict per request
 
 
 @dataclass(frozen=True)
@@ -197,7 +198,11 @@ def _run_agent(s: _Setup) -> _Run:
         **s.options,
     )
     result = agent.run(s.case.prompt, history=s.history, language=s.language)
-    out = _Run(usage=result.usage, finish=result.finish_reason)
+    out = _Run(
+        usage=result.usage,
+        finish=result.finish_reason,
+        trace=[step.as_dict() for step in result.trace],
+    )
     calls = [m for m in result.new_messages if m.get("tool_calls")]
     if not calls:
         out.reply = result.final
@@ -343,6 +348,7 @@ def _run_task(s: _Setup) -> _Run:
         steps=result.steps,
         verified=verify(s.case.verify, s.root) if s.case.verify else None,
         changed=changed,
+        trace=[step.as_dict() for step in result.trace],
     )
 
 
@@ -441,6 +447,7 @@ def _one(
         completion_tokens=done.usage.get("completion_tokens"),
         reasoning_tokens=done.usage.get("reasoning_tokens"),
         finish_reason=done.finish,
+        trace=done.trace,
     )
 
 
@@ -508,6 +515,7 @@ def _one_task(
         verified=done.verified,
         changed=list(done.changed),
         read=list(done.read),
+        trace=done.trace,
     )
 
 

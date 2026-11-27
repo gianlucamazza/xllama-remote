@@ -59,6 +59,9 @@ class CaseResult:
     verified: bool | None = None
     changed: list[str] = field(default_factory=list)
     read: list[str] = field(default_factory=list)  # paths given to read_file/grep
+    # One entry per request of the run (harness.agent.StepTrace.as_dict):
+    # its finish_reason, own usage, tool calls and whether it was empty.
+    trace: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def empty(self) -> bool:
@@ -88,6 +91,18 @@ def _tokens(results: list[CaseResult], part: str, whole: str, missing: str) -> s
     if not rows:
         return f"n/a (the backend does not report {missing})"
     return f"{sum(getattr(r, part) or 0 for r in rows)}/{sum(getattr(r, whole) or 0 for r in rows)}"
+
+
+def _empty_steps(results: list[CaseResult]) -> str:
+    """Requests that answered with no text and no call, by finish_reason, over
+    every request of every run: where a multi-step run stalls, and why."""
+    steps = [s for r in results for s in r.trace]
+    empty = [s for s in steps if s.get("empty")]
+    causes: defaultdict[str, int] = defaultdict(int)
+    for s in empty:
+        causes[str(s.get("finish_reason") or "unknown")] += 1
+    detail = ", ".join(f"{k} {v}" for k, v in sorted(causes.items()))
+    return f"{len(empty)}/{len(steps)}" + (f" ({detail})" if empty else "")
 
 
 def _median(values: list[int]) -> int | str:
@@ -125,6 +140,7 @@ METRICS: dict[str, Callable[[list[CaseResult]], Any]] = {
 # Only in a task report's summary (a v1 summary keeps its keys).
 TASK_METRICS: dict[str, Callable[[list[CaseResult]], Any]] = {
     "median_steps": lambda rs: _median([r.steps for r in rs if r.steps is not None]),
+    "empty_steps": lambda rs: _empty_steps(rs),
 }
 # What the CLI prints after the headline, in this order, per suite.
 SHOWN = (
@@ -141,6 +157,7 @@ TASK_SHOWN = (
     "by_category",
     *(c.metric for c in CHECKS if c.metric and c.name in TASK_CHECKS),
     "median_steps",
+    "empty_steps",
     "empty_replies",
     "completion_tokens_reasoning",
     "prompt_tokens_cached",

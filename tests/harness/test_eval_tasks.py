@@ -243,6 +243,8 @@ def test_a_run_that_fixes_the_bug_passes_every_check() -> None:
     assert row.ok and row.stopped == "done" and row.steps == 3 and row.changed == ["calc.py"]
     summary = report.summary()
     assert summary["task_verified"] == "1/1" and summary["median_steps"] == 3
+    assert [s["tool_calls"] for s in row.trace] == [1, 1, 0]
+    assert summary["empty_steps"] == "0/3"
     assert report.suite == "task"
 
 
@@ -267,6 +269,7 @@ def test_an_empty_final_reply_is_not_finished() -> None:
     report = _scripted(_text(""))
     [row] = report.results
     assert row.checks["finished"] is False and row.checks["verified"] is False
+    assert report.summary()["empty_steps"] == "1/1 (stop 1)"
 
 
 @respx.mock
