@@ -48,3 +48,19 @@ def test_no_import_goes_against_the_layers() -> None:
             for imported in sorted(_imported_layers(path) - allowed):
                 wrong.append(f"{path.relative_to(ROOT)} imports xllama_remote.{imported}")
     assert not wrong, "\n".join(wrong)
+
+
+def test_the_package_never_imports_the_tests() -> None:
+    """``tests/fakes`` is for tests and development; the shipped package
+    must work without it (it is not in the wheel)."""
+    for path in ROOT.rglob("*.py"):
+        tree = ast.parse(path.read_text("utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            names = (
+                [alias.name for alias in node.names]
+                if isinstance(node, ast.Import)
+                else [node.module or ""]
+                if isinstance(node, ast.ImportFrom) and node.level == 0
+                else []
+            )
+            assert not any(n == "tests" or n.startswith("tests.") for n in names), path

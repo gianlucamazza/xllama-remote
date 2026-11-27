@@ -2,16 +2,30 @@
 """A fake xllama LAN API for tests and for trying xlr without a console.
 
 It speaks the part of the contract xlr uses (xllama ``docs/api-endpoint.md``,
-v1.10), deterministically, with no model:
+v1.10), deterministically, with no model, and as strictly as the console:
 
-- ``GET /health`` and ``GET /v1/models`` (one active chat model by default);
+- ``GET /health`` (version, contract ``api``, capabilities, accepted
+  ``sampling`` fields) and ``GET /v1/models`` (one active chat model);
 - ``POST /v1/chat/completions``, JSON or SSE. A stream starts with a role
   delta, then ``content`` (and ``reasoning_content``) deltas, then a chunk with
   ``finish_reason`` and ``usage`` (``prompt_tokens_details.cached_tokens``,
   ``completion_tokens_details.reasoning_tokens``), then ``data: [DONE]``. A tool
-  proposal is one delta with ``tool_calls``. ``: keepalive`` comments are sent
-  while a reply is slow;
-- one compute slot: a request while another is running gets ``503 busy``.
+  proposal is one delta with ``content`` and indexed ``tool_calls``, after the
+  prefill. ``: keepalive`` comments go out after ``keepalive_s`` of silence
+  (5 s on the console); a client that left is noticed at the next write;
+- one compute slot: a request while another is running gets ``503 busy``,
+  and the slot stays held until the stream notices the client left;
+- every response closes the connection; a body needs an exact
+  ``Content-Length`` (``Transfer-Encoding`` gets 411, more than 8 MiB 413);
+- an unknown model is 404 "model '<id>' is not on this console"; an unknown
+  path 404 "no such endpoint"; an error after the head is an SSE error event
+  followed by ``[DONE]``;
+- ``cached_tokens``: the previous request's prompt counts as reused only when
+  the new request repeats it, and the reply, message for message (what the
+  console's single prefix checkpoint can reuse).
+
+The SSE body is close-delimited, where the console uses chunked transfer;
+httpx reads both the same way.
 
 What it answers is scripted by markers in the last user message, so a test
 (or a person) can pick a path:
@@ -22,7 +36,7 @@ What it answers is scripted by markers in the last user message, so a test
 ``[shell CMD]``     propose ``run_shell``
 ``[think]``         stream some reasoning before the answer
 ``[length]``        reasoning only, then ``finish_reason: length``, no answer
-``[slow]``          a word, then keepalives until the client leaves (≤ 60 s)
+``[slow]``          a word, then silence (keepalives) until the client leaves
 ``[error]``         an SSE error event after the head
 (anything else)     ``ok: <the message>``
 ==================  =========================================================
@@ -30,7 +44,9 @@ What it answers is scripted by markers in the last user message, so a test
 After a tool result the reply is ``done: <the start of that result>``.
 
 Run it by hand: ``uv run python -m tests.fakes.xllama --port 18999``, then
-``XLR_BASE_URL=http://127.0.0.1:18999/v1 xlr ...``.
+``XLR_BASE_URL=http://127.0.0.1:18999/v1 xlr --no-daemon ...`` (without
+``--no-daemon`` a running daemon of yours would answer instead, with the real
+console).
 """
 
 from __future__ import annotations
@@ -46,6 +62,8 @@ from typing import Any
 
 MODEL = "fake-chat"
 MARKER = re.compile(r"\[(read|write|shell|think|length|slow|error)(?:\s+([^\]]+))?\]")
+MAX_BODY = 8 * 1024 * 1024
+SAMPLING = ["temperature", "top_p", "top_k", "repetition_penalty", "seed", "max_tokens"]
 
 
 def _tokens(text: str) -> int:
@@ -53,17 +71,33 @@ def _tokens(text: str) -> int:
 
 
 class FakeXllama:
-    """The server; ``url`` is the OpenAI-compatible root (``…/v1``)."""
+    """The server; ``url`` is the OpenAI-compatible root (``…/v1``).
 
-    def __init__(self, host: str = "127.0.0.1", port: int = 0, models: tuple[str, ...] = (MODEL,)):
+    ``keepalive_s``: silence before a keepalive (the console's is 5 s; tests
+    use less). ``prefill_s``: silence before the first delta, as while the
+    console reads a long prompt."""
+
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 0,
+        models: tuple[str, ...] = (MODEL,),
+        *,
+        keepalive_s: float = 5.0,
+        prefill_s: float = 0.0,
+    ) -> None:
         self.models = models
+        self.keepalive_s = keepalive_s
+        self.prefill_s = prefill_s
         self.requests: list[dict[str, Any]] = []  # every chat request body, in order
         self.peak = 0  # most chat requests in flight at once (the console allows 1)
+        self.busy = 0  # requests refused with 503
         self.disconnects = 0  # streams the client left before the end
         self._slot = threading.Lock()
         self._count = threading.Lock()
         self._inflight = 0
-        self._previous = ""
+        self._resident: list[Any] = []  # the prompt the "checkpoint" holds
+        self._stopping = threading.Event()
         handler = type("Handler", (_Handler,), {"fake": self})
         self.server = ThreadingHTTPServer((host, port), handler)
         self.server.daemon_threads = True
@@ -71,8 +105,13 @@ class FakeXllama:
 
     @property
     def url(self) -> str:
-        host, port = self.server.server_address[:2]
+        host, port = self.address
         return f"http://{host}:{port}/v1"
+
+    @property
+    def address(self) -> tuple[str, int]:
+        host, port = self.server.server_address[:2]
+        return str(host), int(port)
 
     def start(self) -> FakeXllama:
         self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -80,7 +119,9 @@ class FakeXllama:
         return self
 
     def stop(self) -> None:
-        self.server.shutdown()
+        self._stopping.set()  # ends [slow] streams
+        if self._thread is not None:
+            self.server.shutdown()
         self.server.server_close()
 
     def __enter__(self) -> FakeXllama:
@@ -89,17 +130,24 @@ class FakeXllama:
     def __exit__(self, *_exc: object) -> None:
         self.stop()
 
+    def count(self, field: str) -> None:
+        with self._count:
+            setattr(self, field, getattr(self, field) + 1)
+
     # -- replies --------------------------------------------------------------
 
-    def cached(self, prompt: str) -> int:
-        """Tokens of the prompt shared with the previous one (prefix reuse)."""
-        shared = 0
-        for a, b in zip(prompt, self._previous, strict=False):
-            if a != b:
-                break
-            shared += 1
-        self._previous = prompt
-        return _tokens(prompt[:shared]) if shared else 0
+    def cached(self, tools: Any, messages: list[Any], prompt_tokens: int) -> int:
+        """Reused tokens: the resident prompt, if the new one extends it."""
+        prompt = [tools, *messages]
+        resident = self._resident
+        reused = bool(resident) and prompt[: len(resident)] == resident
+        tokens = _tokens(json.dumps(resident)) if reused else 0
+        self._resident = prompt
+        return min(tokens, prompt_tokens)
+
+    def remember_reply(self, reply: dict[str, Any]) -> None:
+        """The checkpoint covers the reply too: the next turn extends it."""
+        self._resident = [*self._resident, reply]
 
     def plan(self, body: dict[str, Any]) -> dict[str, Any]:
         """What to answer: text, reasoning, a tool call, or a special path."""
@@ -118,7 +166,10 @@ class FakeXllama:
         }
         if kind in calls and calls[kind][0] in tools:
             name, args = calls[kind]
-            return {"tool": {"name": name, "arguments": json.dumps(args)}}
+            return {
+                "text": "Let me use a tool.",
+                "tool": {"name": name, "arguments": json.dumps(args)},
+            }
         plan: dict[str, Any] = {"text": "ok: " + MARKER.sub("", content).strip()}
         if kind == "think":
             plan["reasoning"] = "Let me think about it."
@@ -132,6 +183,7 @@ class FakeXllama:
 class _Handler(BaseHTTPRequestHandler):
     fake: FakeXllama
     protocol_version = "HTTP/1.1"
+    timeout = 30  # an idle or stuck client does not hold a thread for ever
 
     def log_message(self, *_args: Any) -> None:  # quiet
         pass
@@ -141,8 +193,13 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body)))
+        self.send_header("connection", "close")  # as the console, on every response
         self.end_headers()
         self.wfile.write(body)
+        self.close_connection = True
+
+    def _error(self, status: int, message: str, **extra: str) -> None:
+        self._json(status, {"error": {"message": message, "type": "xllama_error", **extra}})
 
     def do_GET(self) -> None:  # noqa: N802 (http.server's naming)
         if self.path == "/health":
@@ -151,14 +208,16 @@ class _Handler(BaseHTTPRequestHandler):
                 {
                     "status": "ok",
                     "service": "xllama",
-                    "version": "0.0.0-fake",
+                    "version": "1.10.0-fake",
                     "api": 1,
                     "capabilities": {
                         "tools": True,
                         "tools_stream": True,
                         "reasoning_content": True,
+                        "reasoning_tokens": True,
                         "cached_tokens": True,
                     },
+                    "sampling": SAMPLING,
                 },
             )
         elif self.path == "/v1/models":
@@ -166,68 +225,90 @@ class _Handler(BaseHTTPRequestHandler):
                 {
                     "id": name,
                     "object": "model",
+                    "created": 0,
+                    "owned_by": "xllama",
                     "active": i == 0,
                     "n_ctx": 4096,
                     "kind": "gguf",
+                    "role": "chat",
                     "capabilities": {"tools": True},
                 }
                 for i, name in enumerate(self.fake.models)
             ]
             self._json(200, {"object": "list", "data": data})
         else:
-            self._json(404, {"error": {"message": "not found"}})
+            self._error(404, "no such endpoint")
 
     def do_POST(self) -> None:  # noqa: N802
         if self.path != "/v1/chat/completions":
-            self._json(404, {"error": {"message": "not found"}})
+            self._error(404, "no such endpoint")
             return
-        body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
+        if self.headers.get("transfer-encoding"):
+            self._error(411, "a request body needs Content-Length")
+            return
+        length = self.headers.get("content-length", "")
+        if not length.isdigit():
+            self._error(400, "malformed request body")
+            return
+        if int(length) > MAX_BODY:
+            self._error(413, "request body too large")
+            return
+        try:
+            body = json.loads(self.rfile.read(int(length)) or b"{}")
+        except ValueError:
+            self._error(400, "malformed request body")
+            return
         fake = self.fake
+        model = body.get("model") or fake.models[0]
+        if model not in fake.models:
+            self._error(404, f"model '{model}' is not on this console", code="model_not_found")
+            return
         fake.requests.append(body)
         if not fake._slot.acquire(blocking=False):  # one compute slot, as on the console
-            self._json(503, {"error": {"message": "busy", "type": "xllama_error"}})
+            fake.count("busy")
+            self._error(503, "busy")
             return
         with fake._count:
             fake._inflight += 1
             fake.peak = max(fake.peak, fake._inflight)
         try:
-            self._answer(body)
+            self._answer(body, model)
         finally:
             with fake._count:
                 fake._inflight -= 1
             fake._slot.release()
 
-    def _answer(self, body: dict[str, Any]) -> None:
+    def _answer(self, body: dict[str, Any], model: str) -> None:
         fake = self.fake
         plan = fake.plan(body)
-        prompt = json.dumps(body.get("messages") or [], sort_keys=True)
+        messages = body.get("messages") or []
+        prompt_tokens = _tokens(json.dumps([body.get("tools"), *messages]))
         text, reasoning = plan.get("text", ""), plan.get("reasoning", "")
+        cached = fake.cached(body.get("tools"), messages, prompt_tokens)
+        completion = _tokens(text + reasoning)
         usage = {
-            "prompt_tokens": _tokens(prompt),
-            "completion_tokens": _tokens(text + reasoning),
-            "total_tokens": _tokens(prompt) + _tokens(text + reasoning),
-            "prompt_tokens_details": {"cached_tokens": fake.cached(prompt)},
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion,
+            "total_tokens": prompt_tokens + completion,
+            "prompt_tokens_details": {"cached_tokens": cached},
             "completion_tokens_details": {
                 "reasoning_tokens": _tokens(reasoning) if reasoning else 0
             },
         }
-        model = body.get("model") or fake.models[0]
         tool = plan.get("tool")
         finish = "tool_calls" if tool else plan.get("finish", "stop")
+        reply: dict[str, Any] = {"role": "assistant", "content": text or None}
+        if tool:
+            reply["tool_calls"] = [{"id": "call_1", "type": "function", "function": tool}]
+        fake.remember_reply(reply)
+        stamp = {"id": "chatcmpl-fake", "created": int(time.time()), "model": model}
         if not body.get("stream"):
-            message: dict[str, Any] = {"role": "assistant", "content": text or None}
+            message = dict(reply)
             if reasoning:
                 message["reasoning_content"] = reasoning
-            if tool:
-                message["tool_calls"] = [{"id": "call_1", "type": "function", "function": tool}]
+            choice = {"index": 0, "message": message, "logprobs": None, "finish_reason": finish}
             self._json(
-                200,
-                {
-                    "object": "chat.completion",
-                    "model": model,
-                    "choices": [{"index": 0, "message": message, "finish_reason": finish}],
-                    "usage": usage,
-                },
+                200, {"object": "chat.completion", **stamp, "choices": [choice], "usage": usage}
             )
             return
         self.send_response(200)
@@ -235,17 +316,30 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("cache-control", "no-cache")
         self.send_header("connection", "close")
         self.end_headers()
+        self.close_connection = True
         try:
-            for frame in self._frames(model, plan, text, reasoning, tool, finish, usage):
+            for frame in self._frames(stamp, plan, text, reasoning, tool, finish, usage):
                 self.wfile.write(frame.encode())
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
-            fake.disconnects += 1
-        self.close_connection = True
+            fake.count("disconnects")  # noticed at the first write after the client left
+
+    def _silence(self, seconds: float) -> Iterator[str]:
+        """Quiet time, with a keepalive after each ``keepalive_s`` of it."""
+        fake = self.fake
+        end = time.monotonic() + seconds
+        while not fake._stopping.is_set():
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            if fake._stopping.wait(min(left, fake.keepalive_s)):
+                return
+            if time.monotonic() < end:
+                yield ": keepalive\n\n"
 
     def _frames(
         self,
-        model: str,
+        stamp: dict[str, Any],
         plan: dict[str, Any],
         text: str,
         reasoning: str,
@@ -255,16 +349,19 @@ class _Handler(BaseHTTPRequestHandler):
     ) -> Iterator[str]:
         def chunk(delta: dict[str, Any], finish_reason: str | None = None, **extra: Any) -> str:
             choice = {"index": 0, "delta": delta, "finish_reason": finish_reason}
-            payload = {"object": "chat.completion.chunk", "model": model, "choices": [choice]}
+            payload = {"object": "chat.completion.chunk", **stamp, "choices": [choice]}
             return "data: " + json.dumps({**payload, **extra}) + "\n\n"
 
-        yield chunk({"role": "assistant"})
+        yield chunk({"role": "assistant", "content": ""})
+        yield from self._silence(self.fake.prefill_s)
         if plan.get("special") == "error":
-            yield "data: " + json.dumps({"error": {"message": "fake generation failure"}}) + "\n\n"
+            error = {"error": {"message": "fake generation failure", "type": "xllama_error"}}
+            yield "data: " + json.dumps(error) + "\n\n"
+            yield "data: [DONE]\n\n"
             return
-        if tool:  # v1.10: the whole proposal in one delta
+        if tool:  # v1.10: the whole proposal, content and calls, in one delta
             call = {"index": 0, "id": "call_1", "type": "function", "function": tool}
-            yield chunk({"tool_calls": [call]})
+            yield chunk({"content": text, "tool_calls": [call]})
         else:
             for word in reasoning.split(" ") if reasoning else []:
                 yield chunk({"reasoning_content": word + " "})
@@ -272,10 +369,7 @@ class _Handler(BaseHTTPRequestHandler):
             for i, word in enumerate(words):
                 yield chunk({"content": word if i == 0 else " " + word})
                 if plan.get("special") == "slow" and i == 0:
-                    end = time.monotonic() + 60
-                    while time.monotonic() < end:  # until the client leaves
-                        time.sleep(0.1)
-                        yield ": keepalive\n\n"
+                    yield from self._silence(300)  # until the client leaves or stop()
         yield chunk({}, finish, usage=usage)
         yield "data: [DONE]\n\n"
 
@@ -284,8 +378,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="A fake xllama LAN API (no model).")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=18999)
+    parser.add_argument("--keepalive", type=float, default=5.0, help="seconds (console: 5)")
+    parser.add_argument("--prefill", type=float, default=0.0, help="seconds before the reply")
     args = parser.parse_args()
-    fake = FakeXllama(args.host, args.port)
+    fake = FakeXllama(args.host, args.port, keepalive_s=args.keepalive, prefill_s=args.prefill)
     print(f"fake xllama on {fake.url} (Ctrl+C stops it)", flush=True)
     try:
         fake.server.serve_forever()
