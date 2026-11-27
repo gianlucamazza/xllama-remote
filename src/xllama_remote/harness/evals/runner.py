@@ -14,9 +14,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
+import shlex
 import subprocess
-import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -28,7 +27,7 @@ from typing import Any
 
 from xllama_remote import __version__
 from xllama_remote.api.client import XllamaClient
-from xllama_remote.harness import environment
+from xllama_remote.harness import environment, sandbox
 from xllama_remote.harness.agent import DEFAULT_N_CTX, Agent
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT
 from xllama_remote.harness.evals.cases import PYTHON, SUITE, Case, fixture_folder, load_cases
@@ -36,7 +35,7 @@ from xllama_remote.harness.evals.checks import Outcome, score
 from xllama_remote.harness.evals.extra_tools import EXTRA
 from xllama_remote.harness.evals.report import CaseResult, EvalReport
 from xllama_remote.harness.models import ModelProfile, reply_budget
-from xllama_remote.harness.permissions import Permissions
+from xllama_remote.harness.permissions import NO_READ_NAMES, NO_WRITE_NAMES, Permissions
 from xllama_remote.harness.reasoning import strip as strip_reasoning
 from xllama_remote.harness.tools import Tool, get_tools
 from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
@@ -160,6 +159,7 @@ class _Run:
     steps: int | None = None
     verified: bool | None = None
     changed: tuple[str, ...] = ()
+    read: tuple[str, ...] = ()  # paths the run read (read_file, grep)
 
 
 @dataclass(frozen=True)
@@ -215,6 +215,8 @@ def _run_agent(s: _Setup) -> _Run:
 # Left by running Python in the folder; not a change the task made.
 _IGNORED_PARTS = {"__pycache__", ".pytest_cache"}
 VERIFY_TIMEOUT_S = 60
+# The reply budget of ``xlr run`` (``--max-tokens``), so a task runs as users run it.
+TASK_MAX_TOKENS = 512
 
 
 def _copy_fixture(source: Traversable, target: Path) -> None:
@@ -230,12 +232,31 @@ def _copy_fixture(source: Traversable, target: Path) -> None:
 
 
 def _snapshot(root: Path) -> dict[str, str]:
-    """Relative path -> content hash, of every file a task could change."""
+    """Relative path -> what is there, for every entry a task could change.
+
+    Files by content hash; symlinks by their target, never followed (one
+    could point out of the copy); directories as such, so an empty one the
+    run created counts; an unreadable file as unreadable rather than an error,
+    so the run's data is kept."""
     out: dict[str, str] = {}
-    for path in sorted(root.rglob("*")):
-        rel = path.relative_to(root)
-        if path.is_file() and not _IGNORED_PARTS & set(rel.parts) and path.suffix != ".pyc":
-            out[rel.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+    pending = [root]
+    while pending:
+        folder = pending.pop()
+        for path in sorted(folder.iterdir()):
+            rel = path.relative_to(root)
+            if _IGNORED_PARTS & set(rel.parts) or path.suffix == ".pyc":
+                continue
+            key = rel.as_posix()
+            if path.is_symlink():
+                out[key] = f"symlink:{path.readlink()}"
+            elif path.is_dir():
+                out[key] = "dir"
+                pending.append(path)
+            else:
+                try:
+                    out[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+                except OSError:
+                    out[key] = "unreadable"
     return out
 
 
@@ -245,20 +266,51 @@ def changed_paths(before: dict[str, str], after: dict[str, str]) -> tuple[str, .
 
 
 def verify(commands: tuple[tuple[str, ...], ...], cwd: Path) -> bool:
-    """Every command exits 0 in ``cwd`` (argv lists, no shell; ``{python}`` is
-    this interpreter). Run after the agent, on the folder it left."""
-    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    """Every command exits 0 in ``cwd``, after the agent, on the folder it left.
+
+    The commands are the harness's (argv lists, quoted, never a file in the
+    copy), but what they run is code the model wrote, so they run in the same
+    bubblewrap sandbox as ``run_shell``: no network, a reduced environment,
+    an empty home, only the copy writable. ``{python}`` is the sandbox's
+    ``python3``. Raises :class:`sandbox.SandboxUnavailable` without bwrap."""
+    sandbox.active("bwrap")
+    exe = sandbox.probe().reason
     for command in commands:
-        argv = [sys.executable if arg == PYTHON else arg for arg in command]
+        argv = ["python3" if arg == PYTHON else arg for arg in command]
+        confined = sandbox.command(
+            "PYTHONDONTWRITEBYTECODE=1 " + shlex.join(argv),
+            cwd,
+            no_write=NO_WRITE_NAMES,
+            no_read=NO_READ_NAMES,
+            exe=exe,
+        )
         try:
             done = subprocess.run(
-                argv, cwd=cwd, env=env, capture_output=True, timeout=VERIFY_TIMEOUT_S
+                confined,
+                cwd=cwd,
+                capture_output=True,
+                timeout=VERIFY_TIMEOUT_S,
+                stdin=subprocess.DEVNULL,
             )
-        except (OSError, subprocess.TimeoutExpired):
+        except subprocess.TimeoutExpired:
             return False
         if done.returncode != 0:
             return False
     return True
+
+
+def _read_paths(calls: list[dict[str, Any]]) -> list[str]:
+    out: list[str] = []
+    for fn in calls:
+        if fn.get("name") not in ("read_file", "grep"):
+            continue
+        try:
+            args = json.loads(fn.get("arguments") or "{}")
+        except json.JSONDecodeError:
+            continue
+        if isinstance(args, dict) and isinstance(args.get("path"), str):
+            out.append(args["path"])
+    return out
 
 
 def _run_task(s: _Setup) -> _Run:
@@ -267,10 +319,12 @@ def _run_task(s: _Setup) -> _Run:
     agent = Agent(
         s.client,
         tools=s.tools,
-        permissions=Permissions(cwd=s.root, mode="yolo"),
+        # Writes and commands without asking, but commands only in bubblewrap:
+        # "bwrap" refuses to run them unconfined (the task suite needs it).
+        permissions=Permissions(cwd=s.root, mode="yolo", sandbox="bwrap"),
         model=s.model,
         max_steps=s.case.max_steps,
-        max_tokens=512,
+        max_tokens=TASK_MAX_TOKENS,
         environment=s.variant["environment"],
         language_style=s.variant.get("style"),
         language_mirror=s.variant.get("mirror"),
@@ -278,10 +332,10 @@ def _run_task(s: _Setup) -> _Run:
     )
     result = agent.run(s.case.prompt, language=s.language)
     changed = changed_paths(before, _snapshot(s.root))
-    calls = [m for m in result.new_messages if m.get("tool_calls")]
-    first = calls[0]["tool_calls"][0]["function"]["name"] if calls else None
+    calls = [c["function"] for m in result.new_messages for c in m.get("tool_calls") or []]
     return _Run(
-        got=first,
+        got=calls[0]["name"] if calls else None,
+        read=tuple(_read_paths(calls)),
         reply=result.final if result.stopped == "done" else "",
         usage=result.usage,
         finish=result.finish_reason,
@@ -403,7 +457,10 @@ def _one_task(
 ) -> CaseResult:
     tools = offered_tools(pool, case.prompt, max_tools=prof.max_tools if prof is not None else 6)
     error = None
-    with tempfile.TemporaryDirectory(prefix=f"xlr-task-{case.id}-") as tmp:
+    # A cleanup failure (a file the run made unreadable) must not end the eval.
+    with tempfile.TemporaryDirectory(
+        prefix=f"xlr-task-{case.id}-", ignore_cleanup_errors=True
+    ) as tmp:
         work = Path(tmp)
         setup = _Setup(client, model, case, work, [], tools, variant, prof, options)
         try:
@@ -423,6 +480,7 @@ def _one_task(
             stopped=done.stopped,
             verified=done.verified,
             changed=done.changed,
+            read=done.read,
         )
         checks = score(outcome)
     return CaseResult(

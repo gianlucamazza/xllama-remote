@@ -120,6 +120,9 @@ METRICS: dict[str, Callable[[list[CaseResult]], Any]] = {
     ),
     "language_match": _language,
     "median_seconds": lambda rs: round(sorted(r.seconds for r in rs)[len(rs) // 2], 2) if rs else 0,
+}
+# Only in a task report's summary (a v1 summary keeps its keys).
+TASK_METRICS: dict[str, Callable[[list[CaseResult]], Any]] = {
     "median_steps": lambda rs: _median([r.steps for r in rs if r.steps is not None]),
 }
 # What the CLI prints after the headline, in this order, per suite.
@@ -144,11 +147,12 @@ TASK_SHOWN = (
 SHOWN_BY_SUITE = {"v1": SHOWN, "task": TASK_SHOWN}
 
 
-def check_metrics(results: list[CaseResult]) -> dict[str, str]:
-    """One "passed/applicable" line per check that declares a metric."""
+def check_metrics(results: list[CaseResult], suite: str = "v1") -> dict[str, str]:
+    """One "passed/applicable" line per check of ``suite`` that declares a metric."""
+    task = suite == "task"
     out: dict[str, str] = {}
     for check in CHECKS:
-        if check.metric:
+        if check.metric and (check.name in TASK_CHECKS) == task:
             verdicts = [r.checks.get(check.name) for r in results]
             judged = [v for v in verdicts if v is not None]
             out[check.metric] = f"{sum(judged)}/{len(judged)}"
@@ -175,8 +179,13 @@ class EvalReport:
             "passed": sum(r.ok for r in self.results),
             "total": len(self.results),
             "by_category": {k: _fraction(v, lambda r: r.ok) for k, v in sorted(by_cat.items())},
-            **check_metrics(self.results),
+            **check_metrics(self.results, self.suite),
             **{name: metric(self.results) for name, metric in METRICS.items()},
+            **(
+                {name: metric(self.results) for name, metric in TASK_METRICS.items()}
+                if self.suite == "task"
+                else {}
+            ),
             **rates(self.results, self.trials),
         }
 

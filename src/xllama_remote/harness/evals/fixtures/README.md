@@ -14,3 +14,5 @@ model reads the folder.
   changes that span files.
 
 Ruff, mypy and pytest skip this folder (`pyproject.toml`): it is data.
+The model runs `python3` from the bubblewrap sandbox, so fixtures use the
+standard library only.

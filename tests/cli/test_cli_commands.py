@@ -404,9 +404,10 @@ def test_model_eval_task_suite_prints_the_outcome_lines(
     )
     result = runner.invoke(app, ["model", "eval", "--suite", "task", "--only", "inspect"])
     assert result.exit_code == 0, cli_output(result)
-    assert "suite task: 2/2" in result.stdout
+    # A plausible answer without reading the project does not pass.
+    assert "suite task: 0/2" in result.stdout
     assert "task_finished: 2/2" in result.stdout and "retrieval_recall" not in result.stdout
-    assert "stopped=done steps=1" in result.stderr
+    assert "looked=no stopped=done steps=1" in result.stderr
     bad = runner.invoke(app, ["model", "eval", "--suite", "nope"])
     assert bad.exit_code != 0 and "Unknown suite" in cli_output(bad)
 

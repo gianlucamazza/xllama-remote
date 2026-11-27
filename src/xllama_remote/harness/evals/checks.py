@@ -39,6 +39,7 @@ class Outcome:
     stopped: str | None = None
     verified: bool | None = None
     changed: tuple[str, ...] = ()
+    read: tuple[str, ...] = ()  # paths passed to read_file or grep
 
 
 @dataclass(frozen=True)
@@ -180,11 +181,18 @@ CHECKS: tuple[Check, ...] = (
         lambda o: _task(o) and bool(o.case.contains),
         lambda o: contains(o.case.contains, o.reply, o.root),
     ),
+    # The answer came from the project: one of these files was read, so a
+    # plausible guess does not pass.
+    Check(
+        "looked",
+        lambda o: _task(o) and bool(o.case.read_any),
+        lambda o: any(_norm_path(p) in {_norm_path(w) for w in o.case.read_any} for p in o.read),
+    ),
 )
 
 
 # The checks only task cases get (their metrics are the task suite's summary).
-TASK_CHECKS = ("verified", "scoped", "finished", "answer")
+TASK_CHECKS = ("verified", "scoped", "finished", "answer", "looked")
 
 
 def score(outcome: Outcome) -> dict[str, bool | None]:

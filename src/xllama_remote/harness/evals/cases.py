@@ -36,7 +36,7 @@ CATEGORIES = (
 # about it without changing anything.
 TASK_CATEGORIES = ("fix", "change", "inspect")
 SUITES: dict[str, tuple[str, ...]] = {SUITE: CATEGORIES, "task": TASK_CATEGORIES}
-# "{python}" in a verify command is the interpreter running the eval.
+# "{python}" in a verify command: python3 inside the sandbox verify runs in.
 PYTHON = "{python}"
 
 
@@ -65,6 +65,7 @@ class Case:
     verify: tuple[tuple[str, ...], ...] = ()
     allowed_changes: tuple[str, ...] = ()
     max_steps: int = 12
+    read_any: tuple[str, ...] = ()  # the run must read one of these (inspect)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Case:
@@ -88,13 +89,16 @@ class Case:
             verify=tuple(tuple(str(a) for a in cmd) for cmd in raw.get("verify") or ()),
             allowed_changes=tuple(raw.get("allowed_changes") or ()),
             max_steps=int(raw.get("max_steps", 12)),
+            read_any=tuple(raw.get("read_any") or ()),
         )
 
     def __post_init__(self) -> None:
         if self.mode == "task" and not self.fixture:
             raise ValueError(f"{self.id}: a task case needs a fixture")
-        if self.mode != "task" and (self.fixture or self.verify or self.allowed_changes):
-            raise ValueError(f"{self.id}: fixture, verify and allowed_changes are for task cases")
+        if self.mode != "task" and (
+            self.fixture or self.verify or self.allowed_changes or self.read_any
+        ):
+            raise ValueError(f"{self.id}: fixture, verify, allowed_changes, read_any: task only")
 
 
 def load_cases(suite: str = SUITE) -> list[Case]:

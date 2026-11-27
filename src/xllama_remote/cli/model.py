@@ -213,9 +213,7 @@ def eval_cmd(
         mark = "ok  " if r.ok else "FAIL"
         if r.stopped is not None:  # a task: the outcome, not the first call
             verdicts = " ".join(
-                f"{name}={'-' if v is None else 'ok' if v else 'no'}"
-                for name, v in r.checks.items()
-                if v is not None
+                f"{name}={'ok' if v else 'no'}" for name, v in r.checks.items() if v is not None
             )
             extra = f" changed={','.join(r.changed)}" if r.changed else ""
             extra += f" error={r.error}" if r.error else ""
