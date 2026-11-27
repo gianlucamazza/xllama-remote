@@ -282,6 +282,15 @@ def test_an_inspect_answer_needs_a_file_read_not_a_guess() -> None:
     assert looked.results[0].checks["looked"] is True and looked.results[0].ok
 
 
+def test_looked_accepts_absolute_paths_inside_the_copy_only(tmp_path: Path) -> None:
+    from xllama_remote.harness.evals.checks import in_root
+
+    (tmp_path / "report.py").write_text("")
+    assert in_root(str(tmp_path / "report.py"), tmp_path) == "report.py"
+    assert in_root("./report.py", tmp_path) == "report.py"
+    assert in_root("/etc/report.py", tmp_path) == "/etc/report.py"
+
+
 def test_v1_summary_keys_leave_the_task_metrics_out() -> None:
     assert not {"task_verified", "task_scoped", "task_finished"} & set(evals.SHOWN)
     assert {"task_verified", "task_scoped", "task_finished"} <= set(evals.SHOWN_BY_SUITE["task"])

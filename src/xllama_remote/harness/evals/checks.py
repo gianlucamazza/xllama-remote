@@ -126,6 +126,23 @@ def scoped(changed: tuple[str, ...], allowed: tuple[str, ...]) -> bool:
     return all(any(fnmatchcase(path, glob) for glob in allowed) for path in changed)
 
 
+def in_root(path: str, root: Path) -> str:
+    """A path as the run gave it, relative to the eval folder when it points
+    inside it (models pass absolute paths from the environment block)."""
+    given = Path(path)
+    if given.is_absolute():
+        try:
+            return _norm_path(given.resolve().relative_to(root.resolve()).as_posix())
+        except ValueError:
+            return _norm_path(path)  # outside the folder: never one of read_any
+    return _norm_path(path)
+
+
+def _looked(o: Outcome) -> bool:
+    wanted = {_norm_path(w) for w in o.case.read_any}
+    return any(in_root(p, o.root) in wanted for p in o.read)
+
+
 def _task(o: Outcome) -> bool:
     return o.case.mode == "task"
 
@@ -186,7 +203,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "looked",
         lambda o: _task(o) and bool(o.case.read_any),
-        lambda o: any(_norm_path(p) in {_norm_path(w) for w in o.case.read_any} for p in o.read),
+        _looked,
     ),
 )
 

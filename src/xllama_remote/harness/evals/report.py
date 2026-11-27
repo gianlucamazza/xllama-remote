@@ -58,6 +58,7 @@ class CaseResult:
     steps: int | None = None
     verified: bool | None = None
     changed: list[str] = field(default_factory=list)
+    read: list[str] = field(default_factory=list)  # paths given to read_file/grep
 
     @property
     def empty(self) -> bool:

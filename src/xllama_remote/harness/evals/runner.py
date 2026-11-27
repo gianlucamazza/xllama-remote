@@ -507,6 +507,7 @@ def _one_task(
         steps=done.steps,
         verified=done.verified,
         changed=list(done.changed),
+        read=list(done.read),
     )
 
 
