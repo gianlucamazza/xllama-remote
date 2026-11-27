@@ -57,6 +57,21 @@ def test_chat_reads_stdin_and_prints_json(runner: CliRunner, configured_env: str
     assert result.exit_code == 0, cli_output(result)
     data = json.loads(result.stdout)
     assert data["final"] == "short" and data["usage"]["completion_tokens"] == 2
+    assert data["warnings"] == []
+    [step] = data["trace"]
+    assert step["step"] == 1 and step["tool_calls"] == 0 and step["empty"] is False
+
+
+@respx.mock
+def test_chat_json_counts_a_reasoning_only_reply_as_empty(
+    runner: CliRunner, configured_env: str
+) -> None:
+    respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(200, json=_completion("<think>hmm</think>"))
+    )
+    result = runner.invoke(app, ["run", "-t", "none", "hi", "-o", "json"])
+    assert result.exit_code == 0, cli_output(result)
+    assert json.loads(result.stdout)["trace"][0]["empty"] is True
 
 
 @respx.mock

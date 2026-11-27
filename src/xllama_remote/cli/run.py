@@ -35,7 +35,7 @@ from xllama_remote.cli.state import (
 )
 from xllama_remote.cli.trust import ensure_trust
 from xllama_remote.harness import environment
-from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.agent import Agent, StepTrace, is_blank
 from xllama_remote.harness.language import normalize
 from xllama_remote.harness.models import (
     ModelProfile,
@@ -220,6 +220,7 @@ def run(
         cwd=cwd.resolve(),
         max_tools=prof.max_tools,
     )
+    warnings: list[str] = []  # -o json reports them in the result object
     try:
         with st.client() as client, mcp_hub(tools, cwd) as hub:
 
@@ -233,7 +234,7 @@ def run(
                     profile=prof,
                     max_steps=max_steps,
                     max_tokens=s.max_tokens,
-                    on_event=render.event_printer(fmt, cwd=cwd),
+                    on_event=render.event_printer(fmt, cwd=cwd, warnings=warnings),
                     extra_tools=hub.tools,
                 )
 
@@ -253,7 +254,10 @@ def run(
         "stopped": result.stopped,
         "steps": result.steps,
         "model": model,
+        "finish_reason": result.finish_reason,
         "usage": result.usage,
+        "trace": [step.as_dict() for step in result.trace],
+        "warnings": warnings,
         "session": session.id if session else None,
         "messages": result.new_messages,
     }
@@ -288,6 +292,7 @@ def _attached_run(
     mode = "accept-edits" if accept_edits else "default"
     sid: str | None = None
     temporary = False
+    warnings: list[str] = []  # -o json reports them in the result object
     try:
         with st.client() as probe, closing(daemon):
             loaded = store.load(target, lock=False) if target is not None else None
@@ -311,7 +316,9 @@ def _attached_run(
                 )
                 remote.sync()
                 before = len(conversation.history)
-                result = remote.agent_turn(text, on_event=render.event_printer(fmt, cwd=cwd))
+                result = remote.agent_turn(
+                    text, on_event=render.event_printer(fmt, cwd=cwd, warnings=warnings)
+                )
             finally:
                 # The turn has ended on the daemon (Ctrl+C waits for that), so
                 # this cannot hit a running turn; a cleanup error never hides
@@ -330,7 +337,10 @@ def _attached_run(
         "stopped": result.stopped,
         "steps": result.steps,
         "model": result.model,
+        "finish_reason": result.finish_reason,
         "usage": result.usage,
+        "trace": [step.as_dict() for step in result.trace],
+        "warnings": warnings,
         "session": sid,
         "messages": conversation.history[before:],
     }
@@ -419,6 +429,14 @@ def _chat(
             session.extend([*added, assistant])
         except XlrError as exc:
             fail(exc)
+    note: str | None = None
+    if finish == "length":
+        note = (
+            f"reply stopped at max_tokens {max_tokens} (--max-tokens); it may be cut off."
+            if content.strip()
+            else empty_reply_note(max_tokens, reasoning=reasoning)
+        )
+    step = StepTrace(1, finish, dict(usage or {}), 0, empty=is_blank(content))
     fields: dict[str, Any] = {
         "final": content,
         "stopped": "done",
@@ -426,16 +444,13 @@ def _chat(
         "model": used_model or model,
         "finish_reason": finish,
         "usage": usage,
+        "trace": [step.as_dict()],
+        "warnings": [note] if note else [],
         "session": session.id if session else None,
         "messages": [*added, assistant],
     }
     _emit_result(fmt, fields, printed=use_stream)
-    if finish == "length":
-        note = (
-            f"reply stopped at max_tokens {max_tokens} (--max-tokens); it may be cut off."
-            if content.strip()
-            else empty_reply_note(max_tokens, reasoning=reasoning)
-        )
+    if note and fmt == "text":  # json and stream-json carry it in warnings
         output.err().print(f"[yellow]note:[/] {note}", highlight=False)
     elif session and fmt == "text":
         output.err().print(f"[dim]session {session.id}[/]")

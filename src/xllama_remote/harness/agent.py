@@ -18,7 +18,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard
 
 from xllama_remote.api.client import ProgressCallback, XllamaClient
 from xllama_remote.api.errors import ApiError, ContextLengthError
@@ -97,6 +97,60 @@ class AgentEvent:
     data: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class StepTrace:
+    """One request of a run as the backend answered it.
+
+    ``usage`` is that request's own usage (``AgentResult.usage`` sums them);
+    ``empty`` means the reply carried neither text nor a tool call once inline
+    reasoning (``<think>…</think>``) is set aside, the same rule on the chat
+    path; ``finish_reason`` then explains it (``length``: the budget ran out;
+    ``stop``: the model ended the turn with nothing).
+    """
+
+    step: int
+    finish_reason: str | None
+    usage: dict[str, int]
+    tool_calls: int
+    empty: bool
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "step": self.step,
+            "finish_reason": self.finish_reason,
+            "usage": dict(self.usage),
+            "tool_calls": self.tool_calls,
+            "empty": self.empty,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> StepTrace | None:
+        """Read one entry of a serialized trace (the daemon's); None if malformed."""
+        if not isinstance(raw, dict):
+            return None
+        step, calls, usage = raw.get("step"), raw.get("tool_calls"), raw.get("usage")
+        finish = raw.get("finish_reason")
+        if not (_count(step) and _count(calls) and isinstance(usage, dict)):
+            return None
+        return cls(
+            step,
+            finish if isinstance(finish, str) else None,
+            {k: v for k, v in usage.items() if isinstance(k, str) and _count(v)},
+            calls,
+            raw.get("empty") is True,
+        )
+
+
+def _count(value: Any) -> TypeGuard[int]:
+    """A JSON whole number (``bool`` is an ``int`` subclass in Python)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def is_blank(content: str | None) -> bool:
+    """No answer text once inline reasoning is set aside (``StepTrace.empty``)."""
+    return not strip_reasoning(content or "").strip()
+
+
 @dataclass
 class AgentResult:
     final: str
@@ -110,6 +164,7 @@ class AgentResult:
     # so prompt + completion is the context the run leaves behind.
     last_usage: dict[str, int] = field(default_factory=dict)
     finish_reason: str | None = None  # the last request's (stop, length, tool_calls)
+    trace: list[StepTrace] = field(default_factory=list)  # one entry per completed request
 
 
 def _stream_rejected(error: ApiError) -> bool:
@@ -263,10 +318,11 @@ class Agent:
 
         last_usage: dict[str, int] = {}
         finish: str | None = None
+        trace: list[StepTrace] = []
 
         def result(final: str, step: int, stopped: Stopped) -> AgentResult:
             return AgentResult(
-                final, step, stopped, messages, added, usage, model, last_usage, finish
+                final, step, stopped, messages, added, usage, model, last_usage, finish, trace
             )
 
         if self.web is not None:
@@ -311,6 +367,15 @@ class Agent:
                 usage[name] = usage.get(name, 0) + value
             last_usage = dict(done.usage)
             finish = done.finish_reason
+            trace.append(
+                StepTrace(
+                    step,
+                    done.finish_reason,
+                    dict(done.usage),
+                    len(done.tool_calls),
+                    empty=not done.tool_calls and is_blank(done.content),
+                )
+            )
             message = done.as_message()
             if isinstance(message.get("content"), str) and not done.reasoning:
                 # Fallback for servers that do not separate reasoning yet.
