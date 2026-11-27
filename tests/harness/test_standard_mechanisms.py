@@ -165,7 +165,9 @@ def test_language_styles_mirror_and_system_locale() -> None:
 
 
 @respx.mock
-def test_reasoning_model_gets_the_room_and_an_empty_cutoff_is_explained(tmp_path: Path) -> None:
+def test_reasoning_model_gets_its_budget_and_an_empty_cutoff_is_truncated(
+    tmp_path: Path,
+) -> None:
     from xllama_remote.harness.agent import AgentEvent
     from xllama_remote.harness.context import estimate_tokens
 
@@ -190,8 +192,10 @@ def test_reasoning_model_gets_the_room_and_an_empty_cutoff_is_explained(tmp_path
         result = agent.run("dimmi l'inno di Mameli")
     sent = json.loads(route.calls[0].request.content)
     prompt = estimate_tokens(sent["messages"])
-    assert sent["max_tokens"] == 2048 - prompt - models.BUDGET_MARGIN > 512
+    room = 2048 - prompt - models.BUDGET_MARGIN
+    assert sent["max_tokens"] == min(models.REASONING_REPLY_TOKENS, room) > 512
     assert result.final == "" and result.new_messages[-1]["content"] == ""  # never null
+    assert result.stopped == "truncated"
     kinds = {e.kind: e.message for e in events}
     assert kinds["reasoning"] == "Let me recall the hymn"  # shown with /thinking on
     assert "spent all" in kinds["warning"] and str(sent["max_tokens"]) in kinds["warning"]

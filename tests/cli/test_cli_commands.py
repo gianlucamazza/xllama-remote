@@ -78,8 +78,12 @@ def test_chat_json_counts_a_reasoning_only_reply_as_empty(
 def test_chat_warns_on_length(runner: CliRunner, configured_env: str) -> None:
     respx.post(CHAT_URL).mock(return_value=httpx.Response(200, json=_completion("cut", "length")))
     result = runner.invoke(app, ["run", "-t", "none", "long story", "--max-tokens", "4"])
-    assert result.exit_code == 0
+    assert result.exit_code == 1  # cut off: truncated, not done
     assert "max_tokens 4 (--max-tokens)" in cli_output(result)
+    as_json = runner.invoke(
+        app, ["run", "-t", "none", "long story", "--max-tokens", "4", "-o", "json"]
+    )
+    assert json.loads(as_json.stdout)["stopped"] == "truncated" and as_json.exit_code == 1
 
 
 @respx.mock

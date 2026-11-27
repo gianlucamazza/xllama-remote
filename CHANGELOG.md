@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The reply budget has a ceiling and never exceeds the context** ([ADR 0003](docs/adr/0003-agent-turn-protocol-and-context-budget.md), points 9–10, amended).
+  - **Ceiling:** a reasoning model gets up to 1536 tokens, thinking included, or a larger `--max-tokens`. Before, it got "the rest of n_ctx": at n_ctx 8192 (xllama 1.11) one turn of lfm25-8b-a1b took 6000 tokens and 7 minutes of the console.
+  - **Calibrated count:** inside an agent run the prompt is counted from the server's own `prompt_tokens` when the request extends the previous one and the server reports `cached_tokens`. The trace's new `counted` field shows the value used.
+  - **No room left:** with a calibrated count that leaves less than the server's reserve, `ContextBudgetError` drops tools or compacts, or stops, before sending. An estimate never refuses: the server decides.
+- **A reply cut off at `max_tokens` is `stopped: truncated`.** It used to be `done`. Tool calls in it may be partial and never run; a streamed proposal cut off this way used to fail with "reply ended before completing tool calls". `xlr run` exits 1 for it on the agent and chat paths. The daemon's `done` event carries it, and the context count is kept. In `--suite task` a truncated run scores as unfinished.
+- **On xllama, `complete()` streams** (`/health` `tools_stream`). This covers the eval, `-o json`, compaction and `doctor`. A long JSON reply used to time out on the client while the console kept generating, and the next request got `503 busy`. A stream keeps the connection alive, and leaving it frees the console.
+
 ## [0.2.0] - 2026-11-27
 
 Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behaviour at release; intermediate steps are in the git history.

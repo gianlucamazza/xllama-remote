@@ -319,9 +319,11 @@ class SessionRuntime(Generic[S]):
         model = result.model or st.model
         self._save(result.new_messages, model)
         st.history = [*st.history, *result.new_messages]  # as saved: no system message
-        if result.stopped == "done":
+        # A truncated turn is saved too, and its usage still measures the context.
+        answered = result.stopped in ("done", "truncated")
+        if answered:
             self.last_usage = model, result.usage
-        self.note_context(result.last_usage if result.stopped == "done" else None)
+        self.note_context(result.last_usage if answered else None)
         return result
 
     def chat_turn(

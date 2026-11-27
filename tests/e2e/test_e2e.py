@@ -163,7 +163,8 @@ def test_in_process_chat_and_tools_without_a_daemon(env: Env) -> None:
 def test_run_json_reports_the_length_stop_per_step_without_a_daemon(env: Env) -> None:
     result = env.xlr("run", "--trust", "-t", "read", "-o", "json", "[length]")
     out = json.loads(result.stdout)
-    assert out["finish_reason"] == "length"
+    assert out["finish_reason"] == "length" and out["stopped"] == "truncated"
+    assert result.returncode == 1  # cut off is not an answer
     assert out["trace"][-1]["finish_reason"] == "length" and out["trace"][-1]["empty"] is True
     assert out["warnings"]  # dropped before: -o json printed no events
 
@@ -182,6 +183,7 @@ def test_run_json_through_the_daemon_keeps_the_trace(env: Env, daemon: Daemon) -
     out = json.loads(result.stdout)
     assert out["finish_reason"] == "length"
     assert [s["finish_reason"] for s in out["trace"]] == ["length"]
+    assert out["stopped"] == "truncated" and result.returncode == 1
 
 
 def test_xlr_run_goes_through_the_daemon_and_cleans_up(env: Env, daemon: Daemon) -> None:
@@ -274,6 +276,7 @@ def test_reasoning_length_and_prefix_reuse_reach_the_client(env: Env, daemon: Da
     daemon.http.post(f"/v1/sessions/{sid}/messages", json={"content": "[length]"})
     second = daemon.events(sid)[-1]
     assert second["final"] == "" and second["finish_reason"] == "length"
+    assert second["stopped"] == "truncated"
     # Append-only history: the whole first request, and its reply, are reused.
     assert second["usage"]["cached_tokens"] >= first["usage"]["prompt_tokens"]
 

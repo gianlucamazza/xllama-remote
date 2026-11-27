@@ -116,6 +116,10 @@ def origin_of(base_url: str) -> str:
 RETRY_CHECK_S = 0.25  # a busy-retry wait looks at its cancel check this often
 
 
+def _ignore(_event: StreamEvent) -> None:
+    """``complete()`` streams to stay alive; it has no use for the pieces."""
+
+
 class XllamaClient:
     """Synchronous client for xllama's LAN API.
 
@@ -281,6 +285,16 @@ class XllamaClient:
                 self._server_info = {}
         return self._server_info
 
+    def streams_replies(self) -> bool:
+        """The server streams chat replies and tool proposals alike (xllama
+        ``/health`` ``capabilities.tools_stream``), so :meth:`complete` uses it.
+        Only asked of xllama (``negotiate_sampling``): other servers' ``/health``,
+        if any, is not this contract."""
+        if not self.negotiate_sampling:
+            return False
+        caps = self.server_info().get("capabilities")
+        return isinstance(caps, dict) and caps.get("tools_stream") is True
+
     def sampling_fields(self) -> frozenset[str]:
         """The sampling fields requests may carry (api/sampling.py)."""
         if not self.negotiate_sampling:
@@ -340,7 +354,18 @@ class XllamaClient:
         check: Callable[[], None] | None = None,
         **options: Any,
     ) -> Completion:
-        """``POST /v1/chat/completions`` without streaming."""
+        """One whole reply from ``POST /v1/chat/completions``.
+
+        On a server that streams every reply (:meth:`streams_replies`) the
+        request is sent with ``stream: true`` and merged here. Without it, a
+        long generation sends nothing until it ends: past ``timeout_s`` the
+        client gives up while the console keeps the compute slot to the end.
+        A stream carries keepalives, and a client that leaves it frees the slot.
+        """
+        if self.streams_replies():
+            return self.stream_completion(
+                messages, on_delta=_ignore, on_progress=on_progress, check=check, **options
+            )
         body = self.chat_body(messages, stream=False, **options)
         with self._gated():
             payload = self._json(
@@ -417,10 +442,16 @@ class XllamaClient:
                     on_delta(event)
                 model = event.model or model
                 last = event
-        if last.tool_calls:
+        calls = last.tool_calls
+        if calls:
             cutoff = last.finish_reason in {"length", "content_filter"}
             valid_sse_finish = last.finish_reason in {"tool_calls", "function_call"}
-            if cutoff or not (last.from_json or valid_sse_finish):
+            if cutoff:
+                # Cut off mid-proposal: a partial call is not a call. The reply
+                # comes back as what it is, an answer that ran out (the agent
+                # stops it as "truncated"), not as an error or a call to run.
+                calls = []
+            elif not (last.from_json or valid_sse_finish):
                 raise ApiError("The reply ended before completing tool calls.")
         return Completion(
             content="".join(text) or None,
@@ -428,7 +459,7 @@ class XllamaClient:
             model=model,
             finish_reason=last.finish_reason,
             usage=last.usage,
-            tool_calls=last.tool_calls,
+            tool_calls=calls,
         )
 
     def _iter_sse(

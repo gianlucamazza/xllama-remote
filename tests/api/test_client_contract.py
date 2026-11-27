@@ -440,3 +440,104 @@ def test_sse_keepalive_comments_are_ignored() -> None:
     )
     with XllamaClient(BASE_URL) as client:
         assert "".join(e.text for e in client.stream(USER)) == "ok"
+
+
+@respx.mock
+def test_complete_streams_where_xllama_streams_every_reply() -> None:
+    """A JSON reply sends nothing until the end: past timeout_s the client gives
+    up while the console keeps generating. A stream has keepalives, and leaving
+    it frees the slot (xllama: an SSE write failure aborts the decode)."""
+    route = respx.post(CHAT_URL).mock(
+        return_value=_sse(
+            _chunk({"content": "hi"}),
+            "data: "
+            + json.dumps({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+            + "\n\n",
+            "data: [DONE]\n\n",
+        )
+    )
+    health = respx.get(f"{ORIGIN}/health")
+    health.mock(
+        return_value=httpx.Response(
+            200, json={"status": "ok", "service": "xllama", "capabilities": {"tools_stream": True}}
+        )
+    )
+    with XllamaClient(BASE_URL, negotiate_sampling=True) as client:
+        done = client.complete(USER, max_tokens=8)
+    assert json.loads(route.calls[0].request.content)["stream"] is True
+    assert done.content == "hi" and done.finish_reason == "stop"
+
+
+@respx.mock
+def test_complete_stays_json_elsewhere() -> None:
+    msg = {"role": "assistant", "content": "x"}
+    route = respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(200, json={"choices": [{"message": msg}]})
+    )
+    health = respx.get(f"{ORIGIN}/health").mock(
+        return_value=httpx.Response(200, json={"capabilities": {"tools_stream": False}})
+    )
+    with XllamaClient(BASE_URL, negotiate_sampling=True) as client:
+        client.complete(USER)
+    with XllamaClient(BASE_URL) as client:  # not xllama: its /health is not asked
+        client.complete(USER)
+    assert all(json.loads(c.request.content)["stream"] is False for c in route.calls)
+    assert health.call_count == 1
+
+
+@respx.mock
+def test_streamed_complete_returns_what_the_json_reply_would() -> None:
+    """The evals and the agent read usage details, finish_reason, reasoning and
+    tool calls from complete(): streaming it on xllama must not change them."""
+    usage = {
+        "prompt_tokens": 85,
+        "completion_tokens": 20,
+        "prompt_tokens_details": {"cached_tokens": 69},
+        "completion_tokens_details": {"reasoning_tokens": 12},
+    }
+    call = {
+        "id": "call_9",
+        "type": "function",
+        "function": {"name": "read_file", "arguments": '{"path": "notes.txt"}'},
+    }
+    message = {
+        "role": "assistant",
+        "content": None,
+        "reasoning_content": "Read it first.",
+        "tool_calls": [call],
+    }
+    as_json = httpx.Response(
+        200, json={"choices": [{"message": message, "finish_reason": "tool_calls"}], "usage": usage}
+    )
+    as_sse = _sse(
+        _chunk({"reasoning_content": "Read it first."}),
+        _chunk({"tool_calls": [{"index": 0, **call}]}),
+        "data: "
+        + json.dumps(
+            {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}], "usage": usage}
+        )
+        + "\n\n",
+        "data: [DONE]\n\n",
+    )
+    respx.post(CHAT_URL).mock(side_effect=[as_json, as_sse])
+    streams = iter([False, True])
+    respx.get(f"{ORIGIN}/health").mock(
+        side_effect=lambda _r: httpx.Response(
+            200, json={"capabilities": {"tools_stream": next(streams)}}
+        )
+    )
+    with XllamaClient(BASE_URL, negotiate_sampling=True) as client:
+        plain = client.complete(USER)
+    with XllamaClient(BASE_URL, negotiate_sampling=True) as client:
+        streamed = client.complete(USER)
+    assert [
+        json.loads(c.request.content)["stream"] for c in respx.calls if c.request.method == "POST"
+    ] == [False, True]
+    for done in (plain, streamed):
+        assert done.finish_reason == "tool_calls"
+        assert done.reasoning == "Read it first."
+        assert [(c.id, c.name, c.arguments) for c in done.tool_calls] == [
+            ("call_9", "read_file", '{"path": "notes.txt"}')
+        ]
+    assert streamed.usage == plain.usage
+    assert plain.usage["cached_tokens"] == 69 and plain.usage["reasoning_tokens"] == 12

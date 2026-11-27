@@ -386,7 +386,12 @@ def _chat(
     if system:
         built[0] = {"role": "system", "content": system}
     # max_tokens already went through reply_budget() in run().
-    messages, max_tokens = fit_chat(built, n_ctx=n_ctx, max_tokens=max_tokens, reasoning=reasoning)
+    try:
+        messages, max_tokens = fit_chat(
+            built, n_ctx=n_ctx, max_tokens=max_tokens, reasoning=reasoning
+        )
+    except XlrError as exc:
+        fail(exc)
     opts: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "sampling": sampling}
     use_stream = fmt == "stream-json" or (
         fmt == "text" and (stream if stream is not None else output.is_tty())
@@ -439,7 +444,7 @@ def _chat(
     step = StepTrace(1, finish, dict(usage or {}), 0, empty=is_blank(content))
     fields: dict[str, Any] = {
         "final": content,
-        "stopped": "done",
+        "stopped": "truncated" if finish == "length" else "done",
         "steps": 1,
         "model": used_model or model,
         "finish_reason": finish,
@@ -454,6 +459,8 @@ def _chat(
         output.err().print(f"[yellow]note:[/] {note}", highlight=False)
     elif session and fmt == "text":
         output.err().print(f"[dim]session {session.id}[/]")
+    if finish == "length":  # cut off: not a complete answer (exit 1, as every early stop)
+        raise typer.Exit(1)
 
 
 def launch_repl(

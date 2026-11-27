@@ -154,13 +154,27 @@ def test_reply_budget_same_rule_everywhere() -> None:
     assert models.reply_budget(256, plain) == 256 and models.reply_budget(256, None) == 256
 
 
-def test_request_budget_gives_reasoning_models_the_rest_of_n_ctx() -> None:
+def test_request_budget_is_capped_and_never_past_the_context() -> None:
+    from xllama_remote.api.errors import ContextBudgetError, ContextLengthError
+
     # The 2026-11-25 console case: 656 prompt tokens, n_ctx 2048, 512 was not enough.
     room = 2048 - 656 - models.BUDGET_MARGIN
     assert models.request_budget(512, reasoning=True, n_ctx=2048, prompt_tokens=656) == room
     assert models.request_budget(512, reasoning=False, n_ctx=2048, prompt_tokens=656) == 512
-    # Never below what the history was fitted around.
+    # At n_ctx 8192 "the rest" was ~6000 tokens and 7 minutes on the console.
+    capped = models.request_budget(512, reasoning=True, n_ctx=8192, prompt_tokens=900)
+    assert capped == models.REASONING_REPLY_TOKENS
+    assert models.request_budget(4000, reasoning=True, n_ctx=8192, prompt_tokens=900) == 4000
+    # Less room than the server's reserve: an estimate leaves it to the server...
     assert models.request_budget(512, reasoning=True, n_ctx=2048, prompt_tokens=1900) == 512
+    # ...a count grounded in the server's own refuses before sending.
+    try:
+        models.request_budget(512, reasoning=True, n_ctx=2048, prompt_tokens=1900, exact=True)
+    except ContextBudgetError as exc:
+        assert isinstance(exc, ContextLengthError) and exc.needed == 513
+        assert "1900" in str(exc) and "148" in str(exc)
+    else:
+        raise AssertionError("expected ContextBudgetError")
     assert "reasoning" in models.empty_reply_note(1360, reasoning=True)
     assert "1360" in models.empty_reply_note(1360, reasoning=True)
     assert "reasoning" not in models.empty_reply_note(256, reasoning=False)

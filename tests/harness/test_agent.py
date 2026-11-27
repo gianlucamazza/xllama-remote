@@ -328,7 +328,7 @@ def test_trace_has_one_entry_per_request_with_its_own_usage(tmp_path: Path) -> N
     events: list[AgentEvent] = []
     result = _agent(tmp_path, events).run("What is in notes.txt?")
 
-    assert [s.as_dict() for s in result.trace] == [
+    assert [{k: v for k, v in s.as_dict().items() if k != "counted"} for s in result.trace] == [
         {
             "step": 1,
             "finish_reason": "tool_calls",
@@ -344,7 +344,7 @@ def test_trace_has_one_entry_per_request_with_its_own_usage(tmp_path: Path) -> N
             "empty": True,
         },
     ]
-    assert result.finish_reason == "length"
+    assert result.finish_reason == "length" and result.stopped == "truncated"
     assert result.usage["prompt_tokens"] == 700  # the sum stays as before
     assert any(e.kind == "warning" for e in events)
 
@@ -380,3 +380,121 @@ def test_a_serialized_step_reads_back_and_malformed_entries_are_none() -> None:
     assert StepTrace.from_dict({"step": True, "tool_calls": 0, "usage": {}}) is None
     flags = StepTrace.from_dict({"step": 1, "tool_calls": 0, "usage": {"n": True}, "empty": 1})
     assert flags == StepTrace(1, None, {}, 0, empty=False)
+
+
+@respx.mock
+def test_the_second_request_is_counted_from_the_servers_count(tmp_path: Path) -> None:
+    from xllama_remote.harness.context import estimate_tokens
+
+    (tmp_path / "notes.txt").write_text("42\n")
+    sent: list[dict[str, Any]] = []
+    call = json.loads(_call("read_file", {"path": "notes.txt"}).content)
+    # With cached_tokens the server's prompt_tokens is the whole prompt.
+    call["usage"] = {
+        "prompt_tokens": 100,
+        "completion_tokens": 20,
+        "prompt_tokens_details": {"cached_tokens": 0},
+    }
+    replies = iter([httpx.Response(200, json=call), _text("It says 42.")])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return next(replies)
+
+    respx.post(CHAT_URL).mock(side_effect=handler)
+    result = _agent(tmp_path).run("What is in notes.txt?")
+    first, second = (s.counted for s in result.trace)
+    assert first == estimate_tokens(sent[0]["messages"], sent[0]["tools"])
+    # The server said 100 for the first request; only the reply and the tool
+    # result added since are estimated.
+    added = sent[1]["messages"][len(sent[0]["messages"]) :]
+    assert second == 100 + estimate_tokens(added)
+    assert second < estimate_tokens(sent[1]["messages"], sent[1]["tools"])
+
+
+@respx.mock
+def test_a_count_that_may_be_partial_does_not_calibrate(tmp_path: Path) -> None:
+    """Without cached_tokens a server may report only what it evaluated (Ollama
+    with its cache), so the estimate is used: an undercount could send a reply
+    budget past n_ctx."""
+    (tmp_path / "notes.txt").write_text("42\n")
+    call = json.loads(_call("read_file", {"path": "notes.txt"}).content)
+    call["usage"] = {"prompt_tokens": 3, "completion_tokens": 20}
+    replies = iter([httpx.Response(200, json=call), _text("It says 42.")])
+    respx.post(CHAT_URL).mock(side_effect=lambda _r: next(replies))
+    result = _agent(tmp_path).run("What is in notes.txt?")
+    assert result.trace[1].counted is not None and result.trace[1].counted > 100
+
+
+@respx.mock
+def test_an_estimate_never_refuses_a_request_the_server_may_accept(tmp_path: Path) -> None:
+    """The estimate runs 1.2-2x high: a large first request goes to the server,
+    which counts exactly; only a calibrated count refuses before sending."""
+    route = respx.post(CHAT_URL).mock(return_value=_text("ok"))
+    agent = _agent(tmp_path, n_ctx=2048)
+    result = agent.run("x" * 4600)
+    assert result.stopped == "done" and route.called
+    assert json.loads(route.calls[0].request.content)["max_tokens"] == agent.max_tokens
+
+
+@respx.mock
+def test_a_calibrated_count_with_no_room_refuses_after_recovery(tmp_path: Path) -> None:
+    from xllama_remote.api.errors import ContextBudgetError
+
+    (tmp_path / "big.txt").write_text("y" * 4000)
+    call = json.loads(_call("read_file", {"path": "big.txt"}).content)
+    call["usage"] = {
+        "prompt_tokens": 1900,  # the server's own count: little room is left
+        "completion_tokens": 20,
+        "prompt_tokens_details": {"cached_tokens": 0},
+    }
+    route = respx.post(CHAT_URL).mock(side_effect=[httpx.Response(200, json=call)])
+    agent = _agent(tmp_path, n_ctx=2048)
+    try:
+        agent.run("read big.txt")
+    except ContextBudgetError as exc:
+        assert exc.n_ctx <= 2048 and exc.needed == 513
+    else:
+        raise AssertionError("expected ContextBudgetError")
+    assert route.call_count == 1  # the second request was never sent
+
+
+def test_budget_errors_point_at_the_tools_when_dropping_them_could_help() -> None:
+    from xllama_remote.api.errors import ContextBudgetError
+    from xllama_remote.harness import models
+
+    try:
+        models.request_budget(
+            512, reasoning=False, n_ctx=2048, prompt_tokens=1900, exact=True, tools_tokens=900
+        )
+    except ContextBudgetError as exc:
+        assert exc.param == "tools" and "fewer tools" in str(exc)
+    try:
+        models.request_budget(
+            512, reasoning=False, n_ctx=2048, prompt_tokens=1900, exact=True, tools_tokens=10
+        )
+    except ContextBudgetError as exc:
+        assert exc.param == "messages" and "/compact" in str(exc)
+
+
+@respx.mock
+def test_a_cut_off_tool_call_is_not_run(tmp_path: Path) -> None:
+    msg = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": "c",
+                "type": "function",
+                "function": {"name": "read_file", "arguments": '{"path": "no'},
+            }
+        ],
+    }
+    route = respx.post(CHAT_URL).mock(
+        return_value=httpx.Response(
+            200, json={"choices": [{"message": msg, "finish_reason": "length"}]}
+        )
+    )
+    result = _agent(tmp_path).run("read notes")
+    assert result.stopped == "truncated" and route.call_count == 1
+    assert "tool_calls" not in result.new_messages[-1]

@@ -90,7 +90,7 @@ Use `--no-agent-stream` with `xlr` or `xlr sessions resume` to wait for full age
 
 ### Global options and exit codes
 
-`--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) while the console is busy, `--no-retry`. Read commands take `--json`. Exit codes: `0` ok, `1` error (also: `run` stopped before an answer, `doctor` failed, `discover` found nothing), `2` usage, `3` unreachable, `4` busy, `5` stream cut off.
+`--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) while the console is busy, `--no-retry`. Read commands take `--json`. Exit codes: `0` ok, `1` error (also: `run` stopped before an answer, including a reply cut off at `max_tokens` (`stopped: truncated`) and a conversation with no room left for a reply, `doctor` failed, `discover` found nothing), `2` usage, `3` unreachable, `4` busy, `5` stream cut off.
 
 ### Options of `xlr` (REPL) and `xlr run`
 
@@ -101,7 +101,7 @@ Use `--no-agent-stream` with `xlr` or `xlr sessions resume` to wait for full age
 | `--accept-edits` · `--yolo` (run) | Writes in `--cwd` without asking · everything but `deny` and protected paths |
 | `--trust` (run) | Tools in `--cwd` for this run without the trust question |
 | `-c/--continue` · `--no-save` (REPL) | Continue the last session (`run` also takes `--cid ID`) · keep this run in memory only |
-| `--max-steps N` · `--max-tokens N` (run) | Tool rounds (default 8) · reply tokens (default 512; reasoning models get what the prompt leaves) |
+| `--max-steps N` · `--max-tokens N` (run) | Tool rounds (default 8) · reply tokens (default 512; a reasoning model may use up to 1536, thinking included, or a larger `--max-tokens`; never more than the prompt leaves) |
 | `--lang CODE` · `--temperature T` · `--system TEXT` (run) | Reply language · sampling · system message (`-t none`) |
 | `-o text\|json\|stream-json` · `--stream/--no-stream` (run) | Output format (`json`: one object with `final`, `stopped`, `finish_reason`, `usage`, `trace` (one entry per request: `finish_reason`, its `usage`, `tool_calls`, `empty`) and `warnings`) · token streaming (`-t none`) |
 
