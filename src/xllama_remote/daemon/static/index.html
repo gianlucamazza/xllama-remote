@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>xlr</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <button id="back" class="icon" hidden aria-label="Sessions">‹</button>
+  <h1 id="title">xlr</h1>
+  <span id="where" class="muted"></span>
+  <button id="logout" class="link" hidden>Forget token</button>
+</header>
+
+<main>
+  <section id="login" hidden>
+    <p>Paste the daemon token. It is printed by <code>xlr daemon token</code> as a file path
+      on the PC: open that file and copy its one line. The token stays in this tab only.</p>
+    <form id="login-form" autocomplete="off">
+      <input id="token" type="password" placeholder="token" required minlength="32"
+             autocapitalize="off" autocorrect="off" spellcheck="false">
+      <button type="submit">Connect</button>
+    </form>
+    <p id="login-error" class="error" role="alert"></p>
+  </section>
+
+  <section id="sessions" hidden>
+    <form id="new-form" class="row">
+      <select id="new-tools" aria-label="Tools">
+        <option value="none">Chat (no tools)</option>
+        <option value="read">Read files</option>
+        <option value="edit">Edit files</option>
+        <option value="shell">Shell</option>
+      </select>
+      <input id="new-cwd" placeholder="folder on the PC (for tools)" autocapitalize="off"
+             autocorrect="off" spellcheck="false">
+      <button type="submit">New</button>
+    </form>
+    <p id="sessions-error" class="error" role="alert"></p>
+    <ul id="session-list"></ul>
+  </section>
+
+  <section id="chat" hidden>
+    <p id="chat-banner" class="banner" hidden></p>
+    <ol id="messages" aria-live="polite"></ol>
+    <div id="approvals"></div>
+    <form id="send-form" class="row composer">
+      <textarea id="input" rows="2" placeholder="Message" required></textarea>
+      <button id="send" type="submit">Send</button>
+      <button id="stop" type="button" hidden>Stop</button>
+    </form>
+  </section>
+</main>
+</body>
+</html>

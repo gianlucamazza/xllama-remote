@@ -23,6 +23,7 @@ import json
 import re
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
+from importlib import resources
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -30,7 +31,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from xllama_remote import __version__
 from xllama_remote.api.errors import ConfigError, XlrError
@@ -38,6 +39,26 @@ from xllama_remote.daemon import auth
 from xllama_remote.daemon.service import ANONYMOUS, BadRequest, Busy, Service, ServiceError
 
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
+# The web client (#46): static files, served without the token (a browser
+# cannot send a header on navigation), behind the same Host/Origin checks.
+PAGES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+}
+# Every response: no framing, no sniffing, no referrer, no caching; the page
+# may load only its own files and talk only to this daemon.
+SECURITY_HEADERS = (
+    (
+        b"content-security-policy",
+        b"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+        b"img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    ),
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"no-referrer"),
+    (b"cache-control", b"no-store"),
+    (b"x-frame-options", b"DENY"),
+)
 SINGLE = ("host", "origin", "authorization")
 MAX_BODY = 1_000_000
 KEEPALIVE_S = 15.0  # comment lines while a turn is quiet (ADR 0001: lease renewal)
@@ -80,20 +101,32 @@ class EndpointGuard:
             origin is not None and not self._origin_ok(origin)
         ):
             response = _error(403, "forbidden_host", "This host or origin may not use the daemon.")
-        elif not auth.matches(self.token, headers.get("authorization")):
+        elif not (
+            scope["type"] == "http"
+            and scope.get("method") in ("GET", "HEAD")
+            and scope.get("path") in PAGES
+        ) and not auth.matches(self.token, headers.get("authorization")):
             response = _error(
                 401,
                 "unauthorized",
                 "Send the daemon token as `Authorization: Bearer <token>`.",
                 **{"WWW-Authenticate": "Bearer"},
             )
+
+        async def secured(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                names = {k.lower() for k, _ in message.get("headers", [])}
+                extra = [(k, v) for k, v in SECURITY_HEADERS if k not in names]
+                message = {**message, "headers": [*message.get("headers", []), *extra]}
+            await send(message)
+
         if response is not None:
             if scope["type"] == "websocket":  # refuse before accepting
                 await send({"type": "websocket.close", "code": 1008})
             else:
-                await response(scope, receive, send)
+                await response(scope, receive, secured)
             return
-        await self.app(scope, receive, send)
+        await self.app(scope, receive, secured if scope["type"] == "http" else send)
 
 
 class _ReleasingResponse(StreamingResponse):
@@ -318,7 +351,13 @@ def build(
         # No console URL: what the daemon talks to is not the caller's business.
         return JSONResponse({"service": "xlr-daemon", "version": __version__, "bind": bind})
 
+    async def page(request: Request) -> Response:
+        name, media_type = PAGES[request.url.path]
+        body = resources.files("xllama_remote.daemon").joinpath("static", name).read_bytes()
+        return Response(body, media_type=media_type)
+
     routes = [Route("/health", health, methods=["GET"])]
+    routes += [Route(path, page, methods=["GET", "HEAD"]) for path in PAGES]
     lifespan = None
     if service is not None:
         routes += _service_routes(service)

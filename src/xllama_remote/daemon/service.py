@@ -920,7 +920,16 @@ class Service:
         # it waiting for the console as well (daemon/gate.py).
         self.gate.bind(current.id, cancel.check)
         try:
-            turn.add({"type": "turn", "model": runtime.state.model, "tools": runtime.state.tools})
+            # The user's message too: a client that (re)connects mid-turn shows it
+            # before the turn is saved.
+            turn.add(
+                {
+                    "type": "turn",
+                    "model": runtime.state.model,
+                    "tools": runtime.state.tools,
+                    "content": content,
+                }
+            )
             if runtime.state.agent:
                 result = runtime.agent_turn(
                     content, on_delta=on_delta, on_event=on_event, cancel=cancel, approve=approve
