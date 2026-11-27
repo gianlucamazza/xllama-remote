@@ -942,6 +942,8 @@ class Service:
                     "model": result.model or runtime.state.model,
                     "usage": result.usage,
                     "last_usage": result.last_usage,
+                    "finish_reason": result.finish_reason,
+                    "trace": [step.as_dict() for step in result.trace],
                 }
             else:
                 reply = runtime.chat_turn(content, on_event=on_delta, cancel=cancel)

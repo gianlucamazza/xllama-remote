@@ -160,6 +160,30 @@ def test_in_process_chat_and_tools_without_a_daemon(env: Env) -> None:
     assert "done:" in tools.stdout and "42" in tools.stdout
 
 
+def test_run_json_reports_the_length_stop_per_step_without_a_daemon(env: Env) -> None:
+    result = env.xlr("run", "--trust", "-t", "read", "-o", "json", "[length]")
+    out = json.loads(result.stdout)
+    assert out["finish_reason"] == "length"
+    assert out["trace"][-1]["finish_reason"] == "length" and out["trace"][-1]["empty"] is True
+    assert out["warnings"]  # dropped before: -o json printed no events
+
+
+def test_stream_json_result_lists_the_warnings_it_streamed(env: Env) -> None:
+    result = env.xlr("run", "--trust", "-t", "read", "-o", "stream-json", "[length]")
+    lines = [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
+    streamed = [line["message"] for line in lines if line.get("type") == "warning"]
+    [end] = [line for line in lines if line.get("type") == "result"]
+    assert streamed and end["warnings"] == streamed
+    assert end["trace"][-1]["finish_reason"] == "length"
+
+
+def test_run_json_through_the_daemon_keeps_the_trace(env: Env, daemon: Daemon) -> None:
+    result = env.xlr("run", "-t", "read", "-o", "json", "[length]")
+    out = json.loads(result.stdout)
+    assert out["finish_reason"] == "length"
+    assert [s["finish_reason"] for s in out["trace"]] == ["length"]
+
+
 def test_xlr_run_goes_through_the_daemon_and_cleans_up(env: Env, daemon: Daemon) -> None:
     (env.work / "notes.txt").write_text("il numero è 42\n")
     result = env.xlr("run", "-t", "read", "-o", "json", "[read notes.txt]")
