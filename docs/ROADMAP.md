@@ -37,7 +37,7 @@
 
 ## Next
 
-- **Sampling parameters** ([ADR 0002](adr/0002-scalable-structure.md), deferred decision 5): one `Sampling` value (`top_k`, repetition penalty, model-card values) once xllama #609 reports in `/health` which parameters it accepts.
+- **Model-card sampling values**: measure the LFM2.5 cards' `top_k`/`repetition_penalty` (8B: 0.2/80/1.05; 1.2B: 0.1/50/1.05) with `xlr model eval --compare` and add them to `api/catalog.py` if nothing regresses.
 
 - **Local runtime daemon** ([ADR 0001](adr/0001-local-daemon.md), #38–#47): `xlr daemon` on loopback with HTTP+SSE and an always-required bearer token. It keeps several sessions open, each with one controller, and runs one console request at a time. The CLI attaches to it automatically (`--no-daemon` opts out), `--allow-lan` is opt-in, and a thin web client lets a phone continue a session while tools run on the PC. Order: `SessionRuntime` (#39), server (#40), sessions and turns (#41), approvals (#42), auto-attach (#43), several sessions (#44), LAN (#45), web client (#46, #47).
 
@@ -52,7 +52,7 @@
 
 ## Asks for the xllama server
 
-Open: sampling parameters `top_k` and `repetition_penalty` on chat requests, and `/health` saying which it accepts (xllama #609); backport of the upstream LFM2 tool-call parser fixes (#610); the llama.cpp pin, applied patches and per-model chat format in discovery (#611). Delivered and used when the server reports them: `/health` `version` and capabilities and `/v1/models` `n_ctx`/`kind`/`role`/display name (#572), `reasoning_content` (#574), `usage.completion_tokens_details.reasoning_tokens` (#585), `usage.prompt_tokens_details.cached_tokens` (#595). `api/catalog.py` stays as the fallback for servers before #572.
+Open: backport of the upstream LFM2 tool-call parser fixes (xllama #610). Delivered and used: `top_k`/`repetition_penalty` with the accepted fields in `/health` `sampling` (#609, used by `api/sampling.py`), the llama.cpp commit and applied patches in `/health` `runtime` (#611); also used when the server reports them: `/health` `version` and capabilities and `/v1/models` `n_ctx`/`kind`/`role`/display name (#572), `reasoning_content` (#574), `usage.completion_tokens_details.reasoning_tokens` (#585), `usage.prompt_tokens_details.cached_tokens` (#595). `api/catalog.py` stays as the fallback for servers before #572.
 
 ## Not planned
 

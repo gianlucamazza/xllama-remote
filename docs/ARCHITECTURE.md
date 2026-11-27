@@ -32,6 +32,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `api/discovery` | `xlr discover`: TCP connect + `/health` over a private range (this network via the Linux netmask when it has ≤1024 addresses, else the /24 around this machine), xllama replies only |
 | `api/errors` | Typed errors, each with a stable exit code |
 | `api/sse` | `data:` frames with `[DONE]` tracking; NDJSON for `/api/pull` |
+| `api/sampling` | `Sampling` (temperature, top_p, top_k, repetition_penalty) and which fields a server takes: the OpenAI ones everywhere, more only where xllama's `/health` `sampling` lists them; the client negotiates once, lazily |
 | `api/wire` | The chat wire format, no I/O: `Completion`, `ToolCall`, `StreamEvent`, `ModelInfo` and their parsers (replies, tool calls, usage, reasoning fields) |
 | `api/client` | Transport and every LAN API endpoint; 503 retry; truncation detection; stream assembly |
 | `harness/turn` | Builds every request (profile, tools, system prompt, environment) for the REPL, `xlr run` and the evals |
@@ -81,7 +82,7 @@ Tests mirror the layers: `tests/api`, `tests/harness`, `tests/ui`, `tests/daemon
 
 `harness/turn.py` builds every turn the same way for the REPL, `xlr run` and `xlr model eval`:
 
-1. Resolve the `ModelProfile` (`harness/models.py`): per field, override → backend probe → models.dev → xllama catalogue → default.
+1. Resolve the `ModelProfile` (`harness/models.py`): per field, override → backend probe → models.dev → xllama catalogue → default. Sampling (`temperature`, `top_p`, `top_k`, `repetition_penalty`) is part of it, and `profile.sampling` is what a request carries, filtered to the fields the server accepts (`api/sampling.py`).
 2. Offer the chosen tool profile plus tools from enabled MCP servers (`harness/mcp.py`) with `tool_choice: auto`; BM25 retrieval (`harness/tool_retrieval.py`) trims only sets larger than `max_tools`. It keeps `list_dir` and `read_file`, indexes each tool by name, description, parameters and `Tool.doc` (for built-ins, everyday words in it/es/fr/de/pt from `harness/tools/keywords.py`, never sent to the model), and breaks ties in profile order. The query is the previous user request plus the current one (`harness/turn.py:retrieval_query`), the conversational-search baseline, so a follow-up such as "riprova" retrieves what the request before it needed. Matching is lexical, so `retrieval` eval cases measure its recall (`retrieval_recall`).
 3. System prompt = one base prompt (or a `[models."<id>"] system_prompt` override that won an eval) + the configured reply language. The plain-chat prompt (`-t none`) says that no tools are available, so the model does not claim to read files or invent their output. The system message is rebuilt every run and never stored in the session; one left mid-history by an older version is dropped before the request is built. Each turn adds an `<environment_context>` user message just before its own message, and it is stored with the turn (as Codex stores its context items); see "Prompt reuse" below.
 4. For each proposed call: validate → permissions → `pre_tool` hooks → run → truncate → `post_tool` hooks → `tool` message.

@@ -29,7 +29,11 @@ class CatalogEntry:
     tools: bool = False  # validated for tool proposals (api-tools-matrix-1231)
     reasoning: bool = False  # emits <think>…</think> before answering
     languages: tuple[str, ...] | None = None  # from the model card
-    temperature: float | None = None  # model card recommendation
+    # Model card sampling recommendations; None = the server's default.
+    temperature: float | None = None
+    top_p: float | None = None
+    top_k: int | None = None
+    repetition_penalty: float | None = None
 
 
 CATALOG: dict[str, CatalogEntry] = {

@@ -110,7 +110,7 @@ class RemoteRuntime(Generic[S]):
         st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
         st.max_tokens = reply_budget(REPLY_TOKENS, prof)
         st.reasoning = prof.reasoning
-        st.temperature = prof.temperature
+        st.sampling = prof.sampling
 
     def model_choices(self) -> list[ModelChoice]:
         listed = list(self.list_models()) if self.list_models is not None else []

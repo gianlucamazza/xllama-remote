@@ -46,7 +46,7 @@ def test_switch_updates_every_dependent_field_and_the_session(tmp_path: Path) ->
     repl.context_reported, repl.state.full_noted = 1234, True
     repl.run()
     st = repl.state
-    assert (st.model, st.n_ctx, st.max_tools, st.reasoning, st.temperature) == (
+    assert (st.model, st.n_ctx, st.max_tools, st.reasoning, st.sampling.temperature) == (
         "big",
         32768,
         9,

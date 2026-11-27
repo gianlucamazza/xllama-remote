@@ -1,6 +1,6 @@
 # ADR 0002: explicit boundaries, an eval check registry, negotiated server capabilities
 
-- **Status:** accepted; decisions 1–3 implemented (#56, #59), 4 already in place, 5 deferred (see «Amendment, 2026-11-26»)
+- **Status:** accepted; decisions 1–3 implemented (#56, #59), 4 already in place, 5 implemented after xllama #609 (see the amendments)
 - **Date:** 2026-11-26
 - **Issues:** #54 (this ADR); implementation in one PR per phase (boundaries, evals, capabilities and sampling)
 
@@ -55,4 +55,14 @@ Checked against the code while implementing phase 4:
 
 - **Decision 4 was already in place.** `api/backend.from_health` maps the `/health` `capabilities` (xllama #572) onto xlr's names, and `cli/state.State.capabilities` uses them, falling back to `CAPABILITIES` only for servers that do not report them. Commands ask `State.require(client, capability, …)`, not the backend kind. Nothing to build; the Context bullet above was wrong.
 - **Decision 5 is deferred.** No server would read the new parameters today. xllama drops unknown fields silently (`docs/api-endpoint.md`: "Most other fields are ignored") until #609 lands. The strict OpenAI API rejects `top_k`, and llama.cpp and vLLM spell the repetition penalty differently. The model-card values in question are for the xllama catalogue. Building a dialect layer now would mean designing against a contract that does not exist yet. It resumes when #609 makes `/health` report the sampling parameters it accepts: `Sampling` is then designed against that contract, with the model-card values measured by `xlr model eval --compare` before they enter `api/catalog.py`. Until then, `temperature` stays the one sampling field in `ModelProfile`.
+
+## Amendment, 2026-11-27: decision 5 implemented
+
+xllama #609 shipped (xllama #616, in v1.10.0): `/health` lists the sampling fields a chat request may set. Decision 5 is built on that contract:
+
+- `api/sampling.py`: `Sampling` holds `temperature`, `top_p`, `top_k` and `repetition_penalty`. `STANDARD` is the OpenAI chat fields, and `accepted_from_health` reads the list.
+- The client negotiates lazily. With `negotiate_sampling` (backend `xllama` or `auto`), the first chat request reads `/health` once; the body is shared with `State`, so a command does not fetch it twice. `chat_body` sends only the accepted fields. Any other backend, or an xllama without the list, gets `STANDARD`, and its `/health` is never asked.
+- `ModelProfile` gains `top_p`, `top_k` and `repetition_penalty`, resolved and checked like the other fields. `profile.sampling` replaces `temperature` in `Agent`, `ConversationState`, the evals, compaction and `xlr run`. `xlr model show` marks a value the backend would ignore.
+- One difference from the decision text: `seed` stays a per-request option. The evals vary it per trial, and no model card sets it.
+- Model-card values for the catalogue (`api/catalog.py`) still enter only after `xlr model eval --compare` shows no regression; this change adds none.
 

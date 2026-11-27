@@ -37,6 +37,7 @@ from xllama_remote.api.errors import (
     map_httpx_error,
     map_response_error,
 )
+from xllama_remote.api.sampling import STANDARD, Sampling, accepted_from_health
 from xllama_remote.api.sse import (
     SseReader,
     iter_ndjson,
@@ -131,8 +132,17 @@ class XllamaClient:
         transport: httpx.BaseTransport | None = None,
         retry: RetryPolicy | None = None,
         api_key: str | None = None,
+        negotiate_sampling: bool = False,
+        server_info: dict[str, Any] | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        # True for xllama (and auto): read the accepted sampling fields from
+        # /health on the first chat request. Never for other backends: their
+        # /health, if any, is not this contract (api/sampling.py).
+        self.negotiate_sampling = negotiate_sampling
+        # A /health body already read by the caller (another client of the
+        # same command), so it is not fetched again.
+        self._server_info: dict[str, Any] | None = server_info
         headers = {"user-agent": f"xlr/{__version__}"}
         if api_key:
             headers["authorization"] = f"Bearer {api_key}"
@@ -261,6 +271,22 @@ class XllamaClient:
         """``GET /health`` → ``{"status": "ok", "service": "xllama"}``."""
         return self._json("GET", self._url("health", api=False))
 
+    def server_info(self) -> dict[str, Any]:
+        """``/health``, read once and kept; ``{}`` when it cannot be read
+        (metadata is best effort: callers fall back to their defaults)."""
+        if self._server_info is None:
+            try:
+                self._server_info = self.health()
+            except Exception:  # any failure means "nothing reported"
+                self._server_info = {}
+        return self._server_info
+
+    def sampling_fields(self) -> frozenset[str]:
+        """The sampling fields requests may carry (api/sampling.py)."""
+        if not self.negotiate_sampling:
+            return STANDARD
+        return accepted_from_health(self.server_info()) or STANDARD
+
     def list_models(self) -> list[ModelInfo]:
         """``GET /v1/models``: every servable on-device model."""
         body = self._json("GET", self._url("models"))
@@ -275,15 +301,14 @@ class XllamaClient:
 
     # -- chat ----------------------------------------------------------------------
 
-    @staticmethod
     def chat_body(
+        self,
         messages: Sequence[Message],
         *,
         stream: bool,
         model: str | None = None,
         max_tokens: int | None = 512,
-        temperature: float | None = None,
-        top_p: float | None = None,
+        sampling: Sampling | None = None,
         seed: int | None = None,
         stop: list[str] | None = None,
         tools: list[dict[str, Any]] | None = None,
@@ -294,11 +319,11 @@ class XllamaClient:
             # OpenAI and vLLM send usage in a stream only when asked (a last chunk
             # with empty choices); xllama and llama.cpp send it anyway.
             body["stream_options"] = {"include_usage": True}
+        sent = sampling.split(self.sampling_fields())[0] if sampling is not None else {}
         optional: dict[str, Any] = {
             "model": model or None,
             "max_tokens": max_tokens,
-            "temperature": temperature,
-            "top_p": top_p,
+            **sent,
             "seed": seed,
             "stop": stop or None,
             "tools": tools or None,
@@ -482,7 +507,7 @@ class XllamaClient:
         opts: dict[str, Any] = {
             "model": model,
             "max_tokens": max_tokens,
-            "temperature": temperature,
+            "sampling": Sampling(temperature=temperature),
         }
         if not stream:
             done = self.complete(messages, **opts)
@@ -505,7 +530,7 @@ class XllamaClient:
     ) -> Iterator[ChatResult]:
         messages = self._prompt_messages(prompt, system)
         for event in self.stream(
-            messages, model=model, max_tokens=max_tokens, temperature=temperature
+            messages, model=model, max_tokens=max_tokens, sampling=Sampling(temperature=temperature)
         ):
             if event.text or event.finish_reason:
                 yield ChatResult(event.text, event.model, event.finish_reason)

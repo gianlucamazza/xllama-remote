@@ -17,6 +17,7 @@ from typing import Any, Generic, Protocol, TypeVar
 
 from xllama_remote.api.client import RequestProgress, XllamaClient
 from xllama_remote.api.errors import XlrError
+from xllama_remote.api.sampling import Sampling
 from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.harness import model_choice
 from xllama_remote.harness.agent import Agent, AgentEvent, AgentResult
@@ -48,7 +49,8 @@ class ConversationState:
     n_ctx: int = 2048
     reasoning: bool = False  # the model thinks before answering (reply budget, notes)
     full_noted: bool = False  # "history no longer fits" said since the last compaction
-    temperature: float | None = None  # the model profile's; None = the backend's default
+    # The model profile's; unset fields are the backend's default.
+    sampling: Sampling = field(default_factory=Sampling)
 
     @property
     def agent(self) -> bool:
@@ -134,13 +136,13 @@ class SessionRuntime(Generic[S]):
     # -- model and settings ------------------------------------------------
 
     def apply_profile(self, prof: ModelProfile) -> None:
-        """Context, tools, reply budget, reasoning and temperature from a profile:
+        """Context, tools, reply budget, reasoning and sampling from a profile:
         one rule at startup and on a model switch."""
         st = self.state
         st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
         st.max_tokens = reply_budget(REPLY_TOKENS, prof)
         st.reasoning = prof.reasoning
-        st.temperature = prof.temperature
+        st.sampling = prof.sampling
 
     def model_choices(self) -> list[ModelChoice]:
         """The models a switch can pick from ([] when the backend lists none)."""
@@ -351,7 +353,7 @@ class SessionRuntime(Generic[S]):
                 messages,
                 model=st.model,
                 max_tokens=budget,
-                temperature=st.temperature,
+                sampling=st.sampling,
                 on_progress=on_progress,
                 check=cancel.check if cancel is not None else None,
             )
