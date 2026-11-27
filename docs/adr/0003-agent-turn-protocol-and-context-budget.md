@@ -102,6 +102,25 @@ The other causes belong to the server and are tracked there:
     - **Request:** it never asks for more than `n_ctx − prompt` (`request_budget`).
     - **The server stays the authority:** if it still answers with a context error, the existing recovery (fewer tools, then compaction) runs as today.
 
+## Evidence, 2026-11-27
+
+A throwaway spike, never merged, sent `tool_choice: "required"` with `finish`/`ask_user` stubs on every step and logged xlr's prompt estimate next to the server's count. Setup: xllama 1.10.0.2117, lfm25-8b-a1b, n_ctx 2048, `--suite task --repeat 3`, and `v1` `--only irrelevance` and `--only abstention` once each.
+
+| | Base | `required` + `finish` |
+| --- | --- | --- |
+| task cases passed | 4/21 | 7/21 |
+| runs ending on text (plans, calls as text) | 13 | 0 |
+| runs ending on `length` | 8 (5 empty) | 12 (11 empty) |
+| empty requests, all of them `length` (`empty_steps`) | 5/84 | 11/98 |
+| `v1` irrelevance | 26/26 | 20/26 (6 call `read_file` or `grep` instead of `finish`) |
+| `v1` abstention (plain chat, no tools) | 9/21 | 9/21 |
+
+What it settles:
+
+- **Point 1 works.** Plans written as text disappear, and tasks passed go from 4 to 7. Once an action is due, the limit is the budget: the model must reason, then call, inside 2048 tokens.
+- **Point 10 is the next lever.** Over all 182 requests, `estimate_tokens` overestimates the prompt by a median of 1.25× (1.18–2.08×). At about 1000 prompt tokens that leaves roughly 250 tokens a step unused. Budget and outcomes therefore come first. The server side adds n_ctx 8192 for this model (#649; peak 3647 MB of 4864) and a reasoning budget (#648).
+- **Point 3: `required` from the first step costs direct answers** (irrelevance 26 → 20). `protocol-after-call` is the variant to measure next; it keeps step 1 under `auto`, where a direct answer is a text reply. Abstention runs without tools and is unaffected either way.
+
 ## Consequences
 
 - **Order of the work:**
