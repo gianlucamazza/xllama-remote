@@ -400,6 +400,8 @@ class XllamaClient:
                 ctype = response.headers.get("content-type", "").split(";")[0].strip().lower()
                 if ctype != "text/event-stream":
                     response.read()
+                    if check is not None:
+                        check()
                     done = parse_completion(parse_json_object(response.text))
                     yield StreamEvent(
                         text=done.content or "",

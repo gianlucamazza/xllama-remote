@@ -1,0 +1,466 @@
+# SPDX-License-Identifier: MIT
+"""The interactive chat's single screen, including turn-time questions and pickers."""
+
+from __future__ import annotations
+
+import asyncio
+import signal
+import threading
+import time
+from collections.abc import Callable, Sequence
+from concurrent.futures import Future
+from dataclasses import dataclass
+from queue import SimpleQueue
+from types import FrameType
+from typing import TypeVar
+
+from prompt_toolkit.application import Application, get_app
+from prompt_toolkit.buffer import Buffer
+from prompt_toolkit.filters import Condition, has_focus
+from prompt_toolkit.formatted_text import FormattedText, fragment_list_width
+from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
+from prompt_toolkit.layout import (
+    ConditionalContainer,
+    Float,
+    FloatContainer,
+    HSplit,
+    Layout,
+    Window,
+)
+from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
+from prompt_toolkit.layout.dimension import Dimension
+from prompt_toolkit.layout.menus import CompletionsMenu
+from prompt_toolkit.output import ColorDepth
+from prompt_toolkit.styles import Style
+from prompt_toolkit.utils import get_cwidth
+from prompt_toolkit.widgets import SearchToolbar
+
+from xllama_remote.harness.model_choice import ModelChoice
+from xllama_remote.harness.models import ModelProfile
+from xllama_remote.harness.permissions import ApprovalRequest
+from xllama_remote.ui.dialogs import confirmation_layout
+from xllama_remote.ui.model_picker import ModelDetails, model_picker_layout
+from xllama_remote.ui.output import literal, use_color
+from xllama_remote.ui.prompt import SlashCompleter, bind_editor_keys, starts_command
+from xllama_remote.ui.transcript import Transcript, WriteRole
+
+T = TypeVar("T")
+
+
+def _single_line(text: str) -> str:
+    return " ".join(literal(text).split())
+
+
+def _clip(text: str, width: int) -> str:
+    """Elide at terminal cell boundaries, including double-width characters."""
+    if width <= 0:
+        return ""
+    if get_cwidth(text) <= width:
+        return text
+    cells = 0
+    for index, char in enumerate(text):
+        cells += get_cwidth(char)
+        if cells >= width:
+            return text[:index] + "…"
+    return text
+
+
+def _add_fields(line: FormattedText, width: int, fields: Sequence[str]) -> FormattedText:
+    room = width - fragment_list_width(line)
+    for field in fields:
+        value = _single_line(field)
+        size = get_cwidth(value) + 3
+        if value and size <= room:
+            line.extend([("", " · "), ("", value)])
+            room -= size
+    return line
+
+
+@dataclass(frozen=True)
+class ChatHeader:
+    model: str
+    backend: str = ""
+    details: tuple[str, ...] = ()
+
+    def render(self, width: int) -> FormattedText:
+        # Keep the selected model and endpoint recognizable even when both are long.
+        margin = " " if width >= 4 else ""
+        space = width - 2 * len(margin)
+        model = _single_line(self.model)
+        backend = _single_line(self.backend)
+        model_room = space
+        if backend and space >= 22:
+            model_room -= 3 + min(get_cwidth(backend), space // 3)
+        model = _clip(model, min(60, model_room))
+        line = FormattedText([("", margin), ("class:header.model", model)])
+        if backend and space >= 22:
+            endpoint = _clip(backend, min(40, space - get_cwidth(model) - 3))
+            line.extend([("", " · "), ("", endpoint)])
+        return _add_fields(line, width - 1, self.details) if space >= 22 else line
+
+
+class FullscreenChat:
+    def __init__(
+        self, header: Callable[[], ChatHeader | str], models: Callable[[], Sequence[str]]
+    ) -> None:
+        self._transcript = Transcript()
+        self._state_lock = threading.Lock()
+        self._busy = False
+        self._stopping = False
+        self._phase = ""
+        self._command = ""
+        self._started = 0.0
+        self._closed = False
+        self._dismiss: Callable[[], None] | None = None
+        self._submit: Callable[[str], None]
+        self._interrupt: Callable[[], None]
+
+        self._completer = SlashCompleter(models)
+        self._draft = Buffer(
+            multiline=True,
+            history=InMemoryHistory(),
+            completer=self._completer,
+            complete_while_typing=Condition(lambda: starts_command(self._draft.text)),
+            enable_history_search=Condition(lambda: not starts_command(self._draft.text)),
+        )
+        search = SearchToolbar()
+        editor = BufferControl(
+            buffer=self._draft,
+            search_buffer_control=search.control,
+            preview_search=True,
+        )
+
+        def heading() -> FormattedText:
+            info = header()
+            if isinstance(info, str):
+                info = ChatHeader(info)
+            return info.render(get_app().output.get_size().columns)
+
+        def prefix(line: int, wrap: int) -> FormattedText:
+            width = get_app().output.get_size().columns
+            prompt = "Draft › " if self._busy else "xlr › "
+            if width < 20:
+                prompt = "› " if width > 2 else ""
+            if line or wrap:
+                prompt = " " * get_cwidth(prompt)
+            return FormattedText([("class:prompt", prompt)])
+
+        self._layout = Layout(
+            FloatContainer(
+                HSplit(
+                    [
+                        ConditionalContainer(
+                            Window(FormattedTextControl(heading), height=1, style="class:header"),
+                            filter=Condition(lambda: get_app().output.get_size().rows >= 4),
+                        ),
+                        Window(self._transcript),
+                        Window(
+                            editor,
+                            height=lambda: Dimension(
+                                min=1, max=max(1, min(6, get_app().output.get_size().rows // 3))
+                            ),
+                            dont_extend_height=True,
+                            wrap_lines=True,
+                            get_line_prefix=prefix,
+                        ),
+                        search,
+                        ConditionalContainer(
+                            Window(
+                                FormattedTextControl(
+                                    lambda: self._status(get_app().output.get_size().columns)
+                                ),
+                                height=1,
+                            ),
+                            filter=Condition(lambda: get_app().output.get_size().rows >= 2),
+                        ),
+                    ]
+                ),
+                floats=[Float(xcursor=True, ycursor=True, content=CompletionsMenu(max_height=6))],
+            ),
+            focused_element=editor,
+        )
+        self._app: Application[None] = Application(
+            layout=self._layout,
+            full_screen=True,
+            key_bindings=self._keys(),
+            mouse_support=True,
+            color_depth=None if use_color() else ColorDepth.DEPTH_1_BIT,
+            style=Style.from_dict(
+                {
+                    "header": "reverse",
+                    "header.model": "bold",
+                    "prompt": "bold fg:ansicyan",
+                    "activity": "bold fg:ansicyan",
+                    "user": "bold fg:ansicyan",
+                    "assistant": "bold",
+                    "system": "italic",
+                    "metadata": "italic",
+                    "tool": "bold fg:ansiyellow",
+                    "error": "bold fg:ansired",
+                    "thinking": "italic",
+                    "partial": "bold italic",
+                }
+            ),
+        )
+
+    def _status(self, width: int) -> FormattedText:
+        scrolled = self._transcript.top is not None
+        with self._state_lock:
+            if self._busy:
+                elapsed = time.monotonic() - self._started
+                frame = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[int(elapsed * 8) % 10]
+                phase = _single_line(self._phase) or "Working"
+                if self._command:
+                    phase = f"Running {self._command}"
+                elif self._stopping:
+                    phase = "Stopping…"
+                timer = f"{int(elapsed)}s"
+                room = width - get_cwidth(timer) - 3
+                if room < 1:
+                    return FormattedText([("class:activity", _clip(timer, width))])
+                hints = ["End latest"] if scrolled else []
+                if not self._command and not self._stopping:
+                    hints.append("Ctrl+C interrupts" if width >= 64 else "^C stop")
+                # Retain the main action on a phone-sized screen even when the
+                # phase contains a long model name. Leave room for its first word.
+                if hints and room >= get_cwidth(hints[0]) + 12:
+                    room -= get_cwidth(hints[0]) + 3
+                line = FormattedText(
+                    [("class:activity", f"{frame} {_clip(phase, room)}"), ("", f" {timer}")]
+                )
+                return _add_fields(line, width, hints)
+        if scrolled:
+            first, hints = "End latest", ["PgUp/PgDn scroll"]
+        else:
+            first, hints = "Enter sends", ["Alt+Enter new line", "PgUp scrolls", "/help"]
+        return _add_fields(FormattedText([("", _clip(first, width))]), width, hints)
+
+    def _keys(self) -> KeyBindings:
+        keys = KeyBindings()
+        editing = has_focus(self._draft)
+
+        @keys.add("enter", filter=editing, eager=True)
+        def send(_event: KeyPressEvent) -> None:
+            line = self._draft.text
+            if not line.strip():
+                return
+            with self._state_lock:
+                if self._busy or self._closed:
+                    return
+                self._busy = True
+                self._stopping = False
+                self._command = literal(line.strip().split()[0]) if starts_command(line) else ""
+                self._phase = "Working"
+                self._started = time.monotonic()
+            self._draft.reset(append_to_history=True)
+            self._transcript.top = None
+            self._submit(line)
+
+        bind_editor_keys(keys, self._completer, editing)
+
+        @keys.add("pageup", filter=editing)
+        def previous(_event: KeyPressEvent) -> None:
+            self._transcript.scroll(-self._transcript.page_size)
+
+        @keys.add("pagedown", filter=editing)
+        def following(_event: KeyPressEvent) -> None:
+            self._transcript.scroll(self._transcript.page_size)
+
+        @keys.add("end", filter=editing & Condition(lambda: self._transcript.top is not None))
+        def latest(_event: KeyPressEvent) -> None:
+            self._transcript.top = None
+
+        @keys.add("c-c", filter=editing, eager=True)
+        @keys.add("<sigint>", filter=editing, eager=True)
+        def interrupt(_event: KeyPressEvent) -> None:
+            if self._busy:
+                self._cancel_turn()
+            elif self._draft.text:
+                self._draft.reset()
+            else:
+                self.stop()
+
+        @keys.add("c-d", filter=editing & Condition(lambda: not self._draft.text), eager=True)
+        def quit_chat(_event: KeyPressEvent) -> None:
+            if self._busy:
+                self._cancel_turn()
+            self.stop()
+
+        @keys.add("c-z", filter=editing)
+        def suspend(event: KeyPressEvent) -> None:
+            event.app.suspend_to_background()
+
+        return keys
+
+    def _cancel_turn(self) -> None:
+        if not self._command:
+            with self._state_lock:
+                self._stopping = True
+            self._interrupt()
+
+    def _post(self, callback: Callable[[], None]) -> bool:
+        loop = self._app.loop
+        if loop is None:
+            return False
+        try:
+            loop.call_soon_threadsafe(callback)
+        except RuntimeError:
+            if not loop.is_closed():
+                raise
+            return False
+        return True
+
+    def _redraw(self) -> None:
+        # Send invalidations to the UI thread. During shutdown the application
+        # can drop its loop between invalidate()'s internal checks on a worker.
+        with self._state_lock:
+            if not self._closed:
+                self._post(self._app.invalidate)
+
+    async def _animate(self) -> None:
+        while True:
+            await asyncio.sleep(0.125)
+            if self._busy:
+                self._app.invalidate()
+
+    def run(self, submit: Callable[[str], None], interrupt: Callable[[], None]) -> None:
+        self._submit, self._interrupt = submit, interrupt
+        termination_signal: int | None = None
+
+        def ready() -> None:
+            self._app.create_background_task(self._animate())
+            if self._closed or termination_signal is not None:
+                self._exit_app()
+
+        def terminate(signum: int, _frame: FrameType | None) -> None:
+            # Let prompt_toolkit finish the active paint and restore its terminal.
+            nonlocal termination_signal
+            termination_signal = signum
+            self._post(self._exit_app)
+
+        main_thread = threading.current_thread() is threading.main_thread()
+        old_handler = signal.signal(signal.SIGTERM, terminate) if main_thread else None
+        try:
+            self._app.run(pre_run=ready)
+        except EOFError:
+            pass
+        finally:
+            self._close()
+            if old_handler is not None:
+                signal.signal(signal.SIGTERM, old_handler)
+        if termination_signal is not None:
+            raise SystemExit(128 + termination_signal)
+
+    def write(self, text: str, *, role: WriteRole = "system") -> None:
+        self._transcript.write(text, role=role)
+        self._redraw()
+
+    def clear_transcript(self) -> None:
+        self._transcript.clear()
+        self._redraw()
+
+    def write_answer(self, text: str, *, complete: bool = True) -> None:
+        self._transcript.write_answer(text, complete=complete)
+        self._redraw()
+
+    def write_user(self, text: str) -> None:
+        self._transcript.write_user(text)
+        self._redraw()
+
+    def preview(self, text: str) -> None:
+        self._transcript.preview(text)
+        self._redraw()
+
+    def phase(self, text: str) -> None:
+        with self._state_lock:
+            self._phase = literal(text)
+        self._redraw()
+
+    def finish(self) -> None:
+        self._transcript.preview("")
+        with self._state_lock:
+            self._busy = False
+            self._phase = ""
+        self._redraw()
+
+    def _close(self) -> None:
+        with self._state_lock:
+            self._closed = True
+            if self._dismiss is not None:
+                self._dismiss()
+                self._dismiss = None
+
+    def _exit_app(self) -> None:
+        if self._app.is_running and not self._app.is_done:
+            self._app.exit()
+
+    def stop(self) -> None:
+        self._close()
+        self._post(self._exit_app)
+
+    def _modal(
+        self,
+        make: Callable[[Callable[[T], None]], Layout],
+        cancel: T,
+        jobs: SimpleQueue[Callable[[], None] | None] | None = None,
+    ) -> T:
+        """Called by a worker. Only the UI thread changes focus or handles a reply."""
+        answer: Future[T] = Future()
+
+        def close(result: T) -> None:
+            with self._state_lock:
+                if answer.done():
+                    return
+                self._app.layout = self._layout
+                self._dismiss = None
+                answer.set_result(result)
+            self._redraw()
+
+        def open_modal() -> None:
+            if answer.done():
+                return
+            try:
+                self._app.layout = make(close)
+            except Exception as exc:
+                with self._state_lock:
+                    if not answer.done():
+                        self._dismiss = None
+                        answer.set_exception(exc)
+            self._redraw()
+
+        with self._state_lock:
+            if self._closed or self._dismiss is not None or not self._post(open_modal):
+                return cancel
+            self._dismiss = lambda: answer.set_result(cancel)
+        if jobs is not None:
+            # Wake the worker either for a selected model's detail probe or
+            # when the modal closes. Only this worker uses the backend client.
+            answer.add_done_callback(lambda _answer: jobs.put(None))
+            while not answer.done():
+                job = jobs.get()
+                if job is not None and not answer.done():
+                    job()
+        return answer.result()
+
+    def choose_model(
+        self,
+        rows: Sequence[ModelChoice],
+        current: str | None,
+        profile_for: Callable[[str], ModelProfile],
+    ) -> str | None:
+        if not rows:
+            return None
+
+        details = ModelDetails(profile_for, self._redraw)
+
+        def picker(close: Callable[[str | None], None]) -> Layout:
+            return model_picker_layout(rows, current, details.summary, close)
+
+        return self._modal(picker, None, details.jobs)
+
+    def confirm(self, prompt: str | ApprovalRequest) -> bool:
+        def approval(close: Callable[[bool], None]) -> Layout:
+            return confirmation_layout(prompt, close, self._cancel_turn)
+
+        return self._modal(approval, False)

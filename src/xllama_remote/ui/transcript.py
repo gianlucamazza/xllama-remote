@@ -1,0 +1,242 @@
+# SPDX-License-Identifier: MIT
+"""Scrollable chat messages, laid out in terminal cells on the UI thread."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Literal
+
+from prompt_toolkit.formatted_text import StyleAndTextTuples
+from prompt_toolkit.layout.controls import UIContent, UIControl
+from prompt_toolkit.mouse_events import MouseEvent, MouseEventType
+from prompt_toolkit.utils import get_cwidth
+from rich.console import Console, ConsoleOptions, RenderResult
+from rich.markdown import CodeBlock, Markdown
+from rich.text import Text
+
+from xllama_remote.ui.output import literal
+
+WriteRole = Literal["plain", "system", "tool", "error", "thinking", "metadata"]
+_Role = Literal["user", "assistant", "partial", "stream"] | WriteRole
+_LABELS = {
+    "user": "You",
+    "assistant": "Assistant",
+    "stream": "Assistant · streaming",
+    "partial": "Assistant · partial reply",
+    "system": "System",
+    "tool": "Tool",
+    "error": "Error",
+    "thinking": "Thinking",
+}
+
+
+def _wrap(line: str, width: int) -> Iterator[str]:
+    """Wrap by terminal cells, preserving indentation and explicit empty lines."""
+    cells = start = 0
+    line = line.expandtabs(4)
+    for i, char in enumerate(line):
+        size = get_cwidth(char)
+        if cells and cells + size > width:
+            yield line[start:i]
+            start = i
+            cells = 0
+        cells += size
+    yield line[start:]
+
+
+class _CodeBlock(CodeBlock):
+    """Give code a visible gutter in both color and monochrome terminals."""
+
+    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
+        gutter = "│ " if options.max_width > 2 else ""
+        width = max(1, options.max_width - len(gutter))
+        for line in self.text.plain.removesuffix("\n").split("\n"):
+            for row in _wrap(line, width):
+                yield Text(gutter + row, no_wrap=True)
+
+
+class _Markdown(Markdown):
+    elements = {**Markdown.elements, "fence": _CodeBlock, "code_block": _CodeBlock}
+
+    def __init__(self, text: str) -> None:
+        super().__init__(text, hyperlinks=False)
+        # Rich reserves columns for each nested quote/list, and ellipsizes table cells.
+        # Extremely narrow layouts fall back to the source so every word is reachable.
+        self.minimum_width = 4 * max((token.level for token in self.parsed), default=0)
+        self.has_table = any(token.type == "table_open" for token in self.parsed)
+        # Raw HTML in a reply is often an example. Display block HTML as code
+        # and inline tags literally, including incomplete or unmatched tags.
+        pending = list(self.parsed)
+        while pending:
+            token = pending.pop()
+            if token.type == "html_block":
+                token.type = "fence"
+            elif token.type == "html_inline":
+                token.type = "text"
+            pending.extend(token.children or [])
+
+    def rows(self, console: Console) -> list[StyleAndTextTuples]:
+        if console.width < self.minimum_width:
+            return []
+        rows: list[StyleAndTextTuples] = []
+        for segments in console.render_lines(self, pad=False):
+            fragments: StyleAndTextTuples = []
+            for segment in segments:
+                if segment.control:
+                    continue
+                if self.has_table and "…" in segment.text:
+                    return []
+                # Only typographic attributes cross into the terminal renderer.
+                # Markdown entities can decode to controls after input sanitization.
+                attrs = segment.style
+                style = " ".join(
+                    attr
+                    for attr in ("bold", "italic", "underline", "strike")
+                    if attrs is not None and getattr(attrs, attr)
+                )
+                fragments.append((style, literal(segment.text)))
+            rows.append(fragments)
+        return rows if any(text.strip() for row in rows for _, text, *_ in row) else []
+
+
+@dataclass
+class _Entry:
+    role: _Role
+    text: str
+    document: _Markdown | None = None  # Parsed on first display and reused on resize.
+
+    def rows(self, console: Console, previous: _Role | None) -> list[StyleAndTextTuples]:
+        width = console.width
+        rows: list[StyleAndTextTuples] = []
+        if self.role in _LABELS and (
+            self.role != previous or self.role in {"user", "assistant", "partial"}
+        ):
+            if previous is not None:
+                rows.append([])
+            label_style = self.role if self.role != "stream" else "assistant"
+            rows.extend(
+                [(f"class:{label_style}", line.plain)]
+                for line in Text(_LABELS[self.role]).wrap(console, width)
+            )
+        if self.role == "assistant" and width >= 12 and self.text.strip():
+            if self.document is None:
+                self.document = _Markdown(self.text)
+            rendered = self.document.rows(console)
+            if rendered:
+                return rows + rendered
+        if self.role in {"system", "error", "thinking", "metadata"}:
+            style = "class:metadata" if self.role == "metadata" else ""
+            rows.extend(
+                [(style, row.plain)] for row in Text(self.text.expandtabs(4)).wrap(console, width)
+            )
+        else:
+            rows.extend([("", row)] for line in self.text.split("\n") for row in _wrap(line, width))
+        return rows
+
+
+class Transcript(UIControl):
+    """Append-only entries and a replaceable plain-text streaming preview."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: list[_Entry] = []
+        self._tail_role: WriteRole = "plain"
+        self._tail = self._preview = ""
+        self._rows: list[StyleAndTextTuples] = []
+        self._generation = self._rendered_generation = 0
+        self._rendered = 0
+        self._previous: _Role | None = None
+        self._console = Console(width=1)
+        self._pending_key: tuple[WriteRole, str, str] | None = None
+        self._pending_rows: list[StyleAndTextTuples] = []
+        self.top: int | None = None  # None follows the newest output.
+        self._last_top = self._bottom = 0
+        self.page_size = 1
+
+    def _flush_tail(self) -> None:
+        if self._tail:
+            self._entries.append(_Entry(self._tail_role, self._tail))
+            self._tail = ""
+
+    def write(self, text: str, *, role: WriteRole = "system") -> None:
+        with self._lock:
+            if role != self._tail_role:
+                self._flush_tail()
+                self._tail_role = role
+            pieces = literal(text).split("\n")
+            pieces[0] = self._tail + pieces[0]
+            self._tail = pieces.pop()
+            self._entries.extend(_Entry(role, line) for line in pieces)
+
+    def write_user(self, text: str) -> None:
+        with self._lock:
+            self._flush_tail()
+            self._entries.append(_Entry("user", literal(text)))
+
+    def write_answer(self, text: str, *, complete: bool = True) -> None:
+        with self._lock:
+            self._flush_tail()
+            self._preview = ""
+            self._entries.append(_Entry("assistant" if complete else "partial", literal(text)))
+
+    def preview(self, text: str) -> None:
+        with self._lock:
+            self._preview = literal(text)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+            self._tail = self._preview = ""
+            self._generation += 1
+
+    def create_content(self, width: int, height: int) -> UIContent:
+        width = max(1, width)
+        # Snapshot under the lock. Markdown layout never blocks a worker's writes.
+        with self._lock:
+            cleared = self._rendered_generation != self._generation
+            reflow = cleared or self._console.width != width
+            entries = self._entries[0 if reflow else self._rendered :]
+            pending = self._tail_role, self._tail, self._preview
+            self._rendered_generation = self._generation
+        if reflow:
+            self._console = Console(width=width)
+            self._rows.clear()
+            self._rendered = 0
+            self._previous = self._pending_key = None
+        if cleared:
+            self.top = None
+        for entry in entries:
+            self._rows.extend(entry.rows(self._console, self._previous))
+            self._previous = entry.role
+        self._rendered += len(entries)
+        if entries or self._pending_key != pending:
+            self._pending_rows = []
+            role, tail, preview = pending
+            if tail:
+                self._pending_rows.extend(_Entry(role, tail).rows(self._console, self._previous))
+            if preview:
+                self._pending_rows.extend(
+                    _Entry("stream", preview).rows(self._console, role if tail else self._previous)
+                )
+            self._pending_key = pending
+        self.page_size = max(1, height - 1)
+        self._bottom = max(0, len(self._rows) + len(self._pending_rows) - height)
+        self._last_top = self._bottom if self.top is None else min(self.top, self._bottom)
+        end = self._last_top + height
+        rows = self._rows[self._last_top : end]
+        rows += self._pending_rows[
+            max(0, self._last_top - len(self._rows)) : max(0, end - len(self._rows))
+        ]
+        return UIContent(get_line=rows.__getitem__, line_count=len(rows), show_cursor=False)
+
+    def scroll(self, amount: int) -> None:
+        target = max(0, self._last_top + amount)
+        self.top = None if target >= self._bottom else target
+
+    def mouse_handler(self, mouse_event: MouseEvent) -> None:
+        if mouse_event.event_type == MouseEventType.SCROLL_UP:
+            self.scroll(-3)
+        elif mouse_event.event_type == MouseEventType.SCROLL_DOWN:
+            self.scroll(3)

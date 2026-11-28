@@ -24,11 +24,11 @@ from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.harness import model_choice
 from xllama_remote.harness.agent import Agent, AgentEvent
+from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.language import NAMES, normalize
 from xllama_remote.harness.model_choice import ModelChoice
-from xllama_remote.harness.models import ModelProfile, empty_reply_note
+from xllama_remote.harness.models import ModelProfile, empty_reply_note, resolve
 from xllama_remote.harness.permissions import ApprovalRequest
-from xllama_remote.harness.reasoning import strip as strip_reasoning
 from xllama_remote.harness.runtime import (
     ConversationState,
     NotCompacted,
@@ -36,9 +36,15 @@ from xllama_remote.harness.runtime import (
     SessionLike,
     SessionRuntime,
 )
-from xllama_remote.harness.sessions import Session, display_question
+from xllama_remote.harness.sessions import Session, display_exchanges
 from xllama_remote.harness.tools.registry import known_profile
 from xllama_remote.ui import output, render
+from xllama_remote.ui.fullscreen_render import (
+    ReplScreen,
+    ScreenProgress,
+    ScreenStream,
+    TranscriptWriter,
+)
 
 Message = dict[str, Any]
 
@@ -139,13 +145,17 @@ class Repl:
         self.err = err
         self.enhanced = enhanced
         self.stream_agent = stream_agent
-        self._agent_preview: render.ReplStream | None = None
+        self.screen: ReplScreen | None = None
+        self.cancel: CancelToken | None = None
+        self.modal_approve: Callable[[ApprovalRequest], bool] | None = None
+        self.confirm: Callable[[str], bool] | None = None
+        self._agent_preview: render.ReplStream | ScreenStream | None = None
         self.console = (
             Console(file=out, highlight=False)
             if enhanced and output.is_tty(out) and output.use_color(out)
             else None
         )
-        self.progress = (
+        self.progress: render.ReplProgress | ScreenProgress | None = (
             render.ReplProgress(Console(file=err, no_color=not output.use_color(err)))
             if enhanced and output.is_tty(err)
             else None
@@ -224,6 +234,9 @@ class Repl:
         self.err.flush()
 
     def _error(self, text: str) -> None:
+        if self.screen is not None:
+            self.screen.write(output.literal(text) + "\n", role="error")
+            return
         self.err.write(self._styled("error: " + output.literal(text), "red") + "\n")
         self.err.flush()
 
@@ -232,42 +245,68 @@ class Repl:
         stream.write(output.literal(text) + "\n")
         stream.flush()
 
-    def run(self) -> None:
-        # One header line, then the notes collected before the REPL started
-        # (language, resumed session); the status bar carries the rest.
-        where = f" on {self.where}" if self.where else ""
-        self._say(
-            f"xlr {__version__} · {self.state.model or 'console default'}{where} · /help",
-            to_err=True,
+    def attach_screen(self, screen: ReplScreen) -> None:
+        """Route all interactive output into the fullscreen application's transcript."""
+        self.screen = screen
+        self.out = self.err = TranscriptWriter(screen)
+        self.enhanced = True
+        self.console = None
+        self.progress = ScreenProgress(screen)
+        profile_for = self.profile_for or (
+            lambda model: resolve(model, backend=self.backend_kind, database={})
         )
+        self.pick_model = lambda rows: screen.choose_model(rows, self.state.model, profile_for)
+
+    def startup(self) -> None:
+        # The fullscreen app has a persistent header. Both modes show startup notes.
+        if self.screen is None:
+            where = f" on {self.where}" if self.where else ""
+            self._say(
+                f"xlr {__version__} · {self.state.model or 'console default'}{where} · /help",
+                to_err=True,
+            )
         if self.resumed:
+            if self.screen is not None:
+                for question, answer in display_exchanges(self.state.history):
+                    self.screen.write_user(question)
+                    if answer:
+                        self.screen.write_answer(answer, complete=True)
+                    else:
+                        self.note("[no saved reply]")
             self.note(f"resumed “{self.resumed.title}” ({self.resumed.id}) · /history")
         for note in self.startup_notes:
             self.note(note)
         if not self.state.agent:
             # Plain chat cannot see files; say so, or a small model claims it can.
             self.note("File access is off · /tools read to enable file reading")
+
+    def run(self) -> None:
+        self.startup()
         while True:
             try:
                 line = self.input_fn("xlr> ")
             except (EOFError, KeyboardInterrupt):
                 self._say("", to_err=True)
                 return
-            trimmed = line.strip()
-            if not trimmed:
-                continue
-            try:
-                if trimmed.startswith("/") and (
-                    not self.enhanced or ("\n" not in line and "\r" not in line)
-                ):
-                    if self._command(trimmed) == "exit":
-                        return
-                else:
-                    self._turn(line if self.enhanced else trimmed)
-            except XlrError as exc:
-                self._error(str(exc))
-            except KeyboardInterrupt:
-                self.note("interrupted")
+            if not self.process_line(line):
+                return
+
+    def process_line(self, line: str) -> bool:
+        """Handle a submitted line, returning false when the user asks to exit."""
+        trimmed = line.strip()
+        if not trimmed:
+            return True
+        try:
+            if trimmed.startswith("/") and (
+                not self.enhanced or ("\n" not in line and "\r" not in line)
+            ):
+                return self._command(trimmed) != "exit"
+            self._turn(line if self.enhanced else trimmed)
+        except (KeyboardInterrupt, TurnCancelled):
+            self.note("interrupted")
+        except XlrError as exc:
+            self._error(str(exc))
+        return True
 
     def _command(self, line: str) -> str | None:
         cmd, *args = line.split(maxsplit=1)
@@ -301,6 +340,8 @@ class Repl:
             self._say(f"thinking: {'shown' if st.show_thinking else 'hidden'}", to_err=True)
         elif cmd == "/clear":
             self.runtime.clear()
+            if self.screen is not None:
+                self.screen.clear_transcript()
             self._say("history cleared", to_err=True)
         elif cmd == "/compact" and arg in ("", "trim"):
             self._compact(trim=arg == "trim")
@@ -356,24 +397,12 @@ class Repl:
             self._say("usage: /history [1–50]", to_err=True)
             return
 
-        exchanges: deque[tuple[str, list[str]]] = deque(maxlen=limit)
-        for message in self.state.history:
-            body = message.get("content")
-            if not isinstance(body, str):
-                continue
-            role = message.get("role")
-            question = display_question(message)
-            if question is not None:
-                exchanges.append((question, []))
-            elif role == "assistant" and exchanges and not message.get("tool_calls"):
-                answer = strip_reasoning(body)
-                if answer.strip():
-                    exchanges[-1][1].append(answer)
+        exchanges = deque(display_exchanges(self.state.history), maxlen=limit)
         if not exchanges:
             self._say("No conversation history.")
-        for question, answers in exchanges:
+        for question, answer in exchanges:
             self._say(f"User: {question}")
-            self._say("Assistant: " + ("\n".join(answers) if answers else "[no saved reply]"))
+            self._say(f"Assistant: {answer or '[no saved reply]'}")
 
     def context_tokens(self) -> tuple[int, bool]:
         """Tokens the conversation takes, and whether the backend reported them."""
@@ -382,18 +411,21 @@ class Repl:
     def _note_context(self, usage: dict[str, int] | None) -> None:
         self.runtime.note_context(usage)
 
-    def status_line(self) -> str:
-        """The editor's bottom bar: model, tools, context, cache, saving."""
+    def status_details(self) -> tuple[str, ...]:
+        """Metadata shared by the line editor and fullscreen session header."""
         st = self.state
-        model = st.model or "console default"
-        model = model if len(model) <= 32 else model[:31] + "…"
         used, reported = self.context_tokens()
-        parts = [model, f"tools {st.tools}", f"ctx {'' if reported else '~'}{used}/{st.n_ctx}"]
+        parts = [f"tools {st.tools}", f"ctx {'' if reported else '~'}{used}/{st.n_ctx}"]
         usage = self.last_usage[1] if self.last_usage else {}
         if usage.get("prompt_tokens") and "cached_tokens" in usage:
             parts.append(f"cache {usage['cached_tokens'] * 100 // usage['prompt_tokens']}%")
         parts.append("saved" if self.session else "not saved")
-        return " · ".join(parts)
+        return tuple(parts)
+
+    def status_line(self) -> str:
+        model = self.state.model or "console default"
+        model = model if len(model) <= 32 else model[:31] + "…"
+        return " · ".join((model, *self.status_details()))
 
     def _footer(self, usage: dict[str, int]) -> None:
         """One dim line after a reply: time, generated tokens, prompt reuse."""
@@ -409,7 +441,10 @@ class Repl:
             else:
                 parts.append(f"{share}% of the prompt reused")
         self.fresh_model = False
-        self._say("  " + " · ".join(parts), to_err=True)
+        if self.screen is not None:
+            self.screen.write(" · ".join(parts) + "\n", role="metadata")
+        else:
+            self._say("  " + " · ".join(parts), to_err=True)
 
     def _show_status(self) -> None:
         st = self.state
@@ -463,6 +498,10 @@ class Repl:
     def _turn(self, line: str) -> None:
         self.runtime.check_current()
         start = time.monotonic()
+        if self.screen is not None:
+            self.screen.phase(
+                f"Waiting for {output.literal(self.state.model or 'console default')}…"
+            )
         try:
             usage = self._answer(line)
         finally:
@@ -486,19 +525,25 @@ class Repl:
         if self.progress:
             self.progress.update(event)
 
+    def _new_stream(self, *, provisional: bool = False) -> render.ReplStream | ScreenStream:
+        if self.screen is not None:
+            return ScreenStream(self.screen, show_thinking=self.state.show_thinking)
+        console = self.console
+        if provisional and console is None and output.is_tty(self.out):
+            console = Console(file=self.out, no_color=True)
+        return render.ReplStream(
+            self.out,
+            self.err,
+            console,
+            show_thinking=self.state.show_thinking,
+            provisional=provisional,
+        )
+
     def _agent_delta(self, event: StreamEvent) -> None:
-        self._close_progress()
+        if self.screen is None:
+            self._close_progress()
         if self._agent_preview is None:
-            console = self.console
-            if console is None and output.is_tty(self.out):
-                console = Console(file=self.out, no_color=True)
-            self._agent_preview = render.ReplStream(
-                self.out,
-                self.err,
-                console,
-                show_thinking=self.state.show_thinking,
-                provisional=True,
-            )
+            self._agent_preview = self._new_stream(provisional=True)
         self._agent_preview.feed(event)
 
     def _disable_agent_stream(self) -> None:
@@ -512,7 +557,19 @@ class Repl:
             self._agent_preview.pause()
         if event.kind == "reasoning":
             if self.state.show_thinking:
-                self._say(event.message, to_err=True)
+                if self.screen is not None:
+                    self.screen.write(output.literal(event.message) + "\n", role="thinking")
+                else:
+                    self._say(event.message, to_err=True)
+        elif self.screen is not None:
+            if (formatted := render.format_event(event, self.state.cwd)) is not None:
+                text = output.literal(formatted[1]) + "\n"
+                if event.kind in {"tool_call", "tool_result"}:
+                    self.screen.write(text, role="tool")
+                elif event.kind == "denied":
+                    self.screen.write(text, role="error")
+                else:
+                    self.screen.write(text)
         else:
             render.print_event(event, literal=True, cwd=self.state.cwd)
 
@@ -521,7 +578,9 @@ class Repl:
         # drawn once even if saving it fails right after.
         self._discard_agent_preview()
         self._close_progress()
-        if self.console is not None:
+        if self.screen is not None:
+            self.screen.write_answer(output.literal(text))
+        elif self.console is not None:
             render.repl_markdown(self.console, text)
         else:
             self._say(text)
@@ -535,6 +594,8 @@ class Repl:
                 on_delta=self._agent_delta if streaming else None,
                 on_stream_rejected=self._disable_agent_stream if streaming else None,
                 on_answer=self._show_answer,
+                cancel=self.cancel,
+                approve=self.modal_approve,
                 on_event=self.agent_event,  # the same one the local factory sets
             )
         except (XlrError, KeyboardInterrupt):
@@ -551,12 +612,11 @@ class Repl:
         st = self.state
         if st.agent:
             return self._answer_agent(line)
-        display = render.ReplStream(
-            self.out, self.err, self.console, show_thinking=st.show_thinking
-        )
+        display = self._new_stream()
 
         def on_event(event: StreamEvent) -> None:
-            self._close_progress()
+            if self.screen is None:
+                self._close_progress()
             display.feed(event)
 
         def on_end(complete: bool) -> None:
@@ -568,6 +628,7 @@ class Repl:
             on_event=on_event,
             on_progress=self.progress.update if self.progress else None,
             on_end=on_end,
+            cancel=self.cancel,
         )
         if reply.finish_reason == "length":
             note = (

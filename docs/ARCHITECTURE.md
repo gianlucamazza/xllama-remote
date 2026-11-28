@@ -55,7 +55,9 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `harness/agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |
 | `harness/runtime` | `SessionRuntime`: one conversation without a terminal (state, model switch, `/clear`, `/compact`, agent and chat turns, saving, approvals through a callback). The REPL and `xlr run` drive it; the local daemon holds one per open session |
 | `harness/evals/` | `xlr model eval`: `cases` (schema, loader, `cases/<suite>/<category>.jsonl`), `checks` (the check registry), `runner` (one executor per case mode, variants), `report` (results, summary, save, compare) |
-| `ui/repl` | Draws a `SessionRuntime` and reads keys: slash commands, streaming, footer, pickers |
+| `ui/repl` | Interprets slash commands and presents runtime events for the fullscreen, line-editor and plain modes |
+| `ui/fullscreen_session`, `ui/fullscreen` | Connect one turn worker to the terminal application, its editor and modal dialogs |
+| `ui/fullscreen_render`, `ui/transcript` | Convert deltas and completed messages to a scrollable transcript that reflows at the terminal width |
 | `ui/doctor` | Config → TCP → `/health` → `/v1/models` → one-token chat |
 | `ui/render` | Streamed replies and agent events for humans and scripts (`-o`) |
 | `ui/output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |
@@ -77,6 +79,27 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 - The parser is chosen by Content-Type: 1.7.0.0 answers a streamed tool proposal with one JSON completion; 1.8.0.0 with SSE after parsing, including indexed `delta.tool_calls[]`.
 - Errors: OpenAI routes `{"error":{"message","type","code"?,"param"?}}`, Ollama routes `{"error":"…"}`. `404 is not on this console` → missing model; any other 404 → wrong base URL or older server. `context_length_exceeded` → `ContextLengthError(param)`.
 - Capabilities come from `/health` `capabilities` and `/v1/models` metadata (`n_ctx`) when the server reports them (xllama #572), otherwise from the per-backend table and the catalogue. There is no version field yet.
+
+## Interactive terminal
+
+The CLI chooses the presentation once at startup. An interactive terminal opens one full-screen `prompt_toolkit.Application`. `--no-alt-screen` chooses the line editor and `--plain-repl`, redirected streams or `TERM=dumb` choose basic line input. All three use the same REPL command dispatch and runtime. The line editor and fullscreen composer share slash completions, Tab and Alt+Enter bindings.
+
+```mermaid
+flowchart LR
+    Editor["Composer and modal dialogs"] -->|submit| Worker["Single turn worker"]
+    Worker --> Repl["REPL commands and turn callbacks"]
+    Repl --> Runtime["Local or daemon runtime"]
+    Runtime -->|events and result| Repl
+    Repl -->|preview, commit, diagnostics| Transcript["Transcript"]
+    Transcript -->|redraw| Editor
+    Repl -->|approval or model selection| Editor
+```
+
+**During a turn.** The UI thread handles keys, scroll, resize and the elapsed-time indicator. The worker owns the request, profile lookups, command dispatch and session mutations. A second Enter during generation leaves the draft in the editor. Ctrl+C signals the active turn's cancellation token. Streaming requests observe it at cooperative cancellation points. A synchronous tool or backend call can take until its next check to return. Slash commands run serially. In particular, `/compact` runs to completion once started, so the status line shows the command name and elapsed time.
+
+**Reading and composition.** The header gives priority to the selected model and backend. The transcript identifies the speaker and separates tool output and diagnostics from answers. A streaming answer has one provisional region. Completion replaces it with the Markdown answer. The transcript caches parsed documents and rebuilds wrapped rows when the terminal width changes. Code blocks preserve indentation, and a narrow layout can fall back to the source to keep table contents readable. An interrupted stream keeps its available text under a partial-reply label. The viewport follows new output until the reader scrolls back. The composer remains available at the bottom. Opening a saved session reconstructs visible exchanges using the same filtering rules as `/history`. A successful `/clear` clears both the runtime history and the fullscreen transcript.
+
+**Dialogs and shutdown.** Model selection and tool approval temporarily take keyboard focus in the existing application. A model detail probe runs on the worker so navigation and dismissal remain available. An approval identifies the requested action and its target. Enter declines and Alt+Y confirms. Closing a dialog restores the draft. Exiting the application releases pending dialog waiters, signals cancellation and joins the worker before the CLI releases the client and session. The terminal application restores the original screen and input modes. The end-to-end tests start `xlr` on a pseudo-terminal and check both restoration sequences and terminal attributes after `/exit` and SIGTERM.
 
 ## Agent loop
 

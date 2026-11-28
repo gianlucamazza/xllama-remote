@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import typer
@@ -16,7 +17,12 @@ from xllama_remote.ui import output
 
 
 def ensure_trust(
-    cwd: Path, tools: str, *, assume: bool = False, allow_chat_fallback: bool = False
+    cwd: Path,
+    tools: str,
+    *,
+    assume: bool = False,
+    allow_chat_fallback: bool = False,
+    confirm: Callable[[str], bool] | None = None,
 ) -> str:
     """The tool profile to use in ``cwd``: unchanged if trusted, else ask or refuse."""
     import os
@@ -27,6 +33,12 @@ def ensure_trust(
     if trust_mod.is_trusted(here, cfgmod.trusted_dirs()):
         return tools
     home = trust_mod.is_home(here)
+    if confirm is not None:
+        if not confirm(f"Allow {tools} tools in {here} for this session?"):
+            return "none"
+        if not home and confirm(f"Always trust {here} for tools in future sessions?"):
+            cfgmod.trust_dir(here)
+        return tools
     if not output.can_ask():
         hint = "pass --trust, or run `xlr trust` in that folder once"
         error = ConfigError(f"{here} is not a trusted folder for tools; {hint} (or use -t none).")

@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: MIT
+from __future__ import annotations
+
+import threading
+
+import pytest
+from prompt_toolkit.formatted_text import StyleAndTextTuples
+
+from xllama_remote.ui.transcript import Transcript, _Markdown
+
+
+def rows(transcript: Transcript, width: int) -> list[StyleAndTextTuples]:
+    page = transcript.create_content(width, 200)
+    return [page.get_line(i) for i in range(page.line_count)]
+
+
+def lines(transcript: Transcript, width: int) -> list[str]:
+    return ["".join(piece[1] for piece in row).rstrip() for row in rows(transcript, width)]
+
+
+def test_markdown_is_laid_out_once_per_width_and_reuses_parsed_document(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transcript = Transcript()
+    calls = []
+    render_rows = _Markdown.rows
+
+    def track(document, console):
+        calls.append((id(document), console.width))
+        return render_rows(document, console)
+
+    monkeypatch.setattr(_Markdown, "rows", track)
+    transcript.write_user("Show `code`")
+    transcript.preview("**Hello")
+    assert "Assistant · streaming" in lines(transcript, 42)
+    transcript.write_answer(
+        "**Hello** [docs](https://example.org)\x1b\x07\n\n"
+        "```python\n    for x in xs:\n        print(x)\n\n    done()\n```"
+    )
+    assert not calls
+    fragments = rows(transcript, 42)
+    assert any(style == "bold" and text == "Hello" for row in fragments for style, text in row)
+    assert all(
+        "link" not in style and "\x1b" not in text for row in fragments for style, text in row
+    )
+    first = lines(transcript, 42)
+    assert first[:4] == ["You", "Show `code`", "", "Assistant"]
+    assert first.count("Assistant") == 1
+    assert "Hello docs (https://example.org)" in first
+    assert "│     for x in xs:" in first and "│         print(x)" in first
+    assert "│" in first and "│     done()" in first
+    transcript.preview("next")
+    lines(transcript, 42)
+    narrower = lines(transcript, 18)
+    assert "│     for x in xs:" in narrower
+    assert [width for _, width in calls] == [42, 18]
+    assert calls[0][0] == calls[1][0]
+
+
+def test_partial_and_metadata_keep_source_visible_in_monochrome() -> None:
+    transcript = Transcript()
+    transcript.preview("**unfinished")
+    transcript.write_answer("**unfinished", complete=False)
+    transcript.write("2 s · 8 tokens\n", role="metadata")
+    transcript.write("read_file path=a\n", role="tool")
+    transcript.write("operation denied\n", role="error")
+    assert lines(transcript, 40) == [
+        "Assistant · partial reply",
+        "**unfinished",
+        "2 s · 8 tokens",
+        "",
+        "Tool",
+        "read_file path=a",
+        "",
+        "Error",
+        "operation denied",
+    ]
+
+
+def test_html_and_narrow_tables_preserve_visible_text() -> None:
+    transcript = Transcript()
+    transcript.write_answer("Unmatched </kbd>.\n\n<div>example</div>")
+    shown = lines(transcript, 40)
+    assert "Unmatched </kbd>." in shown and "│ <div>example</div>" in shown
+    transcript.write_answer("| heading | another |\n|--|--|\n| word1234567890 | value |")
+    narrow = "".join(lines(transcript, 14))
+    assert "word1234567890" in narrow and "value" in narrow
+
+
+def test_clear_during_render_invalidates_history_preview_and_scroll(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transcript = Transcript()
+    transcript.write_answer("Old answer")
+    transcript.preview("Old preview")
+    transcript.top = 0
+    rendering = threading.Event()
+    cleared = threading.Event()
+    render_rows = _Markdown.rows
+
+    def delayed(document, console):
+        rendering.set()
+        assert cleared.wait(2)
+        return render_rows(document, console)
+
+    def clear() -> None:
+        assert rendering.wait(2)
+        transcript.clear()
+        transcript.write("History cleared\n")
+        cleared.set()
+
+    monkeypatch.setattr(_Markdown, "rows", delayed)
+    worker = threading.Thread(target=clear)
+    worker.start()
+    lines(transcript, 32)
+    worker.join(2)
+    assert lines(transcript, 32) == ["System", "History cleared"]
+    assert transcript.top is None

@@ -252,3 +252,47 @@ def test_resumed_compaction_summary_is_kept_out_of_title_and_history(tmp_path: P
     assert "private tool output" not in (out.getvalue() + err.getvalue())
     assert "another summary paragraph" not in out.getvalue()
     assert "[compacted question]" in out.getvalue() and "saved answer" in out.getvalue()
+
+
+def test_fullscreen_restores_visible_turns_and_only_clears_after_runtime_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock, call
+
+    from xllama_remote.api.errors import XlrError
+
+    saved = SessionStore(tmp_path).create("m")
+    saved.extend(
+        [
+            {"role": "system", "content": "private instructions"},
+            {"role": "user", "content": "<environment_context>workspace"},
+            {"role": "user", "content": "question"},
+            {"role": "assistant", "content": "proposal", "tool_calls": [{"id": "1"}]},
+            {"role": "tool", "content": "tool output"},
+            {"role": "assistant", "content": "<think>private thought</think>answer"},
+        ]
+    )
+    with XllamaClient(BASE_URL) as client:
+        repl = Repl(
+            client,
+            ReplState(model="m", tools="none"),
+            session=saved,
+            resumed=True,
+            out=io.StringIO(),
+            err=io.StringIO(),
+            agent_factory=no_agent,
+        )
+        screen = Mock()
+        repl.attach_screen(screen)
+        repl.startup()
+        assert screen.write_user.call_args_list == [call("question")]
+        screen.write_answer.assert_called_once_with("answer", complete=True)
+        assert "private" not in str(screen.mock_calls)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(repl.runtime, "clear", Mock(side_effect=XlrError("session changed")))
+            repl.process_line("/clear")
+        screen.clear_transcript.assert_not_called()
+        repl.process_line("/clear")
+        screen.clear_transcript.assert_called_once()
+        assert not repl.state.history
