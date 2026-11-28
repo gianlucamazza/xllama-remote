@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The model picker opens on the model used by the chat. It shows which model the backend has active and lets you scroll through every search result.
+
 - **The reply budget has a ceiling and never exceeds the context** ([ADR 0003](docs/adr/0003-agent-turn-protocol-and-context-budget.md), points 9–10, amended).
   - **Ceiling:** a reasoning model gets up to 1536 tokens, thinking included, or a larger `--max-tokens`. Before, it got "the rest of n_ctx": at n_ctx 8192 (xllama 1.11) one turn of lfm25-8b-a1b took 6000 tokens and 7 minutes of the console.
   - **Calibrated count:** inside an agent run the prompt is counted from the server's own `prompt_tokens` when the request extends the previous one and the server reports `cached_tokens`. The trace's new `counted` field shows the value used.

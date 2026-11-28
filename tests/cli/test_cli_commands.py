@@ -306,7 +306,7 @@ def test_repl_chat_and_slash_commands() -> None:
     assert _convo(sent[2]) == ["fresh"]
     assert state.model == "phi4-mini"
     assert "unknown command: /bogus (try /help)" in err.getvalue()
-    assert "no tools: the model cannot see files here" in err.getvalue()
+    assert "File access is off" in err.getvalue()
     chat_system = sent[0][0]["content"]
     assert "No tools are available" in chat_system  # the model is told too
     assert "/tools" not in chat_system  # the prompt states capabilities; the UI says how

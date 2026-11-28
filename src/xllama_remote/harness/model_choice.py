@@ -117,10 +117,16 @@ def choices(listed: Sequence[ModelInfo], backend: str) -> list[ModelChoice]:
     return rows
 
 
-def row_label(row: ModelChoice, *, current: str | None = None) -> str:
-    """``lfm25-8b-a1b  LFM2.5 8B-A1B  [active, current]`` (plain list and picker)."""
-    marks = [m for m, on in (("active", row.active), ("current", row.id == current)) if on]
+def row_label(row: ModelChoice, *, current: str | None = None, show_name: bool = True) -> str:
+    """Model identity and status in the plain list and interactive picker."""
+    marks = []
+    if row.id == current:
+        marks.append("[this chat]")
+    if row.active:
+        marks.append("[active on backend]")
     if not row.on_backend:
-        marks.append("not downloaded")
-    name = f"  {row.display}" if row.display and row.display != row.id else ""
-    return f"{row.id}{name}" + (f"  [{', '.join(marks)}]" if marks else "")
+        marks.append("[not downloaded]")
+    fields = [row.id]
+    if show_name and row.display and row.display != row.id:
+        fields.append(row.display)
+    return "  ".join(fields + marks)
