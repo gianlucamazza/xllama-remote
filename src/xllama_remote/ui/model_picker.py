@@ -20,20 +20,31 @@ def pick_model(
     """The chosen id, or None. Catalogue models not downloaded are listed but
     cannot be chosen; their details say how to get them."""
 
+    initial = next((row for row in rows if row.id == current and row.on_backend), None)
+    if initial is None:
+        initial = next((row for row in rows if row.on_backend), None)
+
+    def header(row: ModelChoice | None) -> str:
+        action = ""
+        if row and row.on_backend:
+            action = "Enter closes · " if row.id == current else "Enter switches · "
+        return f"↑↓ select · {action}Esc cancels"
+
     def details(row: ModelChoice) -> str:
         if not row.on_backend:
-            return f"Not on this console yet.\nDownload it: xlr model pull {row.id}"
+            return f"{row.display or row.id}\nDownload: xlr model pull {row.id}"
         prof = profile_for(row.id)
-        tools = "tools ✓" if prof.tools else "tools ✗"
+        tools = "Tool calling supported" if prof.tools else "Tool calling unsupported"
         thinking = " · reasoning" if prof.reasoning else ""
-        return f"{row.display or row.id}\ncontext {prof.n_ctx} · {tools}{thinking}"
+        return f"{row.display or row.id}\nContext {prof.n_ctx} tokens · {tools}{thinking}"
 
     chosen = pick(
         rows,
-        label=lambda row: row_label(row, current=current),
+        label=lambda row: row_label(row, current=current, show_name=False),
         details=details,
         search=lambda row: f"{row.id} {row.display or ''}",
-        header="Filter models · ↑↓ select · Enter switches · Esc keeps the current one",
+        header=header,
+        initial=initial,
         empty="No matching models",
         selectable=lambda row: row.on_backend,
         color=color,

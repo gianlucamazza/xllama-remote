@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
+from unittest.mock import Mock
 
 from xllama_remote.api.wire import ModelInfo
 from xllama_remote.harness import models
@@ -81,7 +82,7 @@ def test_bare_model_lists_or_picks(tmp_path: Path) -> None:
     out = io.StringIO()
     plain.out = out
     plain.run()
-    assert "lfm25-350m  LFM2.5 350M  [active, current]" in out.getvalue()
+    assert "lfm25-350m  LFM2.5 350M  [this chat]  [active on backend]" in out.getvalue()
     assert "embed" not in out.getvalue()
 
     picked = _repl(tmp_path / "b", io.StringIO(), lines=["/model", "/exit"])
@@ -112,3 +113,13 @@ def test_no_load_note_for_the_model_already_resident(tmp_path: Path) -> None:
     repl = _repl(tmp_path, err, lines=["/model big", "/model lfm25-350m", "/exit"])
     repl.run()
     assert err.getvalue().count("the console loads it now") == 1  # big, not the active one
+
+
+def test_picker_only_switches_on_a_different_model(tmp_path: Path) -> None:
+    repl = _repl(tmp_path, io.StringIO(), lines=["/model"] * 3 + ["/exit"])
+    choices = iter([repl.state.model, None, "big"])
+    repl.pick_model = lambda rows: next(choices)
+    switch = Mock(wraps=repl.switch_model)
+    repl.switch_model = switch  # type: ignore[method-assign]
+    repl.run()
+    switch.assert_called_once_with("big")

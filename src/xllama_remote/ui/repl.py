@@ -246,7 +246,7 @@ class Repl:
             self.note(note)
         if not self.state.agent:
             # Plain chat cannot see files; say so, or a small model claims it can.
-            self.note("no tools: the model cannot see files here · /tools read to turn them on")
+            self.note("File access is off · /tools read to enable file reading")
         while True:
             try:
                 line = self.input_fn("xlr> ")
@@ -341,7 +341,7 @@ class Repl:
             return
         if self.pick_model is not None:
             chosen = self.pick_model(rows)
-            if chosen is not None:
+            if chosen is not None and chosen != self.state.model:
                 self.switch_model(chosen)
             return
         for row in rows:

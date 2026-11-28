@@ -18,12 +18,13 @@ from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.layout import HSplit, Layout, Window
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
+from prompt_toolkit.layout.processors import BeforeInput
 from prompt_toolkit.output import ColorDepth
 
 from xllama_remote.ui.output import literal
 
 T = TypeVar("T")
-RESULT_LIMIT = 20
+VISIBLE_ROWS = 20
 
 
 def pick(
@@ -32,48 +33,49 @@ def pick(
     label: Callable[[T], str],
     details: Callable[[T], str],
     search: Callable[[T], str],
-    header: str,
+    header: str | Callable[[T | None], str],
+    initial: T | None = None,
     empty: str = "No matches",
     selectable: Callable[[T], bool] = lambda _item: True,
     color: bool = True,
 ) -> T | None:
     """Return the chosen item, or None on Esc/Ctrl-C/Ctrl-D or an empty list.
 
-    Rows that are not ``selectable`` are shown dimmed and Enter ignores them
-    (their details say why)."""
+    Unavailable rows can be inspected, and Enter leaves the picker open."""
     if not items:
         return None
-    selected = 0
+    initial_index = next((i for i, item in enumerate(items) if item == initial), 0)
+    selected = initial_index
+    found = items
 
-    def reset_selection(_buffer: Buffer) -> None:
-        nonlocal selected
-        selected = 0
+    def filter_items(buffer: Buffer) -> None:
+        nonlocal found, selected
+        term = buffer.text.strip().casefold()
+        found = [item for item in items if term in search(item).casefold()] if term else items
+        selected = 0 if term else initial_index
 
-    query = Buffer(multiline=False, on_text_changed=reset_selection)
-    editor = BufferControl(buffer=query)
+    query = Buffer(multiline=False, on_text_changed=filter_items)
+    editor = BufferControl(buffer=query, input_processors=[BeforeInput("Filter: ")])
     keys = KeyBindings()
 
-    def matches() -> list[T]:
-        term = query.text.strip().casefold()
-        return [item for item in items if term in search(item).casefold()][:RESULT_LIMIT]
+    def heading() -> str:
+        instructions = header(found[selected] if found else None) if callable(header) else header
+        position = selected + 1 if found else 0
+        return f"{position}/{len(found)}  {instructions}"
 
     def results() -> FormattedText:
-        found = matches()
         if not found:
             return FormattedText([("", empty)])
-        rows = min(RESULT_LIMIT, max(1, get_app().output.get_size().rows - 4))
+        rows = min(VISIBLE_ROWS, max(1, get_app().output.get_size().rows - 4))
         start = max(0, selected - rows + 1)
         lines = []
         for index, item in enumerate(found[start : start + rows], start=start):
             marker = "> " if selected == index else "  "
             style = "bold" if selected == index else ""
-            if not selectable(item):
-                style = (style + " fg:ansibrightblack").strip()
             lines.append((style, literal(marker + label(item)) + "\n"))
         return FormattedText(lines)
 
     def detail() -> str:
-        found = matches()
         return literal(details(found[selected])) if found else ""
 
     @keys.add("up", eager=True)
@@ -84,7 +86,7 @@ def pick(
     @keys.add("down", eager=True)
     def next_item(_event: KeyPressEvent) -> None:
         nonlocal selected
-        selected = max(0, min(selected + 1, len(matches()) - 1))
+        selected = max(0, min(selected + 1, len(found) - 1))
 
     def finish(event: KeyPressEvent, result: T | None) -> None:
         # A second key (Ctrl+C twice, Esc then Ctrl+C) can arrive before the
@@ -94,7 +96,6 @@ def pick(
 
     @keys.add("enter", eager=True)
     def choose(event: KeyPressEvent) -> None:
-        found = matches()
         if found and selectable(found[selected]):
             finish(event, found[selected])
 
@@ -106,11 +107,11 @@ def pick(
 
     layout = HSplit(
         [
-            Window(FormattedTextControl(header), height=1, wrap_lines=False),
+            Window(FormattedTextControl(heading), height=1, wrap_lines=False),
             Window(editor, height=1, wrap_lines=False),
             Window(
                 FormattedTextControl(results),
-                height=Dimension(max=RESULT_LIMIT),
+                height=Dimension(max=VISIBLE_ROWS),
                 dont_extend_height=True,
                 wrap_lines=False,
             ),

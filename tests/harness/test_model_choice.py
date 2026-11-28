@@ -67,4 +67,4 @@ def test_choices_list_active_first_then_catalogue_only_on_xllama() -> None:
     assert "embed-bge-m3" not in [r.id for r in rows]
     assert [r.id for r in mc.choices(LISTED, "openai")] == ["LFM25-8B-A1B", "lfm25-350m"]
     label = mc.row_label(rows[0], current="LFM25-8B-A1B")
-    assert label.endswith("[active, current]")
+    assert label.endswith("[this chat]  [active on backend]")
