@@ -6,6 +6,9 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, TextIO
 
 from rich.console import Console
@@ -58,7 +61,22 @@ def out() -> Console:
     return Console(no_color=not use_color(), highlight=False)
 
 
+_diagnostics: ContextVar[Console | None] = ContextVar("xlr_diagnostics", default=None)
+
+
+@contextmanager
+def diagnostics_to(stream: TextIO) -> Iterator[None]:
+    """Send a fullscreen worker's CLI diagnostics into the transcript."""
+    token = _diagnostics.set(Console(file=stream, highlight=False, soft_wrap=True))
+    try:
+        yield
+    finally:
+        _diagnostics.reset(token)
+
+
 def err() -> Console:
+    if (console := _diagnostics.get()) is not None:
+        return console
     return Console(stderr=True, no_color=not use_color(sys.stderr), highlight=False)
 
 

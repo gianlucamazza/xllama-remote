@@ -67,14 +67,11 @@ def _call_line(event: AgentEvent, cwd: Path | None) -> str:
     return f"{name} " + " ".join(parts)
 
 
-def print_event(event: AgentEvent, *, literal: bool = False, cwd: Path | None = None) -> None:
-    """Human view of an agent event, on stderr (stdout stays the answer).
-
-    One line per call, then its result indented and dimmed (first lines only)
-    or its refusal in red; paths shown relative to ``cwd``."""
+def format_event(event: AgentEvent, cwd: Path | None) -> tuple[str, str] | None:
+    """Compact a tool or system event for display in either terminal renderer."""
     found = STYLE.get(event.kind)
     if found is None:
-        return
+        return None
     style, prefix = found
     text = _call_line(event, cwd) if event.kind == "tool_call" else event.message
     text = short_paths(text, cwd)
@@ -83,10 +80,25 @@ def print_event(event: AgentEvent, *, literal: bool = False, cwd: Path | None = 
         more = len(lines) - RESULT_LINES
         lines = lines[:RESULT_LINES] + ([f"… {more} more lines"] if more > 0 else [])
         text = "\n     ".join(lines)
+    return style, f"{prefix} {text}"
+
+
+def print_event(
+    event: AgentEvent,
+    *,
+    literal: bool = False,
+    cwd: Path | None = None,
+    console: Console | None = None,
+) -> None:
+    """Print a styled human view of an agent event on stderr."""
+    formatted = format_event(event, cwd)
+    if formatted is None:
+        return
+    style, text = formatted
     text = output.literal(text) if literal else text
     # soft_wrap: the terminal wraps long lines; Rich would cut them with newlines.
-    output.err().print(
-        f"{prefix} {text}", style=style, markup=False, highlight=False, soft_wrap=True
+    (console or output.err()).print(
+        text, style=style, markup=False, highlight=False, soft_wrap=True
     )
 
 
@@ -189,6 +201,17 @@ def repl_markdown(console: Console, text: str) -> None:
     console.print(Markdown(output.literal(text), hyperlinks=False))
 
 
+def progress_label(event: RequestProgress) -> str:
+    if event.phase == "retry":
+        label = "Rate limit" if event.status_code == 429 else "Busy"
+        return f"{label} {event.delay:.2g}s"
+    return {
+        "sending": "Requesting…",
+        "waiting": "Waiting…",
+        "receiving": "Generating…",
+    }[event.phase]
+
+
 class ReplProgress:
     """Display a single transient status line during a blocking request."""
 
@@ -202,15 +225,7 @@ class ReplProgress:
         )
 
     def update(self, event: RequestProgress) -> None:
-        if event.phase == "retry":
-            label = "Rate limit" if event.status_code == 429 else "Busy"
-            text = f"{label} {event.delay:.2g}s"
-        else:
-            text = {
-                "sending": "Requesting…",
-                "waiting": "Waiting…",
-                "receiving": "Generating…",
-            }[event.phase]
+        text = progress_label(event)
         frame = Text(text, no_wrap=True, overflow="ellipsis")
         frame.truncate(max(1, min(16, self.live.console.width - 1)), overflow="ellipsis")
         self.live.start()

@@ -316,6 +316,8 @@ class SessionRuntime(Generic[S]):
             cancel.check()  # the answer arrived, but the caller no longer wants it
         if on_answer is not None:
             on_answer(result.final)
+            if cancel is not None:
+                cancel.check()
         model = result.model or st.model
         self._save(result.new_messages, model)
         st.history = [*st.history, *result.new_messages]  # as saved: no system message
@@ -351,6 +353,8 @@ class SessionRuntime(Generic[S]):
         usage: dict[str, int] = {}
         complete = False
         try:
+            if cancel is not None:
+                cancel.check()
             stream = self.client.stream(
                 messages,
                 model=st.model,

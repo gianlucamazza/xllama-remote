@@ -13,7 +13,7 @@ import json
 import os
 import secrets
 import time
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +26,7 @@ from platformdirs import user_data_dir
 from xllama_remote.api.errors import XlrError
 from xllama_remote.harness import environment
 from xllama_remote.harness.compaction import SUMMARY_PREFIX
+from xllama_remote.harness.reasoning import strip as strip_reasoning
 
 Message = dict[str, Any]
 Revision = tuple[int, int, int, int, int]
@@ -82,6 +83,26 @@ def display_question(message: Message) -> str | None:
         # blank lines, which can also occur inside either part.
         return "[compacted question]"
     return content
+
+
+def display_exchanges(messages: Iterable[Message]) -> Iterator[tuple[str, str]]:
+    """Visible conversation for a resumed transcript or the /history command."""
+    question = None
+    answers: list[str] = []
+    for message in messages:
+        prompt = display_question(message)
+        if prompt is not None:
+            if question is not None:
+                yield question, "\n".join(answers)
+            question, answers = prompt, []
+        elif question is not None and message.get("role") == "assistant":
+            content = message.get("content")
+            if isinstance(content, str) and not message.get("tool_calls"):
+                answer = strip_reasoning(content)
+                if answer.strip():
+                    answers.append(answer)
+    if question is not None:
+        yield question, "\n".join(answers)
 
 
 def default_root() -> Path:

@@ -179,3 +179,20 @@ def test_repl_enabling_tools_checks_trust_before_starting_mcp(
     assert "tools: none" in result.stderr
     assert ("tools: read" in result.stderr) == (answer == "o")
     assert not (tmp_path / "sessions").exists()
+
+
+def test_fullscreen_trust_separates_this_session_from_future_sessions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import Mock
+
+    from xllama_remote.api import config
+    from xllama_remote.cli.trust import ensure_trust
+
+    monkeypatch.delenv("XLR_TRUST", raising=False)
+    monkeypatch.setattr(config, "trusted_dirs", lambda: [])
+    saved: list[Path] = []
+    monkeypatch.setattr(config, "trust_dir", saved.append)
+    for answers, expected in [([False], "none"), ([True, False], "read"), ([True, True], "read")]:
+        assert ensure_trust(tmp_path, "read", confirm=Mock(side_effect=answers)) == expected
+    assert saved == [tmp_path]

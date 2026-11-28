@@ -10,7 +10,7 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 from prompt_toolkit.enums import DEFAULT_BUFFER
-from prompt_toolkit.filters import Condition, has_focus
+from prompt_toolkit.filters import Condition, Filter, has_focus
 from prompt_toolkit.history import InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.key_binding.bindings.completion import generate_completions
@@ -64,16 +64,10 @@ def starts_command(text: str) -> bool:
     return text.lstrip().startswith("/") and "\n" not in text
 
 
-def prompt_session(
-    *,
-    models: Callable[[], Sequence[str]] = tuple,
-    color: bool = True,
-    toolbar: Callable[[], str] | None = None,
-) -> PromptSession[str]:
-    keys = KeyBindings()
-    completer = SlashCompleter(models)
+def bind_editor_keys(keys: KeyBindings, completer: SlashCompleter, editing: Filter) -> None:
+    """Tab completes a slash command and Alt+Enter adds a line in either editor."""
 
-    @keys.add("tab", filter=has_focus(DEFAULT_BUFFER), eager=True)
+    @keys.add("tab", filter=editing, eager=True)
     def complete(event: KeyPressEvent) -> None:
         buffer = event.current_buffer
         if buffer.complete_state is None:
@@ -85,9 +79,21 @@ def prompt_session(
                 return
         generate_completions(event)
 
-    @keys.add("escape", "enter")
+    @keys.add("escape", "enter", filter=editing)
     def insert_line(event: KeyPressEvent) -> None:
         event.current_buffer.insert_text("\n")
+
+
+def prompt_session(
+    *,
+    models: Callable[[], Sequence[str]] = tuple,
+    color: bool = True,
+    toolbar: Callable[[], str] | None = None,
+) -> PromptSession[str]:
+    keys = KeyBindings()
+    completer = SlashCompleter(models)
+
+    bind_editor_keys(keys, completer, has_focus(DEFAULT_BUFFER))
 
     @keys.add("c-c", filter=has_focus(DEFAULT_BUFFER), eager=True)
     def discard_draft(event: KeyPressEvent) -> None:

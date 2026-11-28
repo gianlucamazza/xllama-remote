@@ -11,8 +11,10 @@ a copy of the state for display (status bar, /history, the context estimate).
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar
 
@@ -190,11 +192,10 @@ class RemoteRuntime(Generic[S]):
 
     # -- turns ----------------------------------------------------------------
 
-    def _events(self, cancel: CancelToken | None) -> Iterator[Event]:
+    def _events(self) -> Iterator[Event]:
         """The turn's events, resumed after a dropped stream (Last-Event-ID)."""
         last: str | None = None
         drops = 0
-        cancelled = False
         while True:
             try:
                 for event_id, event in self.daemon.events(self.id, last):
@@ -203,9 +204,6 @@ class RemoteRuntime(Generic[S]):
                     yield event
                     if event.get("type") in END:
                         return
-                    if cancel is not None and cancel.cancelled and not cancelled:
-                        cancelled = True
-                        self._cancel()
                 return
             except StreamLost:
                 drops += 1
@@ -219,12 +217,36 @@ class RemoteRuntime(Generic[S]):
         except XlrError:
             pass  # it ended meanwhile (409 no_turn), or the daemon is gone
 
+    @contextmanager
+    def _forward_cancel(self, cancel: CancelToken | None) -> Iterator[None]:
+        """A quiet daemon sends no turn events while waiting on the model or a tool.
+        Forward a background caller's cancellation even while the reader is blocked."""
+        if cancel is None:
+            yield
+            return
+        finished = threading.Event()
+
+        def watch() -> None:
+            while not finished.is_set():
+                if cancel.cancelled:
+                    self._cancel()
+                    return
+                finished.wait(0.1)
+
+        watcher = threading.Thread(target=watch, name="xlr-forward-cancel", daemon=True)
+        watcher.start()
+        try:
+            yield
+        finally:
+            finished.set()
+            watcher.join()  # no late cancel can reach the next turn
+
     def _wait_end(self) -> None:
         """After Ctrl+C: cancel on the daemon and read until it says the turn
         ended, so the next message is not refused. A second Ctrl+C gives up."""
         self._cancel()
         try:
-            for event in self._events(None):
+            for event in self._events():
                 if event.get("type") in END:
                     return
         except (KeyboardInterrupt, XlrError):
@@ -238,13 +260,14 @@ class RemoteRuntime(Generic[S]):
         approve: Callable[[ApprovalRequest], bool | Decision] | None,
         cancel: CancelToken | None,
     ) -> Event:
-        self._post(line)
+        self._post(line, cancel)
         ask = approve or self.approve
         end: Event = {}
         answered: set[str] = set()
         try:
-            end = self._read(on_text, on_event, ask, cancel, answered)
-        except KeyboardInterrupt:
+            with self._forward_cancel(cancel):
+                end = self._read(on_text, on_event, ask, cancel, answered)
+        except (KeyboardInterrupt, TurnCancelled):
             self._wait_end()
             raise
         if end.get("type") == "cancelled":
@@ -255,11 +278,13 @@ class RemoteRuntime(Generic[S]):
         self._full = bool(end.get("full"))
         return end
 
-    def _post(self, line: str) -> None:
+    def _post(self, line: str, cancel: CancelToken | None) -> None:
         # A turn just cancelled (or a /compact interrupted here) may still be
         # finishing on the daemon: wait for it a little instead of refusing.
         deadline = time.monotonic() + POST_WAIT_S
         while True:
+            if cancel is not None:
+                cancel.check()
             try:
                 self.daemon.post(self.id, line)
                 return
@@ -280,7 +305,7 @@ class RemoteRuntime(Generic[S]):
         answered: set[str],
     ) -> Event:
         end: Event = {}
-        for event in self._events(cancel):
+        for event in self._events():
             kind = event.get("type")
             if kind == "text" and on_text is not None:
                 on_text(StreamEvent(text=str(event.get("text", ""))))
@@ -290,8 +315,12 @@ class RemoteRuntime(Generic[S]):
                 request = ApprovalRequest(
                     str(event.get("tool")), str(event.get("target")), str(event.get("summary"))
                 )
+                if cancel is not None and cancel.cancelled:
+                    continue  # the daemon resolves the pending approval on cancel
                 reason = None
                 answer = ask(request) if ask is not None else False  # Ctrl+C: see _run
+                if cancel is not None and cancel.cancelled:
+                    continue
                 allowed = answer.allowed if isinstance(answer, Decision) else bool(answer)
                 if ask is None:  # the same words as without a terminal in-process
                     reason = "needs approval, but there is no interactive terminal"

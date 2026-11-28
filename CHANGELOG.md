@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Interactive chat now uses a fullscreen transcript, a fixed editor and a live turn status. You can scroll or prepare a draft while the model responds. Completed replies use Markdown, and resuming a session restores its visible conversation. `--no-alt-screen` keeps the line editor.
+
 - The model picker opens on the model used by the chat. It shows which model the backend has active and lets you scroll through every search result.
 
 - **The reply budget has a ceiling and never exceeds the context** ([ADR 0003](docs/adr/0003-agent-turn-protocol-and-context-budget.md), points 9–10, amended).

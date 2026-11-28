@@ -16,6 +16,7 @@ from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import ModelInfo
 from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.permissions import ApprovalRequest, Permissions
 from xllama_remote.harness.runtime import ConversationState, NotCompacted, SessionRuntime
 from xllama_remote.harness.sessions import SessionStore
@@ -232,8 +233,6 @@ def test_rewrite_keeps_header_fields_it_does_not_know(tmp_path: Path) -> None:
 
 @respx.mock
 def test_a_cancelled_agent_turn_stops_before_acting_and_saves_nothing(tmp_path: Path) -> None:
-    from xllama_remote.harness.cancel import CancelToken, TurnCancelled
-
     cancel = CancelToken()
 
     def propose(_request: httpx.Request) -> httpx.Response:
@@ -246,3 +245,43 @@ def test_a_cancelled_agent_turn_stops_before_acting_and_saves_nothing(tmp_path: 
         rt.agent_turn("write a.txt", cancel=cancel)
     assert not (tmp_path / "work" / "a.txt").exists()
     assert rt.state.history == [] and store.load(rt.session.id if rt.session else "").messages == []
+
+
+@respx.mock
+def test_chat_cancelled_before_start_never_calls_the_console(tmp_path: Path) -> None:
+    route = respx.post(CHAT_URL).mock(return_value=_sse("late"))
+    rt, _ = _runtime(tmp_path, tools="none")
+    cancel = CancelToken()
+    cancel.cancel()
+    with pytest.raises(TurnCancelled):
+        rt.chat_turn("never sent", cancel=cancel)
+    assert not route.called
+    assert rt.state.history == []
+
+
+@respx.mock
+def test_cancel_during_final_agent_display_leaves_session_unsaved(tmp_path: Path) -> None:
+    respx.post(CHAT_URL).mock(return_value=_text("answer"))
+    rt, store = _runtime(tmp_path)
+    cancel = CancelToken()
+    with pytest.raises(TurnCancelled):
+        rt.agent_turn("hi", on_answer=lambda _answer: cancel.cancel(), cancel=cancel)
+    assert rt.state.history == []
+    assert store.load(rt.session.id if rt.session else "").messages == []
+
+
+@respx.mock
+def test_cancel_during_full_json_chat_reply_marks_display_incomplete(tmp_path: Path) -> None:
+    cancel = CancelToken()
+    ends: list[bool] = []
+
+    def finish(_request: httpx.Request) -> httpx.Response:
+        cancel.cancel()
+        return _text("late")
+
+    respx.post(CHAT_URL).mock(side_effect=finish)
+    rt, _ = _runtime(tmp_path, tools="none")
+    seen = []
+    with pytest.raises(TurnCancelled):
+        rt.chat_turn("hi", on_event=seen.append, on_end=ends.append, cancel=cancel)
+    assert seen == [] and ends == [False]

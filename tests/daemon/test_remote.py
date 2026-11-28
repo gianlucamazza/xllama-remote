@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -14,6 +17,8 @@ from tests.daemon.test_sessions import Console, _reply, _setup, _slow_stream, _w
 from xllama_remote.api.wire import StreamEvent  # noqa: E402
 from xllama_remote.daemon.client import DaemonClient  # noqa: E402
 from xllama_remote.daemon.remote import RemoteRuntime  # noqa: E402
+from xllama_remote.harness.cancel import CancelToken, TurnCancelled  # noqa: E402
+from xllama_remote.harness.permissions import ApprovalRequest  # noqa: E402
 from xllama_remote.harness.runtime import ConversationState  # noqa: E402
 
 
@@ -38,6 +43,76 @@ def test_ctrl_c_waits_for_the_daemon_so_the_next_message_is_accepted(tmp_path: P
         rt.chat_turn("long", on_event=interrupt)
     assert not service.sessions[sid].running  # ended on the daemon before returning
     stop.set()
+    assert store.load(sid).messages == []
+
+
+def test_background_cancel_reaches_the_daemon_during_a_quiet_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stop = threading.Event()
+    console = Console(lambda _r: _slow_stream(stop))
+    http, service, store, _ = _setup(tmp_path, console)
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    rt = _remote(http, sid)
+    cancel = CancelToken()
+    waiting = threading.Event()
+    events = rt.daemon.events
+
+    def observed_events(
+        session_id: str, last_event_id: str | None = None
+    ) -> Iterator[tuple[str, dict[str, Any]]]:
+        for event_id, event in events(session_id, last_event_id):
+            yield event_id, event
+            if event.get("type") == "text":
+                waiting.set()  # remote consumed this delta; only keepalives follow
+
+    monkeypatch.setattr(rt.daemon, "events", observed_events)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        turn = pool.submit(rt.chat_turn, "long", cancel=cancel)
+        try:
+            assert waiting.wait(3)
+            cancel.cancel()
+            with pytest.raises(TurnCancelled):
+                turn.result(timeout=3)
+        finally:
+            stop.set()
+    assert not service.sessions[sid].running
+    assert store.load(sid).messages == []
+    console.handler = lambda _r: _reply("again")
+    assert rt.chat_turn("next").text == "again"
+
+
+def test_cancelled_submission_is_never_posted(tmp_path: Path) -> None:
+    console = Console()
+    http, _, store, _ = _setup(tmp_path, console)
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    rt = _remote(http, sid)
+    cancel = CancelToken()
+    cancel.cancel()
+    with pytest.raises(TurnCancelled):
+        rt.chat_turn("never sent", cancel=cancel)
+    assert console.requests == []
+    assert store.load(sid).messages == []
+
+
+def test_cancel_during_approval_discards_the_answer(tmp_path: Path) -> None:
+    from tests.daemon.test_approvals import _session, _write_then_answer
+
+    work = tmp_path / "work"
+    work.mkdir()
+    http, service, store, _ = _setup(tmp_path, _write_then_answer())
+    sid = _session(http, work)
+    rt = _remote(http, sid)
+    cancel = CancelToken()
+
+    def approve(_request: ApprovalRequest) -> bool:
+        cancel.cancel()
+        return True
+
+    with pytest.raises(TurnCancelled):
+        rt.agent_turn("write x.txt", approve=approve, cancel=cancel)
+    assert not service.sessions[sid].running
+    assert not (work / "x.txt").exists()
     assert store.load(sid).messages == []
 
 

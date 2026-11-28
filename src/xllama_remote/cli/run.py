@@ -533,7 +533,9 @@ def launch_repl(
             if profile == "none" or hub is not None:
                 return profile
             try:
-                trusted_profile = ensure_trust(cwd, profile, allow_chat_fallback=True)
+                trusted_profile = ensure_trust(
+                    cwd, profile, allow_chat_fallback=True, confirm=repl.confirm
+                )
             except typer.Abort:
                 return "none"
             if trusted_profile != "none":
@@ -579,7 +581,7 @@ def launch_repl(
             plain=plain,
             no_agent_stream=no_agent_stream,
         )
-        _run_repl(repl, plain=plain, no_alt_screen=no_alt_screen)
+        _run_repl(repl, no_alt_screen=no_alt_screen, cached_models=st.cached_model_ids)
     if session and save:
         output.err().print(
             f"[dim]session {session.id} (resume: xlr sessions resume {session.id})[/]"
@@ -680,7 +682,7 @@ def _attached_repl(
             if profile == "none":
                 return profile
             try:
-                chosen = ensure_trust(cwd, profile, allow_chat_fallback=True)
+                chosen = ensure_trust(cwd, profile, allow_chat_fallback=True, confirm=repl.confirm)
             except typer.Abort:
                 return "none"
             if chosen != "none" and not _trusted_for_good(cwd):
@@ -711,7 +713,7 @@ def _attached_repl(
         )
         repl.startup_notes.insert(0, f"attached to the local daemon ({daemon.base_url})")
         try:
-            _run_repl(repl, plain=plain, no_alt_screen=no_alt_screen)
+            _run_repl(repl, no_alt_screen=no_alt_screen, cached_models=st.cached_model_ids)
         finally:
             # Stop its MCP servers there and free it for --no-daemon; the
             # file stays, and the next attach opens it again.
@@ -742,21 +744,6 @@ def _build_repl(
 
     prof = profile_for(rs.model)
     enhanced = not plain and output.interactive()
-    input_fn: Callable[[str], str] = input
-    if enhanced:
-        from xllama_remote.ui.prompt import prompt_session
-
-        def model_ids() -> tuple[str, ...]:
-            current = (rs.model,) if rs.model else ()
-            return tuple(dict.fromkeys((*current, *st.cached_model_ids())))
-
-        editor = prompt_session(
-            models=model_ids,
-            color=output.use_color(sys.stdout),
-            toolbar=lambda: repl.status_line(),  # repl is built just below
-        )
-        input_fn = editor.prompt
-
     repl = Repl(
         client,
         rs,
@@ -765,7 +752,6 @@ def _build_repl(
         resumed=resumed,
         agent_factory=factory,
         approve=approve,
-        input_fn=input_fn,
         out=sys.stdout,
         err=sys.stderr,
         enhanced=enhanced,
@@ -803,13 +789,27 @@ def _build_repl(
     return repl
 
 
-def _run_repl(repl: Repl, *, plain: bool, no_alt_screen: bool) -> None:
-    from xllama_remote.ui.screen import alternate_screen
+def _run_repl(
+    repl: Repl, *, no_alt_screen: bool, cached_models: Callable[[], tuple[str, ...]]
+) -> None:
+    if repl.enhanced:
 
-    # Only the REPL itself: trust, picker and startup errors stay on the
-    # normal screen, and so does the "session … (resume: …)" line after it.
-    with alternate_screen(sys.stdout, enabled=repl.enhanced and not no_alt_screen):
-        repl.run()
+        def model_ids() -> tuple[str, ...]:
+            current = (repl.state.model,) if repl.state.model else ()
+            return tuple(dict.fromkeys((*current, *cached_models())))
+
+        if not no_alt_screen:
+            from xllama_remote.ui.fullscreen_session import run_fullscreen
+
+            run_fullscreen(repl, model_ids)
+            return
+
+        from xllama_remote.ui.prompt import prompt_session
+
+        repl.input_fn = prompt_session(
+            models=model_ids, color=output.use_color(sys.stdout), toolbar=repl.status_line
+        ).prompt
+    repl.run()
 
 
 @sessions_app.command("ls")

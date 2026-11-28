@@ -287,3 +287,49 @@ def test_the_web_page_is_served_and_the_daemon_stops_cleanly(env: Env, daemon: D
     assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
     assert daemon.stop() == 0
     assert not (env.root / "run" / "xlr" / "daemon.json").exists()
+
+
+@pytest.mark.parametrize("terminate", [False, True], ids=["exit", "sigterm"])
+def test_fullscreen_restores_the_terminal(env: Env, terminate: bool) -> None:
+    import pty
+    import select
+    import termios
+
+    master, slave = pty.openpty()
+    proc = None
+    try:
+        termios.tcsetwinsize(slave, (24, 80))
+        original = termios.tcgetattr(slave)
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "xllama_remote", "--no-daemon", "-t", "none"],
+            env={**env.vars, "TERM": "xterm-256color", "PROMPT_TOOLKIT_NO_CPR": "1"},
+            cwd=env.work,
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+        )
+        output = bytearray()
+        deadline = time.monotonic() + 20
+        while b"fake-chat" not in output:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0, output.decode(errors="replace")
+            if select.select([master], [], [], min(remaining, 0.5))[0]:
+                output.extend(os.read(master, 65536))
+            else:
+                assert proc.poll() is None, output.decode(errors="replace")
+        assert b"\x1b[?1049h" in output
+        if terminate:
+            proc.terminate()
+        else:
+            os.write(master, b"/exit\r")
+        assert proc.wait(15) == (128 + signal.SIGTERM if terminate else 0)
+        while select.select([master], [], [], 0)[0]:
+            output.extend(os.read(master, 65536))
+        assert b"\x1b[?1049l" in output
+        assert termios.tcgetattr(slave) == original
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        os.close(master)
+        os.close(slave)
