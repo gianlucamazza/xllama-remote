@@ -34,7 +34,9 @@ def tool_delta(arguments: str) -> dict[str, object]:
 
 @pytest.mark.parametrize("finish", ["missing_done", "length", "tool_calls"])
 def test_agent_stream_waits_for_complete_tool_proposal(
-    tmp_path: Path, finish: Literal["missing_done", "length", "tool_calls"]
+    tmp_path: Path,
+    finish: Literal["missing_done", "length", "tool_calls"],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     complete = finish == "tool_calls"
     proposed = json.dumps({"path": "created.txt", "content": "saved"})
@@ -93,12 +95,17 @@ def test_agent_stream_waits_for_complete_tool_proposal(
         assert calls == 2 and out.getvalue() == "answer\n"
         assert session.messages[-1]["content"] == "answer"
         assert "hidden" not in err.getvalue()
+    elif finish == "length":
+        # Cut off mid-proposal: the partial call never runs, and the turn is a
+        # truncated answer (saved as such), not an error.
+        assert calls == 1 and out.getvalue() == "working\n"
+        assert "cut off at max_tokens" in capsys.readouterr().err  # agent warnings
+        assert not (tmp_path / "created.txt").exists()
+        assert [m["role"] for m in session.messages] == ["user", "user", "assistant"]
+        assert "tool_calls" not in session.messages[-1]
     else:
         assert calls == 1 and out.getvalue() == "working\n"
-        error = (
-            "without data: [DONE]" if finish == "missing_done" else "before completing tool calls"
-        )
-        assert error in err.getvalue()
+        assert "without data: [DONE]" in err.getvalue()
         assert not (tmp_path / "created.txt").exists()
         assert session.messages == []
 

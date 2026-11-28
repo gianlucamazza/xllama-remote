@@ -121,6 +121,16 @@ What it settles:
 - **Point 10 is the next lever.** Over all 182 requests, `estimate_tokens` overestimates the prompt by a median of 1.25× (1.18–2.08×). At about 1000 prompt tokens that leaves roughly 250 tokens a step unused. Budget and outcomes therefore come first. The server side adds n_ctx 8192 for this model (#649; peak 3647 MB of 4864) and a reasoning budget (#648).
 - **Point 3: `required` from the first step costs direct answers** (irrelevance 26 → 20). `protocol-after-call` is the variant to measure next; it keeps step 1 under `auto`, where a direct answer is a text reply. Abstention runs without tools and is unaffected either way.
 
+## Amendment, 2026-11-27: a ceiling and streaming (points 9–10)
+
+On xllama 1.11 (n_ctx 8192 for lfm25-8b-a1b), one tool proposal of the `task` suite held the console for 436 s. The cause was the old `request_budget`, which gave a reasoning model the rest of n_ctx: 6084 tokens, of which it used 4439. Decode slows as the context fills, from ~13.7 tok/s at 2k to ~7.7 at 6k. The request was JSON, so nothing came back until the end. The client gave up at `timeout_s`, and the next requests got `503 busy` until the console finished.
+
+This adds two decisions to point 10:
+
+- **A ceiling for reasoning replies.** A reasoning model's reply, thinking included, gets at most `REASONING_REPLY_TOKENS` (1536, about two minutes on the console), or a larger `--max-tokens`. The request is never more than the room the prompt leaves. When xllama ships a per-request reasoning budget (#680, reported per model in `/v1/models` capabilities), the ceiling splits into thinking and answer through that field. Until then `max_tokens` is the only cap the contract guarantees.
+- **Only a count grounded in the server's refuses.** The estimate runs 1.2–2x high, so with it alone the request goes to the server, which counts exactly. A calibrated count needs a server whose `prompt_tokens` is the whole prompt: one that reports `cached_tokens` (Ollama with its cache reports only what it evaluated). `ContextBudgetError` says `param="tools"` when dropping the schemas could make room, so recovery tries fewer tools first.
+- **Every reply streams on xllama.** `complete()` sends `stream: true` when `/health` reports `tools_stream`. A stream carries keepalives every 5 s, also during a buffered tool proposal (#594). A failed SSE write aborts the decode: the xllama gates measured 9 s from disconnect to free slot. A JSON request is never aborted, so streaming is what lets a cancelled or timed-out turn give the console back.
+
 ## Consequences
 
 - **Order of the work:**

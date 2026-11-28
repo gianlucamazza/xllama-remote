@@ -950,7 +950,7 @@ class Service:
                 end = {
                     "type": "done",
                     "final": reply.text,
-                    "stopped": "done",
+                    "stopped": "truncated" if reply.finish_reason == "length" else "done",
                     "finish_reason": reply.finish_reason,
                     "model": reply.model,
                     "usage": reply.usage,

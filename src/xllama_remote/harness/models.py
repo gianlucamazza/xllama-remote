@@ -29,8 +29,9 @@ import httpx
 from xllama_remote.api import catalog
 from xllama_remote.api import config as cfgmod
 from xllama_remote.api.client import XllamaClient
-from xllama_remote.api.errors import ConfigError
+from xllama_remote.api.errors import ConfigError, ContextBudgetError
 from xllama_remote.api.sampling import Sampling
+from xllama_remote.harness.context import reply_reserve
 
 MODELS_DEV_URL = "https://models.dev/api.json"
 CACHE_TTL_S = 24 * 3600
@@ -63,6 +64,12 @@ DEFAULTS: dict[str, Any] = {
 XLLAMA_DEFAULT_N_CTX = catalog.DEFAULT_N_CTX
 # Reasoning models spend tokens thinking before the call or the answer.
 MIN_REASONING_TOKENS = 512
+# What one reply of a reasoning model may use at most, thinking included. The
+# console decodes lfm25-8b-a1b at ~14 tok/s at 2k context and ~8 at 6k, so this
+# is about two minutes; "the rest of n_ctx" was 6000 tokens and 7 minutes at
+# n_ctx 8192. A larger --max-tokens raises it. Server-side reasoning budgets
+# (xllama #680) will replace the guess when they ship.
+REASONING_REPLY_TOKENS = 1536
 # Left free when a reply may use the rest of n_ctx: the token estimate is approximate.
 BUDGET_MARGIN = 32
 
@@ -441,18 +448,39 @@ def reply_budget(requested: int, profile: ModelProfile | None) -> int:
     return requested
 
 
-def request_budget(max_tokens: int, *, reasoning: bool, n_ctx: int, prompt_tokens: int) -> int:
-    """``max_tokens`` to send once the prompt is fitted.
+def request_budget(
+    max_tokens: int,
+    *,
+    reasoning: bool,
+    n_ctx: int,
+    prompt_tokens: int,
+    exact: bool = False,
+    tools_tokens: int = 0,
+) -> int:
+    """``max_tokens`` to send for a prompt of ``prompt_tokens``.
 
-    A reasoning model may use everything the prompt leaves in ``n_ctx``: its
-    thinking comes out of the same budget as the answer, and a fixed cap cut
-    lfm25-8b-a1b off inside ``<think>`` on a long answer (656 prompt tokens,
-    512 generated, no answer; n_ctx 2048). The history was fitted around
-    ``max_tokens``, so the result is never smaller. Other models keep the
-    configured budget."""
-    if not reasoning:
-        return max_tokens
-    return max(max_tokens, n_ctx - prompt_tokens - BUDGET_MARGIN)
+    A reasoning model may use up to :data:`REASONING_REPLY_TOKENS` (or a
+    larger ``max_tokens``): its thinking comes out of the same budget as the
+    answer, and 512 cut lfm25-8b-a1b off inside ``<think>`` (656 prompt
+    tokens, n_ctx 2048). Others get ``max_tokens``. Either way never more than
+    the prompt leaves in ``n_ctx`` (less a ``BUDGET_MARGIN``).
+
+    When the prompt leaves less than the server's reserve for ``max_tokens``
+    (``reply_reserve``, the rule ``fit`` fits history to), the answer depends on
+    the count. An ``exact`` one (grounded in the server's own ``prompt_tokens``)
+    raises :class:`ContextBudgetError`, with ``param="tools"`` when dropping
+    the tool schemas (``tools_tokens``) could make room. An estimate cannot
+    refuse, since it runs 1.2–2x high: ``max_tokens`` is sent, and the server,
+    which counts exactly, accepts it or answers ``context_length_exceeded``."""
+    needed = reply_reserve(max_tokens)
+    room = n_ctx - prompt_tokens
+    if room < needed:
+        if not exact:
+            return max_tokens
+        param = "tools" if tools_tokens >= needed - room else "messages"
+        raise ContextBudgetError(prompt=prompt_tokens, n_ctx=n_ctx, needed=needed, param=param)
+    want = max(max_tokens, REASONING_REPLY_TOKENS) if reasoning else max_tokens
+    return min(want, room - BUDGET_MARGIN)
 
 
 def empty_reply_note(max_tokens: int, *, reasoning: bool) -> str:

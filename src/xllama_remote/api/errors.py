@@ -101,6 +101,31 @@ class ContextLengthError(ApiError):
     """HTTP 400 ``context_length_exceeded``; ``param`` is ``tools``, ``messages`` or None."""
 
 
+class ContextBudgetError(ContextLengthError):
+    """The prompt leaves less room than the reply needs, found before sending.
+
+    A ``ContextLengthError`` the client raises itself, so the same recovery
+    (fewer tools, then compaction) runs as for the server's own; when nothing
+    is left to drop, it reaches the user with how much is missing."""
+
+    def __init__(self, *, prompt: int, n_ctx: int, needed: int, param: str = "messages") -> None:
+        room = n_ctx - prompt
+        hint = (
+            "Offer fewer tools (-t read or -t none), use /compact,"
+            " or use a model with more context."
+            if param == "tools"
+            else "Use /compact or /clear, ask for less, or use a model with more context."
+        )
+        super().__init__(
+            f"The conversation needs ~{prompt} of the model's {n_ctx} tokens, leaving {room}"
+            f" for a reply that needs {needed}. {hint}",
+            status_code=None,
+            code="context_length_exceeded",
+            param=param,
+        )
+        self.prompt, self.n_ctx, self.needed = prompt, n_ctx, needed
+
+
 class StreamTruncatedError(XlrError):
     """The SSE stream ended without ``data: [DONE]``; ``partial`` holds what arrived."""
 

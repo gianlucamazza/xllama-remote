@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, TypeGuard
 
@@ -49,7 +49,8 @@ from xllama_remote.harness.tools import Tool, ToolContext, ToolError
 from xllama_remote.harness.web import Web
 
 Message = dict[str, Any]
-Stopped = Literal["done", "max_steps", "doom_loop", "error"]
+# "truncated": the last reply hit max_tokens before a call or a complete answer.
+Stopped = Literal["done", "truncated", "max_steps", "doom_loop", "error"]
 EventKind = Literal[
     "tool_call", "tool_result", "denied", "retry", "warning", "info", "reasoning", "final"
 ]
@@ -113,6 +114,10 @@ class StepTrace:
     usage: dict[str, int]
     tool_calls: int
     empty: bool
+    # The prompt size the reply budget was computed from: the server's count
+    # of the previous request plus an estimate of what was added, or the
+    # estimate alone (Agent._prompt_tokens). Compare with usage.prompt_tokens.
+    counted: int | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -121,6 +126,7 @@ class StepTrace:
             "usage": dict(self.usage),
             "tool_calls": self.tool_calls,
             "empty": self.empty,
+            "counted": self.counted,
         }
 
     @classmethod
@@ -132,12 +138,14 @@ class StepTrace:
         finish = raw.get("finish_reason")
         if not (_count(step) and _count(calls) and isinstance(usage, dict)):
             return None
+        counted = raw.get("counted")
         return cls(
             step,
             finish if isinstance(finish, str) else None,
             {k: v for k, v in usage.items() if isinstance(k, str) and _count(v)},
             calls,
             raw.get("empty") is True,
+            counted if _count(counted) else None,
         )
 
 
@@ -233,6 +241,9 @@ class Agent:
         self.max_tokens = reply_budget(max_tokens, profile)
         self.reasoning = bool(profile and profile.reasoning)
         self.last_budget = self.max_tokens  # max_tokens of the latest request
+        self.last_counted: int | None = None  # the prompt size that budget came from
+        self.last_sent: tuple[list[Message], list[dict[str, Any]]] = ([], [])
+        self._previous: tuple[list[Message], list[dict[str, Any]], int] | None = None
         self.n_ctx = n_ctx or (profile.n_ctx if profile else DEFAULT_N_CTX)
         self.on_event = on_event or (lambda _e: None)
         self.on_progress: ProgressCallback | None = None
@@ -261,11 +272,15 @@ class Agent:
     ) -> Completion:
         schemas = [t.schema() for t in tools]
         fitted = self._fitted(messages, tools, n_ctx)
+        self.last_counted, exact = self._prompt_tokens(fitted, schemas)
+        self.last_sent = (fitted, schemas)
         self.last_budget = request_budget(
             self.max_tokens,
             reasoning=self.reasoning,
             n_ctx=n_ctx,
-            prompt_tokens=estimate_tokens(fitted, schemas or None),
+            prompt_tokens=self.last_counted,
+            exact=exact,
+            tools_tokens=estimate_tokens([], schemas) if schemas else 0,
         )
         options: dict[str, Any] = {
             "model": self.model,
@@ -294,6 +309,25 @@ class Agent:
         check = self.cancel.check if self.cancel is not None else None
         return self.client.complete(fitted, on_progress=self.on_progress, check=check, **options)
 
+    def _prompt_tokens(
+        self, fitted: list[Message], schemas: list[dict[str, Any]]
+    ) -> tuple[int, bool]:
+        """The prompt size to budget the reply with, and whether it is exact
+        (grounded in the server's count) or an estimate.
+
+        Within a run, when this request starts with exactly the previous
+        request's messages and offers the same tools, the server's own count of
+        that request plus an estimate of what was added since (the reply and
+        the tool results): ``estimate_tokens`` alone runs ~1.25x high on the
+        console's models (ADR 0003, Evidence). Otherwise (first request, after
+        ``fit`` dropped or stubbed messages, a changed tool set) the estimate."""
+        prev = self._previous
+        if prev is not None:
+            sent, sent_schemas, counted = prev
+            if schemas == sent_schemas and fitted[: len(sent)] == sent:
+                return counted + estimate_tokens(fitted[len(sent) :]), True
+        return estimate_tokens(fitted, schemas or None), False
+
     def run(
         self, task: str, history: list[Message] | None = None, *, language: str | None = None
     ) -> AgentResult:
@@ -315,6 +349,8 @@ class Agent:
 
         usage: dict[str, int] = {}
         model = self.model
+        # (messages, schemas, server prompt_tokens) of the last request; per run only.
+        self._previous = None
 
         last_usage: dict[str, int] = {}
         finish: str | None = None
@@ -367,6 +403,13 @@ class Agent:
                 usage[name] = usage.get(name, 0) + value
             last_usage = dict(done.usage)
             finish = done.finish_reason
+            # Only a count that is the whole prompt can calibrate. In OpenAI's usage
+            # cached_tokens is part of prompt_tokens, so a server that reports it
+            # counts the whole prompt (xllama #595, llama.cpp, vLLM); one that
+            # does not may report only what it evaluated (Ollama with its cache).
+            reported = done.usage.get("prompt_tokens")
+            whole = "cached_tokens" in done.usage
+            self._previous = (*self.last_sent, reported) if reported and whole else None
             trace.append(
                 StepTrace(
                     step,
@@ -374,6 +417,7 @@ class Agent:
                     dict(done.usage),
                     len(done.tool_calls),
                     empty=not done.tool_calls and is_blank(done.content),
+                    counted=self.last_counted,
                 )
             )
             message = done.as_message()
@@ -385,17 +429,25 @@ class Agent:
             if done.reasoning and self.profile and self.profile.keep_reasoning:
                 # Some providers (DeepSeek with tools) require it back in history.
                 message["reasoning_content"] = done.reasoning
+            if done.finish_reason == "length" and done.tool_calls:
+                # Calls in a reply cut off at max_tokens may be partial: none runs.
+                message.pop("tool_calls", None)
+                message["content"] = message.get("content") or ""
+                done = replace(done, tool_calls=[])
             push(message)
             if not done.tool_calls:
                 final = strip_reasoning(done.content or "")
                 message["content"] = message.get("content") or ""  # never a null text turn
                 if done.finish_reason == "length":
+                    # Cut off before a call or a complete answer: not an answer.
                     self._emit(
                         "warning",
-                        "reply hit max_tokens and may be cut off"
+                        f"the reply was cut off at max_tokens ({self.last_budget})"
                         if final
                         else empty_reply_note(self.last_budget, reasoning=self.reasoning),
                     )
+                    self._emit("final", final)
+                    return result(final, step, "truncated")
                 self._emit("final", final)
                 return result(final, step, "done")
 
