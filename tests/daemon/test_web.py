@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
-"""#46/#47: the thin web client served by the daemon."""
+"""#46/#47/#71: the thin web client served by the daemon, and the API it uses."""
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -14,7 +15,10 @@ import pytest
 pytest.importorskip("starlette", reason="the [daemon] extra")
 from starlette.testclient import TestClient  # noqa: E402
 
+from xllama_remote.api import catalog  # noqa: E402
+from xllama_remote.api.wire import ModelInfo  # noqa: E402
 from xllama_remote.daemon import app as app_mod  # noqa: E402
+from xllama_remote.harness import model_choice  # noqa: E402
 
 PORT = 8434
 TOKEN = "t" * 43
@@ -101,14 +105,18 @@ def test_the_script_keeps_the_rules_of_the_page() -> None:
     assert "/approvals/" in js and '"Allow"' in js and '"Deny"' in js
     assert "allow: true" not in js  # never an allow without the user's tap
     assert "X-Xlr-Client" in js and "controller_attached" in js
+    # #71: changes go through the daemon; delete is confirmed in the page.
+    assert '"PATCH"' in js and '"DELETE"' in js and '"/v1/models"' in js
+    assert not re.search(r"\b(alert|confirm|prompt)\s*\(", js)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_script_behaves_under_a_fake_dom() -> None:
     """Session switches abort the old stream, reconnects resume after the last
     event, a failed open is never a blank page, 401 returns to the login,
-    approvals answer their own session only on a tap, CRLF frames parse, and
-    a duplicated tab gets its own client id (tests/daemon/web/run.js)."""
+    approvals answer their own session only on a tap, CRLF frames parse, a
+    duplicated tab gets its own client id, and the model picker, tool profile
+    and in-page delete confirmation follow the daemon (tests/daemon/web/run.js)."""
     here = Path(__file__).parent / "web"
     app = resources.files("xllama_remote.daemon").joinpath("static", "app.js")
     result = subprocess.run(
@@ -136,3 +144,151 @@ def test_favicon_is_answered_empty_not_401() -> None:
     reply = _client().get("/favicon.ico")
     assert reply.status_code == 204
     assert reply.headers["cross-origin-resource-policy"] == "same-origin"
+
+
+# -- #71: what the chat view's model picker, tool profile and delete rely on --
+
+
+def _models() -> list[ModelInfo]:
+    return [
+        ModelInfo(id="m", active=True),
+        ModelInfo(id="other"),
+        ModelInfo(id="emb", raw={"id": "emb", "capabilities": {"embedding": True}}),
+    ]
+
+
+def test_models_lists_the_chat_models_like_the_repl(tmp_path: Path) -> None:
+    from tests.daemon.test_sessions import Console, _setup
+
+    http, _, _, _ = _setup(tmp_path, Console(), models=_models())
+    reply = http.get("/v1/models")
+    assert reply.status_code == 200
+    assert reply.json() == {
+        "models": [  # chat models only, the active one first
+            {"id": "m", "display": None, "active": True, "on_backend": True},
+            {"id": "other", "display": None, "active": False, "on_backend": True},
+        ]
+    }
+    unauthorized = http.get("/v1/models", headers={"authorization": "Bearer nope"})
+    assert unauthorized.status_code == 401
+
+
+def test_models_on_xllama_also_shows_what_is_not_downloaded(tmp_path: Path) -> None:
+    from tests.daemon.test_sessions import Console, _setup
+
+    http, _, _, _ = _setup(tmp_path, Console(), models=_models(), backend_kind="xllama")
+    rows = http.get("/v1/models").json()["models"]
+    assert [r["id"] for r in rows[:2]] == ["m", "other"]
+    later = [r for r in rows if not r["on_backend"]]
+    assert later and all(catalog.is_chat(r["id"]) for r in later)
+    assert "emb" not in {r["id"] for r in rows}
+
+
+def test_models_is_empty_when_the_backend_lists_nothing(tmp_path: Path) -> None:
+    from tests.daemon.test_sessions import Console, _setup
+
+    http, _, _, _ = _setup(tmp_path, Console())  # no model_choices wired
+    assert http.get("/v1/models").json() == {"models": []}
+    http, _, _, _ = _setup(tmp_path, Console(), models=[])
+    assert http.get("/v1/models").json() == {"models": []}
+
+
+def test_a_refused_model_keeps_the_old_one_and_says_why(tmp_path: Path) -> None:
+    from tests.daemon.test_sessions import Console, _setup
+
+    http, _, store, _ = _setup(tmp_path, Console(), models=_models(), backend_kind="xllama")
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    url = f"/v1/sessions/{sid}"
+    switched = http.patch(url, json={"model": "other"})
+    assert switched.status_code == 200
+    body = switched.json()
+    assert body["model"] == "other" and body["switch"]["ok"] is True
+    assert body["switch"]["previous"] == "m"
+    assert store.load(sid).model == "other"
+    for refused, why in (("nope", "not on this console"), ("emb", "not a chat model")):
+        reply = http.patch(url, json={"model": refused})
+        assert reply.status_code == 200, reply.text
+        done = reply.json()
+        assert done["switch"]["ok"] is False and why in done["switch"]["error"]
+        assert "(model unchanged)" in done["switch"]["error"]
+        assert done["model"] == "other"
+    assert store.load(sid).model == "other"
+
+
+def test_a_tool_profile_needs_a_trusted_folder(tmp_path: Path) -> None:
+    from tests.daemon.test_sessions import Console, _setup
+
+    work, shared = tmp_path / "work", tmp_path / "shared"
+    work.mkdir()
+    shared.mkdir()
+    http, _, store, _ = _setup(tmp_path, Console(), trusted=lambda p: p == work.resolve())
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    url = f"/v1/sessions/{sid}"
+    no_folder = http.patch(url, json={"tools": "edit"})
+    assert no_folder.status_code == 400 and "cwd" in no_folder.json()["error"]["message"]
+    untrusted = http.patch(url, json={"tools": "edit", "cwd": str(shared)})
+    assert untrusted.status_code == 409
+    assert untrusted.json()["error"]["code"] == "untrusted_cwd"
+    assert f"xlr trust {shared.resolve()}" in untrusted.json()["error"]["message"]
+    assert store.load(sid).tools == "none" and store.load(sid).cwd is None
+    applied = http.patch(url, json={"tools": "edit", "cwd": str(work)})
+    assert applied.status_code == 200, applied.text
+    assert applied.json()["tools"] == "edit" and applied.json()["cwd"] == str(work.resolve())
+    assert store.load(sid).tools == "edit"
+
+
+def test_delete_is_the_controllers_and_removes_the_session(tmp_path: Path) -> None:
+    from tests.daemon.test_sessions import Console, _reply, _setup, _wait_idle
+
+    http, service, store, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    page = {"x-xlr-client": "web-0123456789abcdef"}
+    http.post(f"/v1/sessions/{sid}/messages", json={"content": "hi"}, headers=page)
+    _wait_idle(service, sid)  # the page keeps its lease for the reconnect grace
+    held = http.delete(f"/v1/sessions/{sid}", headers={"x-xlr-client": "other"})
+    assert held.status_code == 409 and held.json()["error"]["code"] == "controller_attached"
+    assert http.delete(f"/v1/sessions/{sid}", headers=page).status_code == 204
+    assert store.list() == []
+    gone = http.delete(f"/v1/sessions/{sid}", headers=page)
+    assert gone.status_code == 404 and gone.json()["error"]["code"] == "not_found"
+
+
+def test_a_model_list_that_cannot_be_read_is_an_error_not_an_empty_list(tmp_path: Path) -> None:
+    from tests.daemon.test_sessions import Console, _setup
+    from xllama_remote.api.errors import ApiUnreachableError
+
+    http, service, _, _ = _setup(tmp_path, Console(), models=_models())
+
+    def unreachable() -> list[model_choice.ModelChoice]:
+        raise ApiUnreachableError("The backend cannot be reached.")
+
+    service.model_choices = unreachable  # as `xlr daemon start` wires it: models() raises
+    reply = http.get("/v1/models")
+    assert reply.status_code == 502
+    assert reply.json()["error"] == {
+        "code": "backend_error",
+        "message": "The backend cannot be reached.",
+    }
+
+
+@pytest.mark.parametrize("tools", ["none", "read"])
+def test_done_names_the_sessions_model_beside_the_replys(tmp_path: Path, tools: str) -> None:
+    """``model`` is what the backend's reply named (a dated id, an alias);
+    ``session_model`` is the session's, which the page shows (chat and agent ends)."""
+    from tests.api.test_client_contract import _sse
+    from tests.daemon.test_sessions import Console, _events, _setup, _wait_idle
+
+    chunk = {
+        "object": "chat.completion.chunk",
+        "model": "m-2026-01-01",
+        "choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}],
+    }
+    console = Console(lambda _r: _sse(f"data: {json.dumps(chunk)}\n\n", "data: [DONE]\n\n"))
+    http, service, _, _ = _setup(tmp_path, console, models=_models())
+    body = {"tools": tools} if tools == "none" else {"tools": tools, "cwd": str(tmp_path)}
+    sid = http.post("/v1/sessions", json=body).json()["id"]
+    http.post(f"/v1/sessions/{sid}/messages", json={"content": "hi"})
+    done = _events(http, sid)[-1][1]
+    _wait_idle(service, sid)
+    assert done["type"] == "done"
+    assert done["session_model"] == "m" and done["model"] == "m-2026-01-01"

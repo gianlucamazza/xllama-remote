@@ -25,8 +25,10 @@ main { flex: 1; overflow: auto; padding: 1rem; max-width: 52rem; width: 100%; ma
 .error { color: var(--error); min-height: 1.2em; }
 .banner { background: var(--warn); padding: .6rem .8rem; border-radius: .5rem; }
 .row { display: flex; gap: .5rem; flex-wrap: wrap; }
-.row > input, .row > textarea { flex: 1 1 12rem; }
+.row > input, .row > textarea, .row > select { flex: 1 1 12rem; min-width: 0; }
 input, select, textarea, button { font: inherit; color: inherit; }
+select { max-width: 100%; }
+select option { background: var(--bg); color: var(--fg); }
 input, select, textarea { background: transparent; border: 1px solid var(--line);
                           border-radius: .5rem; padding: .55rem .7rem; }
 button { border: 0; border-radius: .5rem; padding: .55rem 1rem; background: var(--accent);
@@ -54,3 +56,11 @@ button:disabled { opacity: .5; cursor: default; }
 .composer { position: sticky; bottom: 0; background: var(--bg);
             padding: .5rem 0 calc(.5rem + env(safe-area-inset-bottom)); }
 #approvals { padding-bottom: .5rem; }
+#settings { border-bottom: 1px solid var(--line); padding-bottom: .6rem; margin-bottom: 1rem; }
+#settings summary { color: var(--accent); cursor: pointer; padding: .2rem 0; }
+.settings { display: flex; flex-direction: column; gap: .5rem; padding-top: .5rem; }
+.settings > label { color: var(--muted); font-size: .85rem; }
+.settings > .muted:empty, .settings > .error:empty { display: none; }
+.settings > button { align-self: flex-start; }
+.confirm { background: var(--warn); border-radius: .6rem; padding: .8rem; }
+.confirm p { margin: 0 0 .6rem; }

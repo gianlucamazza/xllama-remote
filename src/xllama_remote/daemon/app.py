@@ -187,7 +187,11 @@ async def _json_body(request: Request) -> dict[str, Any]:
 
 
 def _service_routes(service: Service) -> list[Route]:
-    """``/v1/sessions…``: list, create, read, delete, post a turn, its events, cancel."""
+    """``/v1/models`` and ``/v1/sessions…``: list, create, read, update, delete,
+    post a turn, its events, cancel."""
+
+    async def models(_request: Request) -> Response:
+        return JSONResponse(await asyncio.to_thread(service.models))
 
     async def sessions(request: Request) -> Response:
         if request.method == "GET":
@@ -326,6 +330,7 @@ def _service_routes(service: Service) -> list[Route]:
 
     sid = "/v1/sessions/{session_id}"
     return [
+        Route("/v1/models", models, methods=["GET"]),
         Route("/v1/sessions", sessions, methods=["GET", "POST"]),
         Route(sid, one, methods=["GET", "PATCH", "DELETE"]),
         Route(sid + "/state", state, methods=["GET"]),

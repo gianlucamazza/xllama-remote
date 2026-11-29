@@ -47,6 +47,30 @@
   </section>
 
   <section id="chat" hidden>
+    <details id="settings">
+      <summary>Model, tools, delete</summary>
+      <div class="settings">
+        <label for="model">Model</label>
+        <select id="model"></select>
+        <p id="model-note" class="muted"></p>
+        <form id="tools-form" class="row">
+          <select id="tools" aria-label="Tools"></select>
+          <input id="cwd" placeholder="folder on the PC (for tools)" aria-label="Folder on the PC"
+                 autocapitalize="off" autocorrect="off" spellcheck="false">
+          <button id="tools-apply" type="submit">Apply</button>
+        </form>
+        <button id="delete" type="button" class="deny">Delete session</button>
+        <div id="delete-confirm" class="confirm" role="alertdialog" aria-labelledby="delete-ask"
+             hidden>
+          <p id="delete-ask">Delete this session and its history? This cannot be undone.</p>
+          <div class="row">
+            <button id="delete-yes" type="button" class="deny">Delete</button>
+            <button id="delete-no" type="button">Keep</button>
+          </div>
+        </div>
+        <p id="settings-error" class="error" role="alert"></p>
+      </div>
+    </details>
     <p id="chat-banner" class="banner" role="status" hidden></p>
     <ol id="messages" aria-live="polite" aria-busy="false"></ol>
     <div id="approvals" aria-live="assertive"></div>

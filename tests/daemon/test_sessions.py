@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +19,10 @@ from starlette.testclient import TestClient  # noqa: E402
 from tests.api.test_client_contract import _chunk, _sse  # noqa: E402
 from tests.conftest import BASE_URL  # noqa: E402
 from xllama_remote.api.client import XllamaClient
+from xllama_remote.api.wire import ModelInfo
 from xllama_remote.daemon import app as app_mod  # noqa: E402
 from xllama_remote.daemon.service import Service  # noqa: E402
+from xllama_remote.harness import model_choice  # noqa: E402
 from xllama_remote.harness.agent import Agent  # noqa: E402
 from xllama_remote.harness.hooks import HookSpec  # noqa: E402
 from xllama_remote.harness.permissions import Permissions  # noqa: E402
@@ -60,9 +62,12 @@ def _setup(
     *,
     trusted: bool | Callable[[Path], bool] = True,
     on_open_runtime: Callable[[Session], None] | None = None,
+    models: Sequence[ModelInfo] | None = None,
     hooks: list[HookSpec] | None = None,
     backend_kind: str = "openai",
 ) -> tuple[TestClient, Service, SessionStore, list[list[str]]]:
+    """``models``: what the backend lists, wired as ``xlr daemon start`` does
+    (the runtimes' switch checks and ``GET /v1/models``); None lists nothing."""
     store = SessionStore(tmp_path / "sessions")
     client = XllamaClient(BASE_URL, transport=httpx.MockTransport(console))
     closed: list[str] = []
@@ -85,12 +90,22 @@ def _setup(
 
         state = ConversationState(model="m", tools=session.tools or "none", cwd=cwd)
         runtime = SessionRuntime(client, state, session=session, agent_factory=factory)
+        if models is not None:
+            runtime.list_models = lambda: list(models)
         runtime.backend_kind = backend_kind
         return runtime, lambda: closed.append(session.id)
 
     published: list[list[str]] = []
     check = trusted if callable(trusted) else (lambda _p: trusted)
-    service = Service(store, open_runtime, trusted=check, on_open=published.append)
+    service = Service(
+        store,
+        open_runtime,
+        trusted=check,
+        on_open=published.append,
+        model_choices=(
+            None if models is None else lambda: model_choice.choices(list(models), backend_kind)
+        ),
+    )
     client.compute_gate = service.gate.hold  # as `xlr daemon start` wires it
     asgi = app_mod.build(
         token=TOKEN,
