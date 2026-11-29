@@ -29,8 +29,8 @@ def _alive(pid: int) -> bool:
     try:
         with open(f"/proc/{pid}/stat") as f:
             return f.read().split(") ", 1)[1][0] != "Z"
-    except FileNotFoundError:
-        return False
+    except (FileNotFoundError, ProcessLookupError):
+        return False  # reaped between the two checks: reading /proc then gives ESRCH
 
 
 def _gone(pid: int, within: float = 3.0) -> bool:
