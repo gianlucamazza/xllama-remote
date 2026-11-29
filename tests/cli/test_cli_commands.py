@@ -784,3 +784,173 @@ def test_resume_preserves_workspace_and_explicit_preferences(
         "de",
         True,
     )
+
+
+# -- embed, train prefs, mcp ls, doctor ---------------------------------------
+
+EMBED_URL = f"{BASE_URL}/embeddings"
+HEALTHY = {"status": "ok", "service": "xllama"}
+
+
+def _embedding(n: int) -> dict[str, Any]:
+    data = [{"index": i, "embedding": [0.5, -0.25, 0.125, 1.0, 2.0]} for i in range(n)]
+    return {"object": "list", "model": "embed-bge-m3", "data": data}
+
+
+@respx.mock
+def test_embed_sends_inputs_and_prints_vectors(runner: CliRunner, configured_env: str) -> None:
+    route = respx.post(EMBED_URL).mock(
+        side_effect=lambda r: httpx.Response(
+            200, json=_embedding(len(json.loads(r.content)["input"]))
+        )
+    )
+    r = runner.invoke(app, ["embed", "-m", "embed-bge-m3", "--dimensions", "5", "a", "b"])
+    assert r.exit_code == 0, cli_output(r)
+    assert json.loads(route.calls.last.request.content) == {
+        "input": ["a", "b"],
+        "encoding_format": "float",
+        "model": "embed-bge-m3",
+        "dimensions": 5,
+    }
+    assert r.stdout.splitlines() == [
+        "[0] dim=5 [0.5000, -0.2500, 0.1250, 1.0000, …]",
+        "[1] dim=5 [0.5000, -0.2500, 0.1250, 1.0000, …]",
+    ]
+    # Stdin: one input per non-blank line; --json prints the body as is.
+    piped = runner.invoke(app, ["embed", "-m", "embed-bge-m3", "--json"], input="x\n\ny\n")
+    assert piped.exit_code == 0, cli_output(piped)
+    assert json.loads(route.calls.last.request.content)["input"] == ["x", "y"]
+    assert json.loads(piped.stdout) == _embedding(2)
+
+
+@respx.mock
+def test_embed_one_input_is_sent_as_a_string_and_errors_keep_their_exit_code(
+    runner: CliRunner, configured_env: str
+) -> None:
+    route = respx.post(EMBED_URL).mock(return_value=httpx.Response(200, json=_embedding(1)))
+    r = runner.invoke(app, ["embed", "solo"])
+    assert r.exit_code == 0, cli_output(r)
+    body = json.loads(route.calls.last.request.content)
+    assert body["input"] == "solo" and body["model"] == "lfm25-350m"  # XLR_MODEL
+    assert "dimensions" not in body
+    route.mock(side_effect=httpx.ConnectError("refused"))
+    assert runner.invoke(app, ["embed", "solo"]).exit_code == 3  # unreachable
+
+
+@respx.mock
+def test_train_prefs_json_correction_and_capability_check(
+    runner: CliRunner, configured_env: str
+) -> None:
+    health = respx.get(f"{ORIGIN}/health").mock(return_value=httpx.Response(200, json=HEALTHY))
+    saved = {"ok": True, "label": "correction", "path": "prefs.jsonl"}
+    route = respx.post(f"{BASE_URL}/preferences").mock(return_value=httpx.Response(200, json=saved))
+    args = ["train", "prefs", "correction", "--user", "2+2?", "--assistant", "5"]
+    r = runner.invoke(app, [*args, "--preferred", "4", "--json"])
+    assert r.exit_code == 0, cli_output(r)
+    assert json.loads(r.stdout) == saved
+    assert json.loads(route.calls.last.request.content) == {
+        "label": "correction",
+        "messages": [{"role": "user", "content": "2+2?"}, {"role": "assistant", "content": "5"}],
+        "preferred_assistant": "4",
+    }
+    # A console that reports its capabilities without preferences is refused
+    # before anything is sent (usage error, like any unsupported feature).
+    health.mock(
+        return_value=httpx.Response(200, json={**HEALTHY, "capabilities": {"preferences": False}})
+    )
+    refused = runner.invoke(app, args)
+    assert refused.exit_code == 2
+    assert "'prefs' capability" in cli_output(refused)
+    assert route.call_count == 1
+
+
+def test_mcp_ls_without_servers(runner: CliRunner, isolated_config: Path) -> None:
+    empty = runner.invoke(app, ["mcp", "ls"])
+    assert empty.exit_code == 0, cli_output(empty)
+    assert "No MCP servers configured" in empty.stdout
+    assert json.loads(runner.invoke(app, ["mcp", "ls", "--json"]).stdout) == []
+    isolated_config.write_text('[mcp.servers.x]\ncommand = "not a list"\n')
+    bad = runner.invoke(app, ["mcp", "ls"])
+    assert bad.exit_code == 2 and "list of strings" in cli_output(bad)
+
+
+class _Socket:
+    def __enter__(self) -> _Socket:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        pass
+
+
+@respx.mock
+def test_doctor_command_healthy_console(
+    runner: CliRunner, configured_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[tuple[str, int]] = []
+
+    def connect(address: tuple[str, int], timeout: float) -> _Socket:
+        opened.append(address)
+        return _Socket()
+
+    monkeypatch.setattr("xllama_remote.ui.doctor.socket.create_connection", connect)
+    respx.get(f"{ORIGIN}/health").mock(return_value=httpx.Response(200, json=HEALTHY))
+    respx.get(f"{BASE_URL}/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m", "active": True}]})
+    )
+    chat = respx.post(CHAT_URL).mock(return_value=httpx.Response(200, json=_completion(".")))
+    r = runner.invoke(app, ["doctor", "--json"])
+    assert r.exit_code == 0, cli_output(r)
+    checks = json.loads(r.stdout)
+    names = [c["name"] for c in checks]
+    assert names == ["config", "sandbox", "web", "tcp", "health", "models", "chat"]
+    assert all(c["ok"] for c in checks) and opened == [("xbox.invalid", 11434)]
+    assert checks[0]["detail"] == f"{BASE_URL} (from env)"
+    assert checks[-1]["detail"].startswith("lfm25-350m: 1 token in ")
+    sent = json.loads(chat.calls.last.request.content)
+    assert sent["model"] == "lfm25-350m" and sent["max_tokens"] == 1
+    text = runner.invoke(app, ["doctor"])
+    assert text.exit_code == 0, cli_output(text)
+    assert [line.split()[:2] for line in text.stdout.splitlines()] == [
+        ["ok", name] for name in names
+    ]
+
+
+@respx.mock(assert_all_called=False)
+def test_doctor_command_unreachable_console_stops_at_tcp(
+    runner: CliRunner, configured_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(address: tuple[str, int], timeout: float) -> _Socket:
+        raise ConnectionRefusedError("Connection refused")
+
+    monkeypatch.setattr("xllama_remote.ui.doctor.socket.create_connection", refuse)
+    health = respx.get(f"{ORIGIN}/health").mock(return_value=httpx.Response(200, json=HEALTHY))
+    r = runner.invoke(app, ["doctor", "--json"])
+    # README: 1 = `doctor` failed (not 3: doctor reports, it does not raise).
+    assert r.exit_code == 1, cli_output(r)
+    checks = json.loads(r.stdout)
+    assert [c["name"] for c in checks] == ["config", "sandbox", "web", "tcp"]
+    assert not checks[-1]["ok"] and "Connection refused" in checks[-1]["detail"]
+    assert not health.called
+    text = runner.invoke(app, ["doctor"])
+    assert text.exit_code == 1
+    assert "FAIL tcp" in text.stdout and "hint: Is xllama in the foreground" in text.stdout
+
+
+@respx.mock
+def test_doctor_command_reports_a_failing_layer(
+    runner: CliRunner, configured_env: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "xllama_remote.ui.doctor.socket.create_connection", lambda a, timeout: _Socket()
+    )
+    respx.get(f"{ORIGIN}/health").mock(return_value=httpx.Response(200, json=HEALTHY))
+    respx.get(f"{BASE_URL}/models").mock(return_value=httpx.Response(200, json={"data": []}))
+    r = runner.invoke(app, ["doctor", "--json"])
+    assert r.exit_code == 1, cli_output(r)
+    last = json.loads(r.stdout)[-1]
+    assert last == {
+        "name": "models",
+        "ok": False,
+        "detail": "no servable models",
+        "hint": "Download one: xlr model pull lfm25-350m",
+    }

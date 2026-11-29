@@ -17,7 +17,7 @@ from xllama_remote.harness import models
 from xllama_remote.harness.agent import Agent, AgentEvent, Protocol
 from xllama_remote.harness.context import plain_messages
 from xllama_remote.harness.permissions import Permissions
-from xllama_remote.harness.tools import get_tools
+from xllama_remote.harness.tools import Tool, ToolError, get_tools
 from xllama_remote.harness.tools.control import NAMES, TOOLS
 
 CHAT_URL = f"{BASE_URL}/chat/completions"
@@ -248,6 +248,31 @@ def test_control_schemas_are_strict() -> None:
         (name,) = params["properties"]
         assert params["required"] == [name] and params["additionalProperties"] is False
         assert params["properties"][name] == {**params["properties"][name], "minLength": 1}
+
+
+def test_control_arguments_must_not_be_empty() -> None:
+    """Tool.validate enforces minLength for servers that ignore the schema."""
+    for tool in TOOLS:
+        (name,) = tool.parameters["properties"]
+        with pytest.raises(ToolError, match=f"argument '{name}' must be at least 1 characters"):
+            tool.validate({name: ""})
+        assert tool.validate({name: "x"}) == {name: "x"}
+
+
+def test_min_length_applies_to_strings_only() -> None:
+    tool = Tool(
+        name="t",
+        description="",
+        parameters={
+            "type": "object",
+            "properties": {"s": {"type": "string", "minLength": 3}, "n": {"minLength": 3}},
+        },
+        risk="read",
+        run=lambda _a, _c: "",
+    )
+    with pytest.raises(ToolError, match="at least 3 characters"):
+        tool.validate({"s": "ab"})
+    assert tool.validate({"s": "abc", "n": 1}) == {"s": "abc", "n": 1}
 
 
 # -- which models enforce "required" (point 3) -------------------------------
