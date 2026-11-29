@@ -302,6 +302,49 @@ class TurnLimits:
         return {k: v for k, v in values.items() if v is not None}
 
 
+@dataclass
+class _Run:
+    """What one :meth:`Agent.run` carries from step to step."""
+
+    messages: list[Message]
+    tools: list[Tool]  # the profile's tools still offered (context recovery drops some)
+    controls: list[Tool]
+    n_ctx: int
+    model: str | None
+    added: list[Message] = field(default_factory=list)
+    usage: dict[str, int] = field(default_factory=dict)
+    last_usage: dict[str, int] = field(default_factory=dict)
+    finish: str | None = None
+    trace: list[StepTrace] = field(default_factory=list)
+    acted: bool = False  # the task has made a call other than a control call
+    last_key: tuple[str, str] | None = None
+    repeats: int = 0
+    repairs: int = 0
+    ctx_retries: int = 0
+
+    def push(self, message: Message) -> None:
+        self.messages.append(message)
+        self.added.append(message)
+
+    def result(self, final: str, step: int, stopped: Stopped) -> AgentResult:
+        # A control call that did not end the run (malformed, or beside
+        # others) is sent back within it, but never saved (point 4).
+        saved = without_controls(self.added) if self.controls else self.added
+        full = [*self.messages[: len(self.messages) - len(self.added)], *saved]
+        return AgentResult(
+            final,
+            step,
+            stopped,
+            full,
+            saved,
+            self.usage,
+            self.model,
+            self.last_usage,
+            self.finish,
+            self.trace,
+        )
+
+
 class Agent:
     def __init__(
         self,
@@ -506,115 +549,41 @@ class Agent:
         persist), so a failure mid-run leaves the caller's history intact."""
         messages, block = self._opening(history, language)
         base = messages[1:]
-        added: list[Message] = []
-
-        def push(message: Message) -> None:
-            messages.append(message)
-            added.append(message)
-
-        usage: dict[str, int] = {}
-        model = self.model
+        tools = list(self.tools)
+        run = _Run(messages, tools, self._controls(tools), self.n_ctx, self.model)
         # (messages, schemas, server prompt_tokens) of the last request; per run only.
         self._previous = None
-
-        last_usage: dict[str, int] = {}
-        finish: str | None = None
-        trace: list[StepTrace] = []
-
-        def result(final: str, step: int, stopped: Stopped) -> AgentResult:
-            # A control call that did not end the run (malformed, or beside
-            # others) is sent back within it, but never saved (point 4).
-            saved = without_controls(added) if controls else added
-            full = [*messages[: len(messages) - len(added)], *saved]
-            return AgentResult(
-                final, step, stopped, full, saved, usage, model, last_usage, finish, trace
-            )
 
         if self.web is not None:
             self.web.begin(task, base)
         for message in block:
-            push(message)
-        push({"role": "user", "content": task})
-        tools = list(self.tools)
-        controls = self._controls(tools)
-        acted = False  # the task has made a call other than a control call
-        n_ctx = self.n_ctx
-        last_key: tuple[str, str] | None = None
-        repeats = 0
-        repairs = 0
-        ctx_retries = 0
+            run.push(message)
+        run.push({"role": "user", "content": task})
+        controls = run.controls
         step = 0
         while step < self.max_steps:
             step += 1
             if self.cancel is not None:
                 self.cancel.check()
-            choice = self._choice(controls, acted)
+            choice = self._choice(controls, run.acted)
             required = choice == "required"
             try:
-                done = self._turn(messages, [*tools, *controls], n_ctx, tool_choice=choice)
+                done = self._turn(messages, [*run.tools, *controls], run.n_ctx, tool_choice=choice)
             except ContextLengthError as exc:
-                ctx_retries += 1
-                if exc.param == "tools" and len(tools) > 1 and ctx_retries <= 3:
-                    dropped = tools.pop()
-                    self._emit(
-                        "retry", f"context full: offering fewer tools (dropped {dropped.name})"
-                    )
-                else:
-                    smaller = int(n_ctx * 0.7)
-                    offered = [*tools, *controls]
-                    now = self._fitted(messages, offered, n_ctx)
-                    # Retry only if a tighter budget actually drops something;
-                    # the current exchange is protected and cannot shrink.
-                    if ctx_retries > 3 or self._fitted(messages, offered, smaller) == now:
-                        raise
-                    n_ctx = smaller
-                    self._emit("retry", f"context full: compacting history to ~{n_ctx} tokens")
+                if not self._retry_context(run, exc):
+                    raise
                 step -= 1
                 continue
 
-            model = done.model or model
-            for name, value in done.usage.items():
-                usage[name] = usage.get(name, 0) + value
-            last_usage = dict(done.usage)
-            finish = done.finish_reason
-            # Only a count that is the whole prompt can calibrate. In OpenAI's usage
-            # cached_tokens is part of prompt_tokens, so a server that reports it
-            # counts the whole prompt (xllama #595, llama.cpp, vLLM); one that
-            # does not may report only what it evaluated (Ollama with its cache).
-            reported = done.usage.get("prompt_tokens")
-            whole = "cached_tokens" in done.usage
-            self._previous = (*self.last_sent, reported) if reported and whole else None
-            trace.append(
-                StepTrace(
-                    step,
-                    done.finish_reason,
-                    dict(done.usage),
-                    len(done.tool_calls),
-                    empty=not done.tool_calls and is_blank(done.content),
-                    counted=self.last_counted,
-                )
-            )
-            message = done.as_message()
-            if isinstance(message.get("content"), str) and not done.reasoning:
-                # Fallback for servers that do not separate reasoning yet.
-                message["content"] = strip_reasoning(message["content"]) or None
-            if done.reasoning and self.on_delta is None:
-                self._emit("reasoning", done.reasoning)
-            if done.reasoning and self.profile and self.profile.keep_reasoning:
-                # Some providers (DeepSeek with tools) require it back in history.
-                message["reasoning_content"] = done.reasoning
-            if done.finish_reason == "length" and done.tool_calls:
-                # Calls in a reply cut off at max_tokens may be partial: none runs.
-                message.pop("tool_calls", None)
-                message["content"] = message.get("content") or ""
-                done = replace(done, tool_calls=[])
+            self._record(run, done, step)
+            message, done = self._reply(done)
             ending = self._control_end(done.tool_calls) if controls else None
             if ending is not None:
                 kind, text = ending
                 # Stored as plain text, never as the control call (point 4).
-                push({"role": "assistant", "content": text})
+                run.push({"role": "assistant", "content": text})
                 self._emit("final", text)
-                return result(text, step, "done" if kind == control.FINISH else "asked")
+                return run.result(text, step, "done" if kind == control.FINISH else "asked")
             if not done.tool_calls and done.finish_reason != "length" and required:
                 # The server's parser let text through where a call was due. It
                 # is shown labelled and never saved: it is not an answer.
@@ -624,8 +593,8 @@ class Agent:
                     f"invalid reply: text where a tool call was required: {text or '(empty)'}",
                 )
                 self._emit("final", "")
-                return result("", step, "invalid_reply")
-            push(message)
+                return run.result("", step, "invalid_reply")
+            run.push(message)
             if not done.tool_calls:
                 final = strip_reasoning(done.content or "")
                 message["content"] = message.get("content") or ""  # never a null text turn
@@ -638,50 +607,124 @@ class Agent:
                         else empty_reply_note(self.last_budget, reasoning=self.reasoning),
                     )
                     self._emit("final", final)
-                    return result(final, step, "truncated")
+                    return run.result(final, step, "truncated")
                 self._emit("final", final)
-                return result(final, step, "done")
+                return run.result(final, step, "done")
 
-            malformed = False
-            for i, call in enumerate(done.tool_calls):
-                is_control = bool(controls) and call.name in control.NAMES
-                if not is_control:  # a bad control call is a malformed one (MAX_REPAIRS)
-                    key = (call.name, call.arguments)
-                    repeats = repeats + 1 if key == last_key else 1
-                    last_key = key
-                if not is_control and repeats >= DOOM_REPEATS:
-                    # Answer every pending call so the transcript stays valid.
-                    for pending in done.tool_calls[i:]:
-                        push(
-                            {
-                                "role": "tool",
-                                "tool_call_id": pending.id,
-                                "content": "skipped: repeated identical call",
-                            }
-                        )
-                    msg = f"stopped: the model repeated {call.name} with the same arguments"
-                    self._emit("warning", msg)
-                    return result(msg, step, "doom_loop")
-                if self.cancel is not None:
-                    self.cancel.check()  # nothing of the turn is kept, so stop before acting
-                if is_control:
-                    # Beside other calls, or with bad arguments: a malformed call.
-                    content, ok = self._control_error(call, len(done.tool_calls)), False
-                else:
-                    acted = True
-                    content, ok = self._execute(call, tools)
-                malformed = malformed or not ok
-                push({"role": "tool", "tool_call_id": call.id, "content": content})
-            if malformed:
-                repairs += 1
-                if repairs > MAX_REPAIRS:
-                    msg = "stopped: the model kept producing invalid tool calls"
-                    self._emit("warning", msg)
-                    return result(msg, step, "error")
+            stopped = self._run_calls(run, done.tool_calls, step)
+            if stopped is not None:
+                return stopped
 
         msg = f"stopped after {self.max_steps} steps without a final answer"
         self._emit("warning", msg)
-        return result(msg, step, "max_steps")
+        return run.result(msg, step, "max_steps")
+
+    def _retry_context(self, run: _Run, exc: ContextLengthError) -> bool:
+        """Make the next request smaller after ``context_length_exceeded``:
+        fewer tools for ``param=tools``, else a tighter history budget. False
+        when nothing is left to try (the caller re-raises ``exc``)."""
+        run.ctx_retries += 1
+        if exc.param == "tools" and len(run.tools) > 1 and run.ctx_retries <= 3:
+            dropped = run.tools.pop()
+            self._emit("retry", f"context full: offering fewer tools (dropped {dropped.name})")
+            return True
+        smaller = int(run.n_ctx * 0.7)
+        offered = [*run.tools, *run.controls]
+        now = self._fitted(run.messages, offered, run.n_ctx)
+        # Retry only if a tighter budget actually drops something;
+        # the current exchange is protected and cannot shrink.
+        if run.ctx_retries > 3 or self._fitted(run.messages, offered, smaller) == now:
+            return False
+        run.n_ctx = smaller
+        self._emit("retry", f"context full: compacting history to ~{run.n_ctx} tokens")
+        return True
+
+    def _record(self, run: _Run, done: Completion, step: int) -> None:
+        """Account one completed request: model, usage, the server's prompt
+        count for the next budget, and its trace entry."""
+        run.model = done.model or run.model
+        for name, value in done.usage.items():
+            run.usage[name] = run.usage.get(name, 0) + value
+        run.last_usage = dict(done.usage)
+        run.finish = done.finish_reason
+        # Only a count that is the whole prompt can calibrate. In OpenAI's usage
+        # cached_tokens is part of prompt_tokens, so a server that reports it
+        # counts the whole prompt (xllama #595, llama.cpp, vLLM); one that
+        # does not may report only what it evaluated (Ollama with its cache).
+        reported = done.usage.get("prompt_tokens")
+        whole = "cached_tokens" in done.usage
+        self._previous = (*self.last_sent, reported) if reported and whole else None
+        run.trace.append(
+            StepTrace(
+                step,
+                done.finish_reason,
+                dict(done.usage),
+                len(done.tool_calls),
+                empty=not done.tool_calls and is_blank(done.content),
+                counted=self.last_counted,
+            )
+        )
+
+    def _reply(self, done: Completion) -> tuple[Message, Completion]:
+        """The assistant message to keep for a reply, and the reply itself
+        without its calls when it was cut off at max_tokens."""
+        message = done.as_message()
+        if isinstance(message.get("content"), str) and not done.reasoning:
+            # Fallback for servers that do not separate reasoning yet.
+            message["content"] = strip_reasoning(message["content"]) or None
+        if done.reasoning and self.on_delta is None:
+            self._emit("reasoning", done.reasoning)
+        if done.reasoning and self.profile and self.profile.keep_reasoning:
+            # Some providers (DeepSeek with tools) require it back in history.
+            message["reasoning_content"] = done.reasoning
+        if done.finish_reason == "length" and done.tool_calls:
+            # Calls in a reply cut off at max_tokens may be partial: none runs.
+            message.pop("tool_calls", None)
+            message["content"] = message.get("content") or ""
+            done = replace(done, tool_calls=[])
+        return message, done
+
+    def _run_calls(self, run: _Run, calls: list[ToolCall], step: int) -> AgentResult | None:
+        """Answer every call of one reply with a ``tool`` message, in order.
+        The run's result when a guard stops it (a doom loop, too many repairs),
+        else None for the next step."""
+        malformed = False
+        for i, call in enumerate(calls):
+            is_control = bool(run.controls) and call.name in control.NAMES
+            if not is_control:  # a bad control call is a malformed one (MAX_REPAIRS)
+                key = (call.name, call.arguments)
+                run.repeats = run.repeats + 1 if key == run.last_key else 1
+                run.last_key = key
+            if not is_control and run.repeats >= DOOM_REPEATS:
+                # Answer every pending call so the transcript stays valid.
+                for pending in calls[i:]:
+                    run.push(
+                        {
+                            "role": "tool",
+                            "tool_call_id": pending.id,
+                            "content": "skipped: repeated identical call",
+                        }
+                    )
+                msg = f"stopped: the model repeated {call.name} with the same arguments"
+                self._emit("warning", msg)
+                return run.result(msg, step, "doom_loop")
+            if self.cancel is not None:
+                self.cancel.check()  # nothing of the turn is kept, so stop before acting
+            if is_control:
+                # Beside other calls, or with bad arguments: a malformed call.
+                content, ok = self._control_error(call, len(calls)), False
+            else:
+                run.acted = True
+                content, ok = self._execute(call, run.tools)
+            malformed = malformed or not ok
+            run.push({"role": "tool", "tool_call_id": call.id, "content": content})
+        if malformed:
+            run.repairs += 1
+            if run.repairs > MAX_REPAIRS:
+                msg = "stopped: the model kept producing invalid tool calls"
+                self._emit("warning", msg)
+                return run.result(msg, step, "error")
+        return None
 
     @staticmethod
     def _control_end(calls: list[ToolCall]) -> tuple[control.Control, str] | None:

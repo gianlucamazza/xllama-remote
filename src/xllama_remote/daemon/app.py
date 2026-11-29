@@ -186,6 +186,61 @@ async def _json_body(request: Request) -> dict[str, Any]:
     return data
 
 
+def _frame(event: dict[str, Any]) -> str:
+    """One turn event as an SSE frame, its ``id`` the frame's id."""
+    body = {k: v for k, v in event.items() if k != "id"}
+    data = json.dumps(body, ensure_ascii=False)
+    return f"id: {event['id']}\nevent: {event['type']}\ndata: {data}\n\n"
+
+
+async def _events(service: Service, request: Request) -> Response:
+    """``GET /v1/sessions/{id}/events``: the turn's events as SSE after
+    ``Last-Event-ID``, holding the session's lease while the stream is open."""
+    session_id = request.path_params["session_id"]
+    turn_log = await asyncio.to_thread(service.log_of, session_id)
+    client = _client(request)
+    if turn_log is None:
+        await asyncio.to_thread(service.check_controller, session_id, client)
+    else:  # the lease is taken here, so a loser gets 409, not an empty 200
+        await asyncio.to_thread(service.attach, session_id, client)
+    released = False
+
+    def release() -> None:
+        nonlocal released
+        if turn_log is not None and not released:
+            released = True
+            service.detach(session_id, client)
+
+    async def stream() -> AsyncIterator[str]:
+        if turn_log is None:
+            return
+        index = turn_log.start_after(request.headers.get("last-event-id"))
+        turn_log.attach()  # a reader: a pending approval can still be answered
+        try:
+            pending = turn_log.pending_before(index)
+            if pending is not None:
+                yield _frame(pending)  # a reconnect must see the open question again
+            while True:
+                fresh, done = await turn_log.next(index, KEEPALIVE_S)
+                for event in fresh:
+                    yield _frame(event)
+                index += len(fresh)
+                if (done and not fresh) or service.closing:
+                    return
+                if not fresh:
+                    yield ": keepalive\n\n"  # also tells a dead client from a quiet turn
+        finally:
+            turn_log.detach()
+            release()
+
+    return _ReleasingResponse(
+        stream(),
+        release,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 def _service_routes(service: Service) -> list[Route]:
     """``/v1/models`` and ``/v1/sessions…``: list, create, read, update, delete,
     post a turn, its events, cancel."""
@@ -279,54 +334,7 @@ def _service_routes(service: Service) -> list[Route]:
         return Response(status_code=204)
 
     async def events(request: Request) -> Response:
-        session_id = request.path_params["session_id"]
-        turn_log = await asyncio.to_thread(service.log_of, session_id)
-        client = _client(request)
-        if turn_log is None:
-            await asyncio.to_thread(service.check_controller, session_id, client)
-        else:  # the lease is taken here, so a loser gets 409, not an empty 200
-            await asyncio.to_thread(service.attach, session_id, client)
-        released = False
-
-        def release() -> None:
-            nonlocal released
-            if turn_log is not None and not released:
-                released = True
-                service.detach(session_id, client)
-
-        def frame(event: dict[str, Any]) -> str:
-            body = {k: v for k, v in event.items() if k != "id"}
-            data = json.dumps(body, ensure_ascii=False)
-            return f"id: {event['id']}\nevent: {event['type']}\ndata: {data}\n\n"
-
-        async def stream() -> AsyncIterator[str]:
-            if turn_log is None:
-                return
-            index = turn_log.start_after(request.headers.get("last-event-id"))
-            turn_log.attach()  # a reader: a pending approval can still be answered
-            try:
-                pending = turn_log.pending_before(index)
-                if pending is not None:
-                    yield frame(pending)  # a reconnect must see the open question again
-                while True:
-                    fresh, done = await turn_log.next(index, KEEPALIVE_S)
-                    for event in fresh:
-                        yield frame(event)
-                    index += len(fresh)
-                    if (done and not fresh) or service.closing:
-                        return
-                    if not fresh:
-                        yield ": keepalive\n\n"  # also tells a dead client from a quiet turn
-            finally:
-                turn_log.detach()
-                release()
-
-        return _ReleasingResponse(
-            stream(),
-            release,
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
+        return await _events(service, request)
 
     sid = "/v1/sessions/{session_id}"
     return [
