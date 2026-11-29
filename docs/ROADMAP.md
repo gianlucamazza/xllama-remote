@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.3.1 (released 2026-11-29)
+
+Fixes only (CHANGELOG `[0.3.1]`): bounded file reads (#98), no orphaned shell or hook processes and a prompt cancel (#100), daemon leases, event loop and memory (#102, #107), `/health` read again after a failure (#103), the web client's `max_tokens` note (#104), fullscreen error reports (#108); CI now runs the sandbox and web-client tests (#106).
+
 ## v0.3.0 (released 2026-11-29)
 
 - **Multi-step tasks, measured** ([ADR 0003](adr/0003-agent-turn-protocol-and-context-budget.md), accepted):
