@@ -2,7 +2,7 @@
 
 Command-line client and agent harness for [xllama](https://github.com/gianlucamazza/xllama) (local LLM inference on Xbox Series X|S) and any OpenAI-compatible server. Use the console from a laptop, phone or script on a trusted network: generation stays on the backend, and when the model proposes tool calls, `xlr` runs them on your PC only with your permission. It follows the xllama LAN API contract and stays safe by default: no baked-in console address, and no fake authentication (the API has none). Why it exists: [`docs/MISSION.md`](docs/MISSION.md).
 
-**Status:** private, early (v0.2.0, 2026-11-27). Every LAN API endpoint has a command, plus sessions, a REPL and an agent harness; CI runs against a mocked API and, end to end, against a fake xllama (`tests/fakes`, `tests/e2e`); `tests/live` against a real console. The CLI is named `xlr` on purpose: `xllama-cli` is the host-inference binary in the xllama repo.
+**Status:** private, early (v0.3.0, 2026-11-29). Every LAN API endpoint has a command, plus sessions, a REPL and an agent harness; CI runs against a mocked API and, end to end, against a fake xllama (`tests/fakes`, `tests/e2e`); `tests/live` against a real console. The CLI is named `xlr` on purpose: `xllama-cli` is the host-inference binary in the xllama repo.
 
 Independent project, not affiliated with or endorsed by Microsoft. Maintained by Gianluca Mazza, Independent AI consultant. **License: MIT** ([`LICENSE`](LICENSE)).
 
@@ -66,7 +66,7 @@ xlr model eval                   # how well the active model uses tools
 | `xlr discover [--subnet CIDR] [--port] [--save]` | Find consoles on this network (`/health` on port 11434; private ranges ≤1024 addresses, by default this network or the /24 around you if it is larger; opt-in) |
 | `xlr trust [PATH]` | Allow tools in a folder (and its subfolders) without asking |
 | `xlr mcp ls` | Configured MCP servers and their tools |
-| `xlr daemon start\|status\|token [--rotate]` | Local runtime daemon (install with `[daemon]`): HTTP on 127.0.0.1 (`[daemon] port`, default 8434; `--host <LAN address> --allow-lan` for a phone on a trusted LAN), every request needs the bearer token kept in a `0600` file. It runs sessions and turns over HTTP+SSE, asks tool approvals of the attached client, and serves one console request at a time ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#local-daemon)). Open `http://127.0.0.1:8434/` (or the LAN address with `--allow-lan`) for the web client: paste the token once, pick or start a session, chat and allow or deny tool calls from a phone |
+| `xlr daemon start\|status\|token [--rotate]` | Local runtime daemon (install with `[daemon]`): HTTP on 127.0.0.1 (`[daemon] port`, default 8434; `--host <LAN address> --allow-lan` for a phone on a trusted LAN), every request needs the bearer token kept in a `0600` file. It runs sessions and turns over HTTP+SSE, asks tool approvals of the attached client, and serves one console request at a time ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#local-daemon)). Open `http://127.0.0.1:8434/` (or the LAN address with `--allow-lan`) for the web client: paste the token once, pick or start a session, chat, switch the model or tool profile, delete a session, and allow or deny tool calls from a phone |
 | `xlr attach [ID]` | The REPL on a session of the running daemon (default: the latest). With a daemon running, `xlr`, `xlr sessions resume` and `xlr run` with tools attach to it by themselves; `--no-daemon` keeps them in this process |
 
 ### Interactive REPL
@@ -222,6 +222,7 @@ max_bytes = 2000000                        # largest page read
 [daemon]                                # xlr daemon start (optional [daemon] extra)
 # port = 8434
 # approval_timeout_s = 300              # an unanswered tool approval is denied after this
+# idle_close_s = 1800                   # close a session unused this long (stops its MCP servers); 0 never, else ≥ 60
 # allowed_hosts = ["pc.local"]          # names clients use with --allow-lan (needed for 0.0.0.0)
 ```
 

@@ -1,20 +1,33 @@
 // SPDX-License-Identifier: MIT
-// Behaviour checks of the web client (#46/#47), run by tests/daemon/test_web.py.
+// Behaviour checks of the web client (#46/#47/#71), run by tests/daemon/test_web.py.
 "use strict";
 const assert = require("assert");
 const { makeEnv, json, sse, frame, tick } = require("./harness.js");
 const APP = process.argv[2];
 const TOKEN = "t".repeat(43);
 
-function session(id, running = false) {
-  return json(200, { id, title: id, tools: "none", cwd: null, messages: [],
-                     turn: running ? { number: 1, running: true } : null });
+function session(id, running = false, extra = {}) {
+  return json(200, { id, title: id, model: "m", tools: "none", cwd: null, messages: [],
+                     turn: running ? { number: 1, running: true } : null, ...extra });
 }
+
+const MODELS = [
+  { id: "m", display: null, active: true, on_backend: true },
+  { id: "big", display: "Big Model", active: false, on_backend: true },
+  { id: "later", display: null, active: false, on_backend: false },
+];
+const isPatch = (path) => (p, i) => p === path && i.method === "PATCH";
+const isDelete = (path) => (p, i) => p === path && i.method === "DELETE";
+const isGet = (path) => (p, i) => p === path && (i.method || "GET") === "GET";
+const sent = (env, method) => env.log.filter((r) => r.method === method);
+// The state a PATCH answers with (daemon/service.py Service._state).
+const stateOf = (over = {}) => ({ model: "m", tools: "none", cwd: null, mode: "default", ...over });
 
 function boot(opts = {}) {
   const env = makeEnv({ "xlr-token": TOKEN, ...(opts.store || {}) }, opts.windowName || "");
   env.streams = [];
   env.routes.push([(p) => p === "/v1/sessions", () => json(200, { sessions: [] })]);
+  env.routes.push([(p) => p === "/v1/models", () => json(200, { models: opts.models || [] })]);
   env.routes.push([(p, i) => /\/events$/.test(p), (p, i) => {
     const s = sse(i); s.path = p; s.lastId = (i.headers || {})["Last-Event-ID"] || null;
     env.streams.push(s); return s.reply;
@@ -121,6 +134,224 @@ const checks = {
     await tick();
     assert.ok(env.get("messages").textContent.includes("ab"));
     assert.strictEqual(env.streams.length, 1);
+  },
+
+  async "the model picker lists the backend's chat models and switches by PATCH"() {
+    const env = boot({ store: { "xlr-open": "A" }, models: MODELS, routes: [
+      [isGet("/v1/sessions/A"), () => session("A")],
+      [isPatch("/v1/sessions/A"), () => json(200, { ...stateOf({ model: "big" }),
+        switch: { ok: true, error: null, notes: ["the console loads it now"], warnings: [],
+                  previous: "m" } })],
+    ] });
+    await tick();
+    const select = env.get("model");
+    assert.deepStrictEqual(select.children.map((o) => o.value), ["m", "big", "later"]);
+    assert.strictEqual(select.value, "m");
+    assert.ok(select.children[1].textContent.includes("Big Model"));
+    assert.strictEqual(select.children[2].disabled, true); // not downloaded: not selectable
+    select.value = "big";
+    await select.fire("change");
+    const patches = sent(env, "PATCH");
+    assert.strictEqual(patches.length, 1);
+    assert.deepStrictEqual(JSON.parse(patches[0].body), { model: "big" });
+    assert.strictEqual(patches[0].headers["X-Xlr-Client"], env.storage.get("xlr-client"));
+    assert.strictEqual(select.value, "big");
+    assert.ok(env.get("where").textContent.includes("big"));
+    const notes = env.get("messages").textContent;
+    assert.ok(notes.includes("model: big") && notes.includes("the console loads it now"), notes);
+    assert.strictEqual(env.get("settings-error").textContent, "");
+    // The list is read again: what the backend has active may have changed.
+    assert.strictEqual(env.log.filter((r) => r.path === "/v1/models").length, 2);
+  },
+
+  async "the session's model matches a listed one ignoring case and :latest"() {
+    const env = boot({ store: { "xlr-open": "A" }, models: MODELS, routes: [
+      [isGet("/v1/sessions/A"), () => session("A", false, { model: "M:latest" })],
+    ] });
+    await tick();
+    assert.deepStrictEqual(env.get("model").children.map((o) => o.value), ["m", "big", "later"]);
+    assert.strictEqual(env.get("model").value, "m");
+  },
+
+  async "a model list the backend cannot give is said, not shown as empty"() {
+    const env = boot({ store: { "xlr-open": "A" }, routes: [
+      [isGet("/v1/sessions/A"), () => session("A")],
+      [(p) => p === "/v1/models", () => json(502, { error: { code: "backend_error",
+        message: "The backend cannot be reached." } })],
+    ] });
+    await tick();
+    const note = env.get("model-note").textContent;
+    assert.ok(note.includes("could not list its models"), note);
+    assert.ok(!note.includes("lists no models"), note);
+    assert.deepStrictEqual(env.get("model").children.map((o) => o.value), ["m"]);
+  },
+
+  async "leaving during a change: the late reply touches nothing, the next session is free"() {
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    const env = boot({ store: { "xlr-open": "A" }, models: MODELS, routes: [
+      [isGet("/v1/sessions/A"), () => session("A")],
+      [isGet("/v1/sessions/B"), () => session("B", false, { tools: "read", cwd: "/b" })],
+      [isPatch("/v1/sessions/A"), () => held],
+      [(p) => p === "/v1/sessions", () => json(200, { sessions: [{ id: "B", title: "B",
+                                                                    updated: 1 }] })],
+    ] });
+    await tick();
+    env.get("tools").value = "edit";
+    env.get("cwd").value = "/a";
+    const pending = env.get("tools-form").fire("submit");
+    await tick();
+    assert.strictEqual(env.get("tools-apply").disabled, true);
+    await env.get("back").fire("click");
+    await tick();
+    await env.get("session-list").children[0].children[0].fire("click");
+    await tick();
+    for (const id of ["model", "tools", "tools-apply", "delete", "send"]) {
+      assert.strictEqual(env.get(id).disabled, false, id);
+    }
+    release(json(200, stateOf({ tools: "edit", cwd: "/a" })));
+    await pending;
+    await tick();
+    assert.strictEqual(env.get("where").textContent, "m · read · /b");
+    assert.strictEqual(env.get("tools").value, "read");
+    assert.ok(!env.get("messages").textContent.includes("tools: edit"));
+    assert.strictEqual(env.get("send").disabled, false);
+  },
+
+  async "a model the daemon refuses keeps the old one and says why"() {
+    const env = boot({ store: { "xlr-open": "A" }, models: MODELS, routes: [
+      [isGet("/v1/sessions/A"), () => session("A")],
+      [isPatch("/v1/sessions/A"), () => json(200, { ...stateOf(),
+        switch: { ok: false, error: "big is not on this console (model unchanged)", notes: [],
+                  warnings: [], previous: "m" } })],
+    ] });
+    await tick();
+    const select = env.get("model");
+    select.value = "big";
+    await select.fire("change");
+    assert.strictEqual(select.value, "m");
+    assert.ok(env.get("settings-error").textContent.includes("model unchanged"));
+    assert.ok(!env.get("messages").textContent.includes("model:"));
+    assert.ok(env.get("where").textContent.startsWith("m"));
+  },
+
+  async "a switch the daemon refuses with an error puts the old model back"() {
+    const env = boot({ store: { "xlr-open": "A" }, models: MODELS, routes: [
+      [isGet("/v1/sessions/A"), () => session("A")],
+      [isPatch("/v1/sessions/A"), () => json(409, { error: { code: "controller_attached",
+        message: "Another client is attached to this session; it is in use." } })],
+    ] });
+    await tick();
+    const select = env.get("model");
+    select.value = "big";
+    await select.fire("change");
+    assert.strictEqual(select.value, "m");
+    assert.ok(env.get("settings-error").textContent.includes("in use by another client"));
+    assert.strictEqual(env.get("send").disabled, false); // the page is usable again
+  },
+
+  async "tools need a trusted folder: the daemon's reason is shown, the session unchanged"() {
+    let reply = json(409, { error: { code: "untrusted_cwd",
+      message: "/w‮x is not a trusted folder for tools; run `xlr trust /w`." } });
+    const env = boot({ store: { "xlr-open": "A" }, routes: [
+      [isGet("/v1/sessions/A"), () => session("A")],
+      [isPatch("/v1/sessions/A"), () => reply],
+    ] });
+    await tick();
+    assert.deepStrictEqual(env.get("tools").children.map((o) => o.value),
+                           ["none", "read", "edit", "shell"]);
+    env.get("tools").value = "edit";
+    env.get("cwd").value = " /w ";
+    await env.get("tools-form").fire("submit");
+    assert.deepStrictEqual(JSON.parse(sent(env, "PATCH")[0].body), { tools: "edit", cwd: "/w" });
+    assert.ok(env.get("settings-error").textContent.includes("xlr trust /w"));
+    assert.ok(env.get("settings-error").textContent.includes("/w⟨U+202E⟩x")); // shown, not applied
+    assert.ok(!env.get("where").textContent.includes("edit"));
+    assert.strictEqual(env.get("cwd").value, " /w "); // kept to try again after `xlr trust`
+    reply = json(200, stateOf({ tools: "edit", cwd: "/w" }));
+    await env.get("tools-form").fire("submit");
+    assert.strictEqual(env.get("settings-error").textContent, "");
+    assert.strictEqual(env.get("where").textContent, "m · edit · /w");
+    assert.ok(env.get("messages").textContent.includes("tools: edit in /w"));
+  },
+
+  async "a profile set elsewhere is shown as it is"() {
+    const env = boot({ store: { "xlr-open": "A" }, routes: [
+      [isGet("/v1/sessions/A"), () => session("A", false, { tools: "web", cwd: "/w" })],
+    ] });
+    await tick();
+    assert.strictEqual(env.get("tools").value, "web");
+    assert.ok(env.get("tools").children.some((o) => o.value === "web"));
+    assert.strictEqual(env.get("cwd").value, "/w");
+  },
+
+  async "delete asks in the page first; Keep sends nothing, Delete goes back to the list"() {
+    let listed = [{ id: "A", title: "A", updated: 1 }];
+    const env = boot({ store: { "xlr-open": "A" }, routes: [
+      [isGet("/v1/sessions/A"), () => session("A")],
+      [isDelete("/v1/sessions/A"), () => { listed = []; return { ok: true, status: 204,
+                                                                  json: async () => null }; }],
+      [(p) => p === "/v1/sessions", () => json(200, { sessions: listed })],
+    ] });
+    await tick();
+    assert.strictEqual(env.get("delete-confirm").hidden, true);
+    await env.get("delete").fire("click");
+    assert.strictEqual(env.get("delete-confirm").hidden, false);
+    assert.strictEqual(env.focused(), env.get("delete-no")); // focus on the safe answer
+    assert.strictEqual(env.get("send").disabled, true); // no message while it is asked
+    env.get("input").value = "hi";
+    await env.get("send-form").fire("submit");
+    assert.strictEqual(env.log.filter((r) => r.path.endsWith("/messages")).length, 0);
+    assert.strictEqual(sent(env, "DELETE").length, 0);
+    await env.get("delete-no").fire("click");
+    assert.strictEqual(env.get("delete-confirm").hidden, true);
+    assert.strictEqual(env.focused(), env.get("delete"));
+    assert.strictEqual(env.get("send").disabled, false);
+    assert.strictEqual(sent(env, "DELETE").length, 0);
+    await env.get("delete").fire("click");
+    await env.get("delete-yes").fire("click");
+    await tick();
+    assert.strictEqual(sent(env, "DELETE").length, 1);
+    assert.strictEqual(sent(env, "DELETE")[0].path, "/v1/sessions/A");
+    assert.strictEqual(env.get("sessions").hidden, false);
+    assert.strictEqual(env.storage.get("xlr-open"), undefined);
+    assert.ok(env.get("session-list").textContent.includes("No saved sessions"));
+  },
+
+  async "a delete the daemon refuses stays in the session and says why"() {
+    const env = boot({ store: { "xlr-open": "A" }, routes: [
+      [isGet("/v1/sessions/A"), () => session("A")],
+      [isDelete("/v1/sessions/A"), () => json(409, { error: { code: "turn_running",
+        message: "A turn is running; cancel it first." } })],
+    ] });
+    await tick();
+    await env.get("delete").fire("click");
+    await env.get("delete-yes").fire("click");
+    assert.strictEqual(env.get("chat").hidden, false);
+    assert.strictEqual(env.get("delete-confirm").hidden, true);
+    assert.ok(env.get("settings-error").textContent.includes("cancel it first"));
+  },
+
+  async "nothing changes the session while a turn runs"() {
+    const env = boot({ store: { "xlr-open": "A" }, models: MODELS, routes: [
+      [isGet("/v1/sessions/A"), () => session("A", true)],
+    ] });
+    await tick();
+    for (const id of ["model", "tools", "tools-apply", "delete"]) {
+      assert.strictEqual(env.get(id).disabled, true, id);
+    }
+    await env.get("tools-form").fire("submit");
+    await env.get("delete").fire("click");
+    assert.strictEqual(env.get("delete-confirm").hidden, true);
+    // model: what the backend's reply named (a dated id); session_model: the session's.
+    env.streams[0].push(frame("e.1-0", { type: "done", final: "ok", model: "big-2026-01-01",
+                                         session_model: "big" }));
+    await tick();
+    assert.strictEqual(sent(env, "PATCH").length + sent(env, "DELETE").length, 0);
+    assert.strictEqual(env.get("model").disabled, false);
+    assert.strictEqual(env.get("model").value, "big"); // the session's model
+    assert.deepStrictEqual(env.get("model").children.map((o) => o.value), ["m", "big", "later"]);
+    assert.ok(!env.get("where").textContent.includes("2026"));
   },
 
   async "a duplicated tab gets its own client id"() {

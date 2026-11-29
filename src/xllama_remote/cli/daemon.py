@@ -19,6 +19,7 @@ from xllama_remote.daemon import DEFAULT_PORT, auth
 from xllama_remote.daemon import state as state_mod
 from xllama_remote.daemon.gate import ConsoleGate
 from xllama_remote.daemon.service import OpenRuntime, Service
+from xllama_remote.harness import model_choice
 from xllama_remote.harness import trust as trust_mod
 from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.runtime import ConversationState, SessionRuntime
@@ -90,10 +91,23 @@ def _open_runtime(st: State, client: XllamaClient) -> OpenRuntime:
     return open_runtime
 
 
+# A tab left open on a phone keeps its session (and MCP servers) for this long.
+DEFAULT_IDLE_CLOSE_S = 1800
+
+
 def _approval_timeout() -> float:
     raw = cfgmod.section("daemon").get("approval_timeout_s", 300)
     if isinstance(raw, bool) or not isinstance(raw, int | float) or not 1 <= raw <= 86400:
         fail(ConfigError(f"[daemon] approval_timeout_s must be 1–86400 seconds, not {raw!r}."))
+    return float(raw)
+
+
+def _idle_close() -> float:
+    raw = cfgmod.section("daemon").get("idle_close_s", DEFAULT_IDLE_CLOSE_S)
+    # Below a minute it would race ordinary use (a reply being read, a reconnect).
+    ok = not isinstance(raw, bool) and isinstance(raw, int | float)
+    if not ok or not (raw == 0 or 60 <= raw <= 604800):
+        fail(ConfigError(f"[daemon] idle_close_s must be 0 (never) or 60–604800 s, not {raw!r}."))
     return float(raw)
 
 
@@ -151,7 +165,13 @@ def start_cmd(
                 _open_runtime(st, client),
                 trusted=lambda path: trust_mod.is_trusted(path, cfgmod.trusted_dirs()),
                 approval_timeout_s=_approval_timeout(),
+                idle_close_s=_idle_close(),
                 gate=gate,
+                # The same rows as the REPL's /model, re-read: the active model
+                # changes. A failed read is an error, not an empty list.
+                model_choices=lambda: model_choice.choices(
+                    st.models(client, refresh=True), st.backend(client)
+                ),
             )
             serve(
                 host,

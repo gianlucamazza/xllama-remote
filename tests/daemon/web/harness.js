@@ -5,6 +5,7 @@ const fs = require("fs");
 const vm = require("vm");
 
 class El {
+  static focused = null; // the element focus() was last called on
   constructor(tag, id) {
     this.tag = tag; this.id = id; this.children = []; this.parent = null;
     this.className = ""; this._text = ""; this.hidden = false; this.disabled = false;
@@ -22,6 +23,7 @@ class El {
   setAttribute(k, v) { this.attributes[k] = String(v); }
   get lastElementChild() { return this.children[this.children.length - 1] || null; }
   addEventListener(t, f) { (this.listeners[t] ||= []).push(f); }
+  focus() { El.focused = this; }
   async fire(t, ev = {}) {
     const e = { preventDefault() {}, ...ev };
     for (const f of this.listeners[t] || []) await f(e);
@@ -62,7 +64,7 @@ function makeEnv(storeInit = {}, windowName = "") {
   };
   vm.createContext(ctx);
   return {
-    ids, get, storage, log, routes, win,
+    ids, get, storage, log, routes, win, focused: () => El.focused,
     run(app) { vm.runInContext(fs.readFileSync(app, "utf8"), ctx); },
   };
 }
