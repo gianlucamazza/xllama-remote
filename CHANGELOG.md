@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Fullscreen chat:** an unexpected error in a turn shows its type (`KeyError: 'model'`, not a bare `'model'`) and is logged with its traceback.
 - **Daemon (#102):** a `PATCH /v1/sessions/{id}` refused as `session_busy` or `turn_running` gives back the controller lease it took, instead of keeping other clients out (`controller_attached`) for the reconnect grace. `GET /v1/sessions` reads the session files off the event loop, so a large session folder no longer stalls the event streams.
 - **A `/health` that failed is read again after 30 s** (#103) instead of being kept as "nothing reported" for the life of the client. In the daemon, which keeps one client, a single timeout at the first request had turned off streamed replies, the server's sampling fields and the per-model sampling until it restarted. Concurrent first requests share one read.
+- **The web client says when a chat reply hit `max_tokens`** and may be cut off, as the CLI and the REPL do. An agent turn's own warning (cut off, invalid reply) is no longer followed by a second, generic note.
 - **`read_file` and `grep` read a file a line at a time** (#98): a huge file or a one-line dump in the working folder can no longer use up the memory of xlr or the daemon (20 MiB had peaked at 42–212 MB). At most 2000 characters of a line are kept, and a longer line is marked `[line cut at 2000 characters]`. `edit_file` on a binary file says it edits text only.
 - **`run_shell` and hooks leave no process behind, and stop on a cancel** (#100). A command runs in a process group of its own, killed when it is done, when it times out and when the turn is cancelled (within 0.25 s, instead of up to the 60 s timeout). Before, a timeout killed only the shell: `npm run dev &` kept running, and a command that only started a background job was reported as timed out. The same as the bubblewrap sandbox already did with `--die-with-parent`.
 
@@ -242,3 +243,7 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - `xlr --help` states that the LAN API is plain HTTP with no authentication and is for a trusted LAN or a private tunnel.
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
+
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/gianlucamazza/xllama-remote/releases/tag/v0.2.0

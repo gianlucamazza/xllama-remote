@@ -63,7 +63,7 @@ xlr model eval                   # how well the active model uses tools
 | `xlr train status\|prefs` | On-device training snapshot · preference samples (`prefs LABEL --user … --assistant … [--preferred …]`) |
 | `xlr config show\|set\|use\|profile add\|rm\|ls` | Console address and named profiles |
 | `xlr doctor` · `xlr health` | Step-by-step reachability check (server version and capabilities when reported) · liveness |
-| `xlr discover [--subnet CIDR] [--port] [--save]` | Find consoles on this network (`/health` on port 11434; private ranges ≤1024 addresses, by default this network or the /24 around you if it is larger; opt-in) |
+| `xlr discover [--subnet CIDR] [--port] [--timeout S] [--save]` | Find consoles on this network (`/health` on port 11434, TCP connect timeout 0.5 s; private ranges ≤1024 addresses, by default this network or the /24 around you if it is larger; opt-in) |
 | `xlr trust [PATH]` | Allow tools in a folder (and its subfolders) without asking |
 | `xlr mcp ls` | Configured MCP servers and their tools |
 | `xlr daemon start\|status\|token [--rotate]` | Local runtime daemon (install with `[daemon]`): HTTP on 127.0.0.1 (`[daemon] port`, default 8434; `--host <LAN address> --allow-lan` for a phone on a trusted LAN), every request needs the bearer token kept in a `0600` file. It runs sessions and turns over HTTP+SSE, asks tool approvals of the attached client, and serves one console request at a time ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#local-daemon)). Open `http://127.0.0.1:8434/` (or the LAN address with `--allow-lan`) for the web client: paste the token once, pick or start a session, chat, switch the model or tool profile, delete a session, and allow or deny tool calls from a phone |
