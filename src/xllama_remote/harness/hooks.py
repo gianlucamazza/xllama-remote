@@ -7,7 +7,9 @@ JSON payload on stdin (``event``, ``tool``, ``arguments``, ``cwd`` and, for
 session's folder in the daemon, not the folder the daemon started in. Exit
 code 2 from a ``pre_tool`` hook blocks the call, and its stderr is shown to the
 model, as does a ``pre_tool`` hook that cannot start (a guard that cannot run
-lets nothing through); other non-zero exits are logged and ignored.
+lets nothing through); other non-zero exits are logged and ignored. A hook
+runs in a process group of its own, killed when it is done, when it times
+out and when the turn is cancelled (:mod:`xllama_remote.harness.procs`).
 """
 
 from __future__ import annotations
@@ -18,6 +20,9 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+
+from xllama_remote.harness import procs
+from xllama_remote.harness.cancel import CancelToken
 
 Event = Literal["pre_tool", "post_tool"]
 HOOK_TIMEOUT_S = 30
@@ -46,7 +51,14 @@ class HookResult:
     warnings: tuple[str, ...] = ()
 
 
-def run(event: Event, payload: dict[str, Any], hooks: list[HookSpec], *, cwd: Path) -> HookResult:
+def run(
+    event: Event,
+    payload: dict[str, Any],
+    hooks: list[HookSpec],
+    *,
+    cwd: Path,
+    cancel: CancelToken | None = None,
+) -> HookResult:
     tool = str(payload.get("tool", ""))
     data = json.dumps({"event": event, **payload})
     warnings: list[str] = []
@@ -54,14 +66,8 @@ def run(event: Event, payload: dict[str, Any], hooks: list[HookSpec], *, cwd: Pa
         if hook.event != event or not fnmatch.fnmatchcase(tool, hook.matcher):
             continue
         try:
-            proc = subprocess.run(
-                hook.command,
-                shell=True,
-                input=data,
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-                timeout=HOOK_TIMEOUT_S,
+            proc = procs.run(
+                hook.command, shell=True, input=data, cwd=cwd, timeout=HOOK_TIMEOUT_S, cancel=cancel
             )
         except subprocess.TimeoutExpired:
             warnings.append(f"hook {hook.command!r} timed out")
