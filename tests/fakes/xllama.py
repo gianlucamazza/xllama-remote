@@ -38,10 +38,17 @@ What it answers is scripted by markers in the last user message, so a test
 ``[length]``        reasoning only, then ``finish_reason: length``, no answer
 ``[slow]``          a word, then silence (keepalives) until the client leaves
 ``[error]``         an SSE error event after the head
+``[ask QUESTION]``  propose ``ask_user`` (when offered)
+``[both]``          propose ``read_file`` and ``finish`` in one reply
+``[invalid]``       text even under ``tool_choice: "required"``, as a server
+                    whose parser let the output through
 (anything else)     ``ok: <the message>``
 ==================  =========================================================
 
 After a tool result the reply is ``done: <the start of that result>``.
+
+Like xllama (#563), ``tool_choice: "required"`` makes every reply a call:
+a text reply becomes ``finish`` with that text as its answer, when offered.
 
 Run it by hand: ``uv run python -m tests.fakes.xllama --port 18999``, then
 ``XLR_BASE_URL=http://127.0.0.1:18999/v1 xlr --no-daemon ...`` (without
@@ -61,7 +68,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 MODEL = "fake-chat"
-MARKER = re.compile(r"\[(read|write|shell|think|length|slow|error)(?:\s+([^\]]+))?\]")
+MARKER = re.compile(
+    r"\[(read|write|shell|think|length|slow|error|ask|both|invalid)(?:\s+([^\]]+))?\]"
+)
 MAX_BODY = 8 * 1024 * 1024
 SAMPLING = ["temperature", "top_p", "top_k", "repetition_penalty", "seed", "max_tokens"]
 
@@ -150,7 +159,18 @@ class FakeXllama:
         self._resident = [*self._resident, reply]
 
     def plan(self, body: dict[str, Any]) -> dict[str, Any]:
-        """What to answer: text, reasoning, a tool call, or a special path."""
+        """What to answer: text, reasoning, tool calls, or a special path."""
+        plan = self._plan(body)
+        tools = {t.get("function", {}).get("name") for t in body.get("tools") or []}
+        forced = body.get("tool_choice") == "required" and not plan.get("special")
+        if forced and not plan.get("calls") and plan.get("finish") != "length":
+            if "finish" in tools and not plan.pop("raw", False):
+                plan["calls"] = [_call("finish", {"answer": plan.get("text") or "ok"})]
+                plan["text"] = ""
+        plan.pop("raw", None)
+        return plan
+
+    def _plan(self, body: dict[str, Any]) -> dict[str, Any]:
         messages = body.get("messages") or []
         last = messages[-1] if messages else {}
         if last.get("role") == "tool":
@@ -163,13 +183,14 @@ class FakeXllama:
             "read": ("read_file", {"path": arg or "notes.txt"}),
             "write": ("write_file", {"path": arg or "x.txt", "content": "hi"}),
             "shell": ("run_shell", {"command": arg or "echo hi"}),
+            "ask": ("ask_user", {"question": arg or "Which file?"}),
         }
         if kind in calls and calls[kind][0] in tools:
             name, args = calls[kind]
-            return {
-                "text": "Let me use a tool.",
-                "tool": {"name": name, "arguments": json.dumps(args)},
-            }
+            return {"text": "Let me use a tool.", "calls": [_call(name, args)]}
+        if kind == "both" and {"read_file", "finish"} <= tools:
+            both = [_call("read_file", {"path": "notes.txt"}), _call("finish", {"answer": "both"})]
+            return {"text": "", "calls": both}
         plan: dict[str, Any] = {"text": "ok: " + MARKER.sub("", content).strip()}
         if kind == "think":
             plan["reasoning"] = "Let me think about it."
@@ -177,7 +198,13 @@ class FakeXllama:
             plan = {"text": "", "reasoning": "Thinking for a long time", "finish": "length"}
         elif kind in ("slow", "error"):
             plan["special"] = kind
+        elif kind == "invalid":
+            plan = {"text": '{"analysis": "a plan written as text"}', "raw": True}
         return plan
+
+
+def _call(name: str, args: dict[str, Any]) -> dict[str, str]:
+    return {"name": name, "arguments": json.dumps(args)}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -295,11 +322,14 @@ class _Handler(BaseHTTPRequestHandler):
                 "reasoning_tokens": _tokens(reasoning) if reasoning else 0
             },
         }
-        tool = plan.get("tool")
-        finish = "tool_calls" if tool else plan.get("finish", "stop")
+        calls = [
+            {"id": f"call_{i}", "type": "function", "function": fn}
+            for i, fn in enumerate(plan.get("calls") or [], 1)
+        ]
+        finish = "tool_calls" if calls else plan.get("finish", "stop")
         reply: dict[str, Any] = {"role": "assistant", "content": text or None}
-        if tool:
-            reply["tool_calls"] = [{"id": "call_1", "type": "function", "function": tool}]
+        if calls:
+            reply["tool_calls"] = calls
         fake.remember_reply(reply)
         stamp = {"id": "chatcmpl-fake", "created": int(time.time()), "model": model}
         if not body.get("stream"):
@@ -318,7 +348,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True
         try:
-            for frame in self._frames(stamp, plan, text, reasoning, tool, finish, usage):
+            for frame in self._frames(stamp, plan, text, reasoning, calls, finish, usage):
                 self.wfile.write(frame.encode())
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
@@ -343,7 +373,7 @@ class _Handler(BaseHTTPRequestHandler):
         plan: dict[str, Any],
         text: str,
         reasoning: str,
-        tool: dict[str, Any] | None,
+        calls: list[dict[str, Any]],
         finish: str,
         usage: dict[str, Any],
     ) -> Iterator[str]:
@@ -359,9 +389,9 @@ class _Handler(BaseHTTPRequestHandler):
             yield "data: " + json.dumps(error) + "\n\n"
             yield "data: [DONE]\n\n"
             return
-        if tool:  # v1.10: the whole proposal, content and calls, in one delta
-            call = {"index": 0, "id": "call_1", "type": "function", "function": tool}
-            yield chunk({"content": text, "tool_calls": [call]})
+        if calls:  # v1.10: the whole proposal, content and calls, in one delta
+            indexed = [{"index": i, **call} for i, call in enumerate(calls)]
+            yield chunk({"content": text, "tool_calls": indexed})
         else:
             for word in reasoning.split(" ") if reasoning else []:
                 yield chunk({"reasoning_content": word + " "})

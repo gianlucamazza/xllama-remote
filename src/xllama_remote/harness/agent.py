@@ -4,7 +4,13 @@
 xllama proposes tool calls (grammar-constrained, ADR 0004/0005) but never
 executes them. This loop does, on the PC: model turn → validate → permission
 check → hooks → run → ``tool`` message → next turn, until the model answers
-in text or a guard stops it.
+or a guard stops it.
+
+How a task ends is the turn protocol (ADR 0003, ``protocol``): under
+``"auto"`` any reply without a call is the answer; under ``"required"`` and
+``"after-call"`` the server must reply with a call (``tool_choice:
+"required"``, from the first step or once the task has acted), and the task
+ends through the control tools ``finish``/``ask_user`` (harness/tools/control.py).
 
 Guards for small models: a step cap, a doom-loop detector (the same call
 three times), a repair budget for malformed calls, and context recovery on
@@ -45,12 +51,34 @@ from xllama_remote.harness.models import (
 )
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.reasoning import strip as strip_reasoning
-from xllama_remote.harness.tools import Tool, ToolContext, ToolError
+from xllama_remote.harness.tools import Tool, ToolContext, ToolError, control
 from xllama_remote.harness.web import Web
 
 Message = dict[str, Any]
 # "truncated": the last reply hit max_tokens before a call or a complete answer.
-Stopped = Literal["done", "truncated", "max_steps", "doom_loop", "error"]
+# "asked": the task ended on ask_user; its question is the final text.
+# "invalid_reply": text where the protocol required a call (never an answer).
+Stopped = Literal["done", "truncated", "asked", "invalid_reply", "max_steps", "doom_loop", "error"]
+STOPS: tuple[Stopped, ...] = (
+    "done",
+    "truncated",
+    "asked",
+    "invalid_reply",
+    "max_steps",
+    "doom_loop",
+    "error",
+)
+# The run ended on the model's own reply: its requests completed and the
+# history holds what the server counted, so the context left can be noted.
+REPLIED: tuple[Stopped, ...] = ("done", "truncated", "asked", "invalid_reply")
+# A turn that gave the user what it was for: an answer, or a question to answer.
+SUCCEEDED: tuple[Stopped, ...] = ("done", "asked")
+# "auto": no control tools, a text reply is the answer (backends that ignore
+# "required"); "required": every step sends it; "after-call": "auto" until the
+# task makes a call, so a direct answer stays a text reply (ADR 0003, point 7).
+Protocol = Literal["auto", "required", "after-call"]
+PROTOCOLS: tuple[Protocol, ...] = ("auto", "required", "after-call")
+DEFAULT_PROTOCOL: Protocol = "auto"
 EventKind = Literal[
     "tool_call", "tool_result", "denied", "retry", "warning", "info", "reasoning", "final"
 ]
@@ -197,6 +225,30 @@ def _stream_rejected(error: ApiError) -> bool:
     )
 
 
+def without_controls(messages: list[Message]) -> list[Message]:
+    """``messages`` without control calls and their tool replies.
+
+    An assistant message left with neither calls nor text goes too; one left
+    with text keeps it, without the ``tool_calls`` key."""
+    dropped: set[str] = set()
+    out: list[Message] = []
+    for message in messages:
+        calls = message.get("tool_calls")
+        if message.get("role") == "assistant" and calls:
+            kept = [c for c in calls if c.get("function", {}).get("name") not in control.NAMES]
+            dropped |= {str(c.get("id")) for c in calls if c not in kept}
+            if len(kept) != len(calls):
+                message = {k: v for k, v in message.items() if k != "tool_calls"}
+                if kept:
+                    message["tool_calls"] = kept
+                elif not message.get("content"):
+                    continue
+        elif message.get("role") == "tool" and str(message.get("tool_call_id")) in dropped:
+            continue
+        out.append(message)
+    return out
+
+
 class Agent:
     def __init__(
         self,
@@ -218,7 +270,11 @@ class Agent:
         language_mirror: bool | None = None,
         web: Web | None = None,
         seed: int | None = None,
+        protocol: Protocol | None = None,
     ) -> None:
+        # Only where the server enforces "required" for this model (point 3).
+        enforced = profile is None or profile.tool_choice_required
+        self.protocol: Protocol = (protocol or DEFAULT_PROTOCOL) if enforced else "auto"
         self.web = web
         self.seed = seed  # evals: one per trial; None = the backend's default
         self.language_style = language_style
@@ -357,8 +413,12 @@ class Agent:
         trace: list[StepTrace] = []
 
         def result(final: str, step: int, stopped: Stopped) -> AgentResult:
+            # A control call that did not end the run (malformed, or beside
+            # others) is sent back within it, but never saved (point 4).
+            saved = without_controls(added) if controls else added
+            full = [*messages[: len(messages) - len(added)], *saved]
             return AgentResult(
-                final, step, stopped, messages, added, usage, model, last_usage, finish, trace
+                final, step, stopped, full, saved, usage, model, last_usage, finish, trace
             )
 
         if self.web is not None:
@@ -367,6 +427,10 @@ class Agent:
             push({"role": "user", "content": env})
         push({"role": "user", "content": task})
         tools = list(self.tools)
+        # Offered beside the profile's tools, outside retrieval, never dropped
+        # by the context recovery; none on the plain path.
+        controls = list(control.TOOLS) if self.protocol != "auto" and tools else []
+        acted = False  # the task has made a call other than a control call
         n_ctx = self.n_ctx
         last_key: tuple[str, str] | None = None
         repeats = 0
@@ -377,8 +441,10 @@ class Agent:
             step += 1
             if self.cancel is not None:
                 self.cancel.check()
+            required = bool(controls) and (self.protocol == "required" or acted)
+            choice = "required" if required else "auto"
             try:
-                done = self._turn(messages, tools, n_ctx)
+                done = self._turn(messages, [*tools, *controls], n_ctx, tool_choice=choice)
             except ContextLengthError as exc:
                 ctx_retries += 1
                 if exc.param == "tools" and len(tools) > 1 and ctx_retries <= 3:
@@ -388,10 +454,11 @@ class Agent:
                     )
                 else:
                     smaller = int(n_ctx * 0.7)
-                    now = self._fitted(messages, tools, n_ctx)
+                    offered = [*tools, *controls]
+                    now = self._fitted(messages, offered, n_ctx)
                     # Retry only if a tighter budget actually drops something;
                     # the current exchange is protected and cannot shrink.
-                    if ctx_retries > 3 or self._fitted(messages, tools, smaller) == now:
+                    if ctx_retries > 3 or self._fitted(messages, offered, smaller) == now:
                         raise
                     n_ctx = smaller
                     self._emit("retry", f"context full: compacting history to ~{n_ctx} tokens")
@@ -434,6 +501,23 @@ class Agent:
                 message.pop("tool_calls", None)
                 message["content"] = message.get("content") or ""
                 done = replace(done, tool_calls=[])
+            ending = self._control_end(done.tool_calls) if controls else None
+            if ending is not None:
+                kind, text = ending
+                # Stored as plain text, never as the control call (point 4).
+                push({"role": "assistant", "content": text})
+                self._emit("final", text)
+                return result(text, step, "done" if kind == control.FINISH else "asked")
+            if not done.tool_calls and done.finish_reason != "length" and required:
+                # The server's parser let text through where a call was due. It
+                # is shown labelled and never saved: it is not an answer.
+                text = strip_reasoning(done.content or "").strip()
+                self._emit(
+                    "warning",
+                    f"invalid reply: text where a tool call was required: {text or '(empty)'}",
+                )
+                self._emit("final", "")
+                return result("", step, "invalid_reply")
             push(message)
             if not done.tool_calls:
                 final = strip_reasoning(done.content or "")
@@ -453,10 +537,12 @@ class Agent:
 
             malformed = False
             for i, call in enumerate(done.tool_calls):
-                key = (call.name, call.arguments)
-                repeats = repeats + 1 if key == last_key else 1
-                last_key = key
-                if repeats >= DOOM_REPEATS:
+                is_control = bool(controls) and call.name in control.NAMES
+                if not is_control:  # a bad control call is a malformed one (MAX_REPAIRS)
+                    key = (call.name, call.arguments)
+                    repeats = repeats + 1 if key == last_key else 1
+                    last_key = key
+                if not is_control and repeats >= DOOM_REPEATS:
                     # Answer every pending call so the transcript stays valid.
                     for pending in done.tool_calls[i:]:
                         push(
@@ -471,7 +557,12 @@ class Agent:
                     return result(msg, step, "doom_loop")
                 if self.cancel is not None:
                     self.cancel.check()  # nothing of the turn is kept, so stop before acting
-                content, ok = self._execute(call, tools)
+                if is_control:
+                    # Beside other calls, or with bad arguments: a malformed call.
+                    content, ok = self._control_error(call, len(done.tool_calls)), False
+                else:
+                    acted = True
+                    content, ok = self._execute(call, tools)
                 malformed = malformed or not ok
                 push({"role": "tool", "tool_call_id": call.id, "content": content})
             if malformed:
@@ -484,6 +575,30 @@ class Agent:
         msg = f"stopped after {self.max_steps} steps without a final answer"
         self._emit("warning", msg)
         return result(msg, step, "max_steps")
+
+    @staticmethod
+    def _control_end(calls: list[ToolCall]) -> tuple[control.Control, str] | None:
+        """``(kind, text)`` when the reply is one well-formed control call."""
+        if len(calls) != 1 or calls[0].name not in control.NAMES:
+            return None
+        call = calls[0]
+        kind: control.Control = "finish" if call.name == control.FINISH else "ask_user"
+        try:
+            args = json.loads(call.arguments or "{}")
+        except json.JSONDecodeError:
+            return None
+        value = args.get(control.ARGUMENT[kind]) if isinstance(args, dict) else None
+        if not isinstance(value, str) or not value.strip() or len(args) != 1:
+            return None
+        return kind, value.strip()
+
+    @staticmethod
+    def _control_error(call: ToolCall, calls: int) -> str:
+        """The tool error for a control call that cannot end the task."""
+        if calls > 1:
+            return f"error: {call.name} must be the only call in its reply"
+        argument = control.ARGUMENT[call.name]
+        return f"error: {call.name} needs one non-empty {argument!r} string argument"
 
     def _fitted(self, messages: list[Message], tools: list[Tool], n_ctx: int) -> list[Message]:
         schemas = [t.schema() for t in tools]

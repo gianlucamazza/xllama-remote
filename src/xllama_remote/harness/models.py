@@ -47,6 +47,7 @@ FIELDS = (
     "repetition_penalty",
     "system_prompt",
     "keep_reasoning",
+    "tool_choice_required",
 )
 DEFAULTS: dict[str, Any] = {
     "n_ctx": 4096,
@@ -60,6 +61,9 @@ DEFAULTS: dict[str, Any] = {
     "repetition_penalty": None,
     "system_prompt": None,
     "keep_reasoning": False,
+    # Part of the API every OpenAI-compatible server implements; the layers
+    # below set False where xlr knows it is ignored (ADR 0003, point 3).
+    "tool_choice_required": True,
 }
 XLLAMA_DEFAULT_N_CTX = catalog.DEFAULT_N_CTX
 # Reasoning models spend tokens thinking before the call or the answer.
@@ -88,6 +92,9 @@ class ModelProfile:
     repetition_penalty: float | None
     system_prompt: str | None
     keep_reasoning: bool
+    # The server enforces tool_choice "required" for this model, so the agent
+    # can run the turn protocol (ADR 0003, point 3).
+    tool_choice_required: bool = True
     sources: dict[str, str] = field(default_factory=dict)
     # The server applies each model's own sampling to fields a request leaves
     # out (xllama model_sampling): then a request carries only overrides.
@@ -310,9 +317,22 @@ def from_models_dev(model_id: str, database: dict[str, Any]) -> dict[str, Any]:
 # -- layer 4: xllama catalogue adapter -----------------------------------------
 
 
+def _xllama_required(entry: dict[str, Any]) -> dict[str, Any]:
+    """xllama enforces ``required`` wherever it accepts a model's tool
+    proposals (#563: the reply starts with the call), and says so per model in
+    ``/v1/models`` capabilities (#572). ``/health`` capabilities are
+    build-wide, so they do not say it for a model."""
+    caps = entry.get("capabilities")
+    if isinstance(caps, dict) and isinstance(caps.get("tools"), bool):
+        return {"tool_choice_required": caps["tools"]}
+    return {}
+
+
 def from_xllama_catalogue(model_id: str) -> dict[str, Any]:
     entry = catalog.entry(model_id)
-    found: dict[str, Any] = {"n_ctx": catalog.n_ctx(model_id)}
+    # A server without per-model capabilities: its age says nothing about
+    # whether it enforces "required", so the protocol stays off.
+    found: dict[str, Any] = {"n_ctx": catalog.n_ctx(model_id), "tool_choice_required": False}
     if entry is None:
         return found
     found.update(tools=entry.tools, reasoning=entry.reasoning)
@@ -343,6 +363,7 @@ _CHECKS: dict[str, tuple[str, Any]] = {
     "tools": ("true or false", lambda v: isinstance(v, bool)),
     "reasoning": ("true or false", lambda v: isinstance(v, bool)),
     "keep_reasoning": ("true or false", lambda v: isinstance(v, bool)),
+    "tool_choice_required": ("true or false", lambda v: isinstance(v, bool)),
     "languages": (
         'a list of language codes, e.g. ["en", "it"]',
         lambda v: isinstance(v, list) and all(isinstance(x, str) and x for x in v),
@@ -395,6 +416,10 @@ def resolve(
             probed.update(probe_llamacpp(client))
         if client is not None and model_id and entry.get("owned_by") in ("library", "ollama"):
             probed.update(probe_ollama(client, model_id))
+            # Its OpenAI layer accepts tool_choice and ignores it.
+            probed["tool_choice_required"] = False
+        if backend == "xllama":
+            probed.update(_xllama_required(entry))
     entry_sources = probed.pop("_sampling_sources", {})
     layers.append(("backend", probed))
     if model_id and backend != "xllama":
@@ -436,6 +461,7 @@ def resolve(
         repetition_penalty=_float(values["repetition_penalty"]),
         system_prompt=values["system_prompt"],
         keep_reasoning=bool(values["keep_reasoning"]),
+        tool_choice_required=bool(values["tool_choice_required"]),
         sources=sources,
         server_sampling=backend == "xllama" and server_applies_model_sampling(client),
     )

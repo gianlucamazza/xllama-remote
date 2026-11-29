@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The turn protocol of [ADR 0003](docs/adr/0003-agent-turn-protocol-and-context-budget.md) (points 1–8), behind eval variants.**
+  - **Ending a task:** under the protocol a task ends through two harness tools that act on nothing, `finish(answer)` and `ask_user(question)`, sent with `tool_choice: "required"`. A plan written as text can then no longer end the task as its "answer". The answer or question is saved as plain assistant text.
+  - **New `stopped` values:** `asked` (exit 0) and `invalid_reply` (text where a call was required; exit 1, shown as a warning). The daemon's `done` event carries them.
+  - **Per model:** `ModelProfile.tool_choice_required`, from xllama's per-model `/v1/models` capabilities, off for Ollama and for xllama without them, on for other OpenAI-compatible servers; `[models."<id>"] tool_choice_required` overrides it.
+  - **Measured first:** `xlr model eval --variant protocol-auto|protocol-required|protocol-after-call|protocol-after-call-env-off`. The default stays `auto` (today's loop) until the numbers pick one.
+  - MCP tools named `finish` or `ask_user` are exposed as `<server>_finish`/`<server>_ask_user`. Tool arguments with a JSON-schema `minLength` are checked against it.
+
 ### Changed
 
 - Interactive chat now uses a fullscreen transcript, a fixed editor and a live turn status. You can scroll or prepare a draft while the model responds. Completed replies use Markdown, and resuming a session restores its visible conversation. `--no-alt-screen` keeps the line editor.

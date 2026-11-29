@@ -4,8 +4,9 @@
 Keeping it in one place means ``xlr model eval`` measures exactly what users
 run. Policy (standard, no heuristics):
 
-* the tool profile chosen by the user is offered with ``tool_choice: auto``;
-  BM25 retrieval trims it only when it exceeds the model's ``max_tools``;
+* the tool profile chosen by the user is offered; BM25 retrieval trims it
+  only when it exceeds the model's ``max_tools``. ``tool_choice`` and the
+  control tools are the agent's turn protocol (``Agent.protocol``);
 * ``-t none`` is plain chat;
 * the reply language is the user's setting (None = the model mirrors);
 * the environment block goes before each turn and is stored with it, so the

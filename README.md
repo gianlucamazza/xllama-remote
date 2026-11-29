@@ -90,7 +90,7 @@ Use `--no-agent-stream` with `xlr` or `xlr sessions resume` to wait for full age
 
 ### Global options and exit codes
 
-`--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) while the console is busy, `--no-retry`. Read commands take `--json`. Exit codes: `0` ok, `1` error (also: `run` stopped before an answer, including a reply cut off at `max_tokens` (`stopped: truncated`) and a conversation with no room left for a reply, `doctor` failed, `discover` found nothing), `2` usage, `3` unreachable, `4` busy, `5` stream cut off.
+`--profile/-p`, `--base-url`, `--wait SECONDS` (`XLR_WAIT`, default 30) while the console is busy, `--no-retry`. Read commands take `--json`. Exit codes: `0` ok (also `stopped: asked`, a question back to you), `1` error (also: `run` stopped before an answer, including a reply cut off at `max_tokens` (`stopped: truncated`), text where the turn protocol required a call (`stopped: invalid_reply`) and a conversation with no room left for a reply, `doctor` failed, `discover` found nothing), `2` usage, `3` unreachable, `4` busy, `5` stream cut off.
 
 ### Options of `xlr` (REPL) and `xlr run`
 
@@ -140,6 +140,8 @@ max_tools = 6
 # tools = true, reasoning = false, languages = ["en", "it"], temperature = 0.2,
 # top_p = 0.9, top_k = 80, repetition_penalty = 1.05 (sent only where the server takes them),
 # system_prompt = "...", keep_reasoning = false (true: send reasoning back, e.g. DeepSeek)
+# tool_choice_required = false: the server ignores tool_choice "required" (the turn
+#   protocol stays off; xlr already knows this for Ollama and for xllama per model)
 
 [models]
 database = true                      # false: never fetch models.dev

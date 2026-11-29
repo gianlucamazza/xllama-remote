@@ -6,6 +6,7 @@ from __future__ import annotations
 import socket
 import threading
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -19,6 +20,9 @@ from xllama_remote.api.errors import (
     ModelNotFoundError,
 )
 from xllama_remote.api.sampling import accepted_from_health
+from xllama_remote.harness.agent import Agent, Protocol
+from xllama_remote.harness.permissions import Permissions
+from xllama_remote.harness.tools import get_tools
 
 USER = [{"role": "user", "content": "ciao"}]
 NO_RETRY = RetryPolicy(enabled=False)
@@ -92,3 +96,62 @@ def test_stop_without_start_returns() -> None:
     assert not done.is_alive() and time.monotonic() - started < 5
     with pytest.raises(OSError):
         socket.create_connection(fake.address, timeout=1)
+
+
+# -- the turn protocol over real sockets (ADR 0003) ---------------------------
+
+
+def _protocol_agent(fake: FakeXllama, root: Path, protocol: Protocol, *, stream: bool) -> Agent:
+    from xllama_remote.harness import models
+
+    client = XllamaClient(fake.url, retry=NO_RETRY)
+    entry = next(e for e in client.get_json("models")["data"] if e["id"] == fake.models[0])
+    profile = models.resolve(fake.models[0], backend="xllama", entry=entry, overrides={})
+    agent = Agent(
+        client,
+        tools=get_tools("read"),
+        permissions=Permissions(cwd=root),
+        model=fake.models[0],
+        profile=profile,
+        protocol=protocol,
+    )
+    if stream:
+        agent.on_delta = lambda _event: None
+    return agent
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_the_protocol_ends_on_finish_over_sse_and_json(tmp_path: Path, stream: bool) -> None:
+    (tmp_path / "notes.txt").write_text("hello\n")
+    with FakeXllama() as fake:
+        result = _protocol_agent(fake, tmp_path, "after-call", stream=stream).run(
+            "[read notes.txt]"
+        )
+        choices = [body.get("tool_choice") for body in fake.requests]
+    assert result.stopped == "done" and result.final.startswith("done: ")
+    assert choices == ["auto", "required"]
+    assert result.new_messages[-1] == {"role": "assistant", "content": result.final}
+
+
+@pytest.mark.parametrize(
+    ("task", "stopped"),
+    [("[ask Which one?]", "asked"), ("[invalid]", "invalid_reply"), ("[length]", "truncated")],
+)
+def test_the_protocols_other_endings(tmp_path: Path, task: str, stopped: str) -> None:
+    with FakeXllama() as fake:
+        result = _protocol_agent(fake, tmp_path, "required", stream=True).run(task)
+    assert result.stopped == stopped
+    if stopped == "asked":
+        assert result.final == "Which one?"
+
+
+def test_finish_beside_a_call_is_answered_with_an_error(tmp_path: Path) -> None:
+    (tmp_path / "notes.txt").write_text("hello\n")
+    with FakeXllama() as fake:
+        result = _protocol_agent(fake, tmp_path, "required", stream=True).run("[both]")
+        sent = fake.requests[1]["messages"]
+    tools = [m["content"] for m in sent if m["role"] == "tool"]
+    assert tools[1] == "error: finish must be the only call in its reply"  # sent back
+    saved = [m for m in result.new_messages if m["role"] == "tool"]
+    assert len(saved) == 1  # the read_file result; the control call is never saved
+    assert result.stopped == "done"  # the next reply, after the tool result, is a finish

@@ -23,7 +23,14 @@ from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.daemon.client import DaemonClient, DaemonError, StreamLost
 from xllama_remote.harness import model_choice
-from xllama_remote.harness.agent import AgentEvent, AgentResult, StepTrace, Stopped
+from xllama_remote.harness.agent import (
+    REPLIED,
+    STOPS,
+    AgentEvent,
+    AgentResult,
+    StepTrace,
+    Stopped,
+)
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.context import estimate_tokens, reply_reserve
 from xllama_remote.harness.model_choice import ModelChoice
@@ -43,7 +50,6 @@ Event = dict[str, Any]
 RECONNECTS = 5  # event stream drops in a row resumed with Last-Event-ID before giving up
 POST_WAIT_S = 15.0  # how long a message waits for a turn that is still ending
 END = ("done", "error", "cancelled")
-STOPS = ("done", "truncated", "max_steps", "doom_loop", "error")
 
 
 @dataclass(frozen=True)
@@ -359,7 +365,7 @@ class RemoteRuntime(Generic[S]):
         model = end.get("model") or self.state.model
         raw_stop = end.get("stopped")
         stopped: Stopped = raw_stop if raw_stop in STOPS else "error"
-        answered = stopped in ("done", "truncated")  # as SessionRuntime.agent_turn
+        answered = stopped in REPLIED  # as SessionRuntime.agent_turn
         if answered:
             self.last_usage = model, usage
         self.note_context(end.get("last_usage") if answered else None)

@@ -58,6 +58,28 @@ VARIANTS: dict[str, dict[str, Any]] = {
     # Every agent case gets the extra tools too: do they distract the model?
     "extra-tools": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "extra": True},
     "web": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "web": True},
+    # The turn protocol (ADR 0003, point 7); "base" runs DEFAULT_PROTOCOL.
+    "protocol-auto": {
+        "environment": DEFAULT_PLACEMENT,
+        "explicit_language": False,
+        "protocol": "auto",
+    },
+    "protocol-required": {
+        "environment": DEFAULT_PLACEMENT,
+        "explicit_language": False,
+        "protocol": "required",
+    },
+    "protocol-after-call": {
+        "environment": DEFAULT_PLACEMENT,
+        "explicit_language": False,
+        "protocol": "after-call",
+    },
+    # Both axes at once: does the environment block still cost anything under the protocol?
+    "protocol-after-call-env-off": {
+        "environment": "off",
+        "explicit_language": False,
+        "protocol": "after-call",
+    },
 }
 LANG_NAMES = {"it": "ITALIAN", "en": "ENGLISH", "es": "SPANISH", "fr": "FRENCH", "de": "GERMAN"}
 
@@ -182,6 +204,17 @@ class _Setup:
         return self.case.lang if self.variant["explicit_language"] else None
 
 
+def _check_protocol(agent: Agent, variant: dict[str, Any]) -> None:
+    """A protocol variant on a model whose server does not enforce "required"
+    would run as "auto" and compare "auto" with itself: refuse it instead."""
+    wanted = variant.get("protocol")
+    if wanted is not None and agent.protocol != wanted:
+        raise ValueError(
+            f"this model's profile has tool_choice_required = false, so the {wanted!r} "
+            'protocol cannot run (see [models."<id>"] tool_choice_required)'
+        )
+
+
 def _run_agent(s: _Setup) -> _Run:
     agent = Agent(
         s.client,
@@ -195,8 +228,10 @@ def _run_agent(s: _Setup) -> _Run:
         environment=s.variant["environment"],
         language_style=s.variant.get("style"),
         language_mirror=s.variant.get("mirror"),
+        protocol=s.variant.get("protocol"),
         **s.options,
     )
+    _check_protocol(agent, s.variant)
     result = agent.run(s.case.prompt, history=s.history, language=s.language)
     out = _Run(
         usage=result.usage,
@@ -333,8 +368,10 @@ def _run_task(s: _Setup) -> _Run:
         environment=s.variant["environment"],
         language_style=s.variant.get("style"),
         language_mirror=s.variant.get("mirror"),
+        protocol=s.variant.get("protocol"),
         **s.options,
     )
+    _check_protocol(agent, s.variant)
     result = agent.run(s.case.prompt, language=s.language)
     changed = changed_paths(before, _snapshot(s.root))
     calls = [c["function"] for m in result.new_messages for c in m.get("tool_calls") or []]
