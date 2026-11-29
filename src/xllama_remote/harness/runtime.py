@@ -142,6 +142,9 @@ class SessionRuntime(Generic[S]):
         self.warm_enabled = False
         self.warm_setup: Callable[[], bool] | None = None
         self._warming: threading.Thread | None = None
+        self._warm_lock = threading.Lock()
+        self._warm_running = False  # under _warm_lock, like _warm_again
+        self._warm_again = False  # asked for while one ran: the state has changed since
         if session:
             state.history = list(session.messages)
             if session.language is not None:
@@ -234,35 +237,50 @@ class SessionRuntime(Generic[S]):
         xllama, never a paid backend; one at a time. The next console request
         of this conversation waits for it (:meth:`_await_warm`), so the two
         never compete for the single compute slot. Failures are dropped: a
-        warm-up only saves time, and the turn still sends everything."""
+        warm-up only saves time, and the turn still sends everything.
+
+        Asked for while one runs (a ``/model`` right after start), it runs again
+        once that one ends, with the state as it is then."""
         if not self.warm_enabled or self.backend_kind != "xllama":
             return
-        if self._warming is not None and self._warming.is_alive():
-            return
-        st = self.state
-        history = list(st.history)
+        with self._warm_lock:
+            if self._warm_running:
+                self._warm_again = True
+                return
+            self._warm_running = True
 
         def work() -> None:
-            if self.warm_setup is not None and not self.warm_setup():
-                return
-            try:
-                if st.agent:
-                    agent = self.agent_factory(st)
-                    agent.tools = offered_tools(
-                        agent.tools, "", max_tools=st.max_tools, history=history
-                    )
-                    agent.warm(history, language=st.language)
-                else:
-                    built, _ = chat_turn(history, "", language=st.language, cwd=st.cwd)
-                    messages, _ = fit_chat(
-                        built, n_ctx=st.n_ctx, max_tokens=st.max_tokens, reasoning=st.reasoning
-                    )
-                    self.client.warm(messages[:-1], model=st.model, sampling=st.sampling)
-            except Exception:  # never the user's problem: the turn sends it all anyway
-                log.debug("prompt warm-up failed", exc_info=True)
+            while True:
+                self._warm_once()
+                with self._warm_lock:
+                    if not self._warm_again:
+                        self._warm_running = False
+                        return
+                    self._warm_again = False
 
         self._warming = threading.Thread(target=work, name="xlr-warm", daemon=True)
         self._warming.start()
+
+    def _warm_once(self) -> None:
+        if self.warm_setup is not None and not self.warm_setup():
+            return
+        st = self.state
+        history = list(st.history)
+        try:
+            if st.agent:
+                agent = self.agent_factory(st)
+                agent.tools = offered_tools(
+                    agent.tools, "", max_tools=st.max_tools, history=history
+                )
+                agent.warm(history, language=st.language)
+            else:
+                built, _ = chat_turn(history, "", language=st.language, cwd=st.cwd)
+                messages, _ = fit_chat(
+                    built, n_ctx=st.n_ctx, max_tokens=st.max_tokens, reasoning=st.reasoning
+                )
+                self.client.warm(messages[:-1], model=st.model, sampling=st.sampling)
+        except Exception:  # never the user's problem: the turn sends it all anyway
+            log.debug("prompt warm-up failed", exc_info=True)
 
     def _await_warm(self, cancel: CancelToken | None) -> None:
         """Wait for a warm-up still running: it is evaluating this request's

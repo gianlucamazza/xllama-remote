@@ -126,7 +126,6 @@ def test_a_turn_waits_for_its_warm_up_and_the_warm_up_counts_for_nothing(tmp_pat
     respx.post(CHAT_URL).mock(side_effect=console)
     rt = _runtime(tmp_path)
     rt.warm()
-    rt.warm()  # one at a time
     threading.Timer(0.2, release.set).start()
     result = rt.agent_turn("hi")
     assert order == ["warm", "turn"]  # the turn never competed for the slot
@@ -169,3 +168,38 @@ def test_a_plain_chat_warm_up_is_the_chat_turn_without_its_message(tmp_path: Pat
     assert warm["messages"] == turn["messages"][:-1]
     assert turn["messages"][-1] == {"role": "user", "content": "new message"}
     assert "tools" not in warm
+
+
+@respx.mock
+def test_a_warm_up_asked_for_during_another_runs_after_it_with_the_new_state(
+    tmp_path: Path,
+) -> None:
+    release = threading.Event()
+    models: list[str] = []
+
+    def console(request: httpx.Request) -> httpx.Response:
+        models.append(json.loads(request.content)["model"])
+        release.wait(5)
+        return _text("w")
+
+    respx.post(CHAT_URL).mock(side_effect=console)
+    client = XllamaClient(BASE_URL)
+    state = ConversationState(model="first", tools="read", cwd=tmp_path)
+
+    def factory(s: ConversationState) -> Agent:
+        agent = _agent(client, tmp_path)
+        agent.model = s.model
+        return agent
+
+    rt: SessionRuntime[Any] = SessionRuntime(client, state, session=None, agent_factory=factory)
+    rt.warm_enabled, rt.backend_kind = True, "xllama"
+    rt.warm()
+    deadline = time.monotonic() + 5
+    while not models and time.monotonic() < deadline:
+        time.sleep(0.01)
+    state.model = "second"  # e.g. /model while the first warm-up runs
+    rt.warm()
+    rt.warm()  # asked twice meanwhile: one more run, not two
+    release.set()
+    rt._await_warm(None)
+    assert models == ["first", "second"]
