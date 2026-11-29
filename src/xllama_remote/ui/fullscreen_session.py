@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
@@ -11,6 +12,8 @@ from xllama_remote.harness.tools.registry import ALIASES as TOOL_ALIASES
 from xllama_remote.ui import output
 from xllama_remote.ui.fullscreen import ChatHeader, FullscreenChat
 from xllama_remote.ui.repl import Repl
+
+log = logging.getLogger(__name__)
 
 
 def chat_header(repl: Repl) -> ChatHeader:
@@ -50,7 +53,11 @@ def run_fullscreen(repl: Repl, model_ids: Callable[[], Sequence[str]]) -> None:
                 if not keep_open:
                     screen.stop()
         except Exception as exc:
-            screen.write(f"{output.literal(str(exc))}\n", role="error")
+            # process_line shows the errors a user can act on (XlrError) itself;
+            # what gets here is a bug: name it and keep its traceback in the log.
+            log.exception("turn failed")
+            text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            screen.write(f"{output.literal(text)}\n", role="error")
         finally:
             screen.finish()
 

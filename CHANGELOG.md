@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Daemon:** it keeps the last turn of at most 64 closed sessions for late subscribers, the most recent ones, instead of one for every session it ever opened. `xlr daemon stop` waits one timeout (10 s) for all turns that ignore their cancel, instead of 10 s for each.
+- **Fullscreen chat:** an unexpected error in a turn shows its type (`KeyError: 'model'`, not a bare `'model'`) and is logged with its traceback.
 - **Daemon (#102):** a `PATCH /v1/sessions/{id}` refused as `session_busy` or `turn_running` gives back the controller lease it took, instead of keeping other clients out (`controller_attached`) for the reconnect grace. `GET /v1/sessions` reads the session files off the event loop, so a large session folder no longer stalls the event streams.
 - **A `/health` that failed is read again after 30 s** (#103) instead of being kept as "nothing reported" for the life of the client. In the daemon, which keeps one client, a single timeout at the first request had turned off streamed replies, the server's sampling fields and the per-model sampling until it restarted. Concurrent first requests share one read.
 - **The web client says when a chat reply hit `max_tokens`** and may be cut off, as the CLI and the REPL do. An agent turn's own warning (cut off, invalid reply) is no longer followed by a second, generic note.
