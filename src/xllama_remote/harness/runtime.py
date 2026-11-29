@@ -20,7 +20,7 @@ from xllama_remote.api.errors import XlrError
 from xllama_remote.api.sampling import Sampling
 from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.harness import model_choice
-from xllama_remote.harness.agent import Agent, AgentEvent, AgentResult
+from xllama_remote.harness.agent import REPLIED, Agent, AgentEvent, AgentResult
 from xllama_remote.harness.cancel import CancelToken
 from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
 from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
@@ -338,7 +338,7 @@ class SessionRuntime(Generic[S]):
         self._save(result.new_messages, model)
         st.history = [*st.history, *result.new_messages]  # as saved: no system message
         # A truncated turn is saved too, and its usage still measures the context.
-        answered = result.stopped in ("done", "truncated")
+        answered = result.stopped in REPLIED
         if answered:
             self.last_usage = model, result.usage
         self.note_context(result.last_usage if answered else None)

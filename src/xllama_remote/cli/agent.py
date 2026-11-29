@@ -26,7 +26,7 @@ from xllama_remote.harness.language import NAMES
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import NO_READ_NAMES, ApprovalRequest, Mode, Permissions
 from xllama_remote.harness.sandbox import SandboxMode
-from xllama_remote.harness.tools import Tool, get_tools
+from xllama_remote.harness.tools import Tool, control, get_tools
 from xllama_remote.harness.tools.registry import WEB_TOOLS
 from xllama_remote.harness.web import Web
 from xllama_remote.harness.web import extract as web_extract
@@ -112,7 +112,8 @@ def new_mcp_hub(tools: str, cwd: Path) -> mcp_mod.McpHub:
     return mcp_mod.McpHub(
         specs,
         cwd=cwd.resolve(),
-        reserved={t.name for t in get_tools("all")},
+        # The control tools too: an MCP "finish" is exposed as <server>_finish.
+        reserved={t.name for t in get_tools("all")} | control.NAMES,
         on_warning=lambda m: output.err().print(
             Text.assemble(("warning: ", "yellow"), output.literal(m))
         ),

@@ -80,6 +80,9 @@ class Tool:
             want = types.get(props[key].get("type", ""))
             if want and (not isinstance(value, want) or (want is int and isinstance(value, bool))):
                 raise ToolError(f"argument {key!r} must be {props[key]['type']}")
+            least = props[key].get("minLength")
+            if isinstance(value, str) and isinstance(least, int) and len(value) < least:
+                raise ToolError(f"argument {key!r} must be at least {least} characters")
         return args
 
 

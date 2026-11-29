@@ -36,7 +36,7 @@ from xllama_remote.cli.state import (
 )
 from xllama_remote.cli.trust import ensure_trust
 from xllama_remote.harness import environment
-from xllama_remote.harness.agent import Agent, StepTrace, is_blank
+from xllama_remote.harness.agent import SUCCEEDED, Agent, StepTrace, is_blank
 from xllama_remote.harness.language import normalize
 from xllama_remote.harness.models import (
     ModelProfile,
@@ -306,7 +306,7 @@ def run(
         "messages": result.new_messages,
     }
     _emit_result(fmt, fields)
-    if result.stopped != "done":
+    if result.stopped not in SUCCEEDED:  # a question back is a turn that worked
         raise typer.Exit(1)
 
 
@@ -385,7 +385,7 @@ def _attached_run(
         "messages": conversation.history[before:],
     }
     _emit_result(fmt, fields)
-    if result.stopped != "done":
+    if result.stopped not in SUCCEEDED:  # a question back is a turn that worked
         raise typer.Exit(1)
 
 

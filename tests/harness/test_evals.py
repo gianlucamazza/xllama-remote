@@ -550,3 +550,25 @@ def test_a_new_check_is_one_registry_entry(monkeypatch: Any) -> None:
         result = evals.run(client, "m", cases=[case])
     assert result.results[0].checks["short"] is False and not result.results[0].ok
     assert result.summary()["short_replies"] == "0/1"
+
+
+@respx.mock
+def test_protocol_variants_score_finish_as_the_reply() -> None:
+    # ADR 0003, point 8: under the protocol a v1 irrelevance case answered
+    # through finish(answer) is a text reply, as it is under "auto".
+    case = evals.Case("i", "irrelevance", "en", "say hi", (None,))
+    sent: list[dict[str, Any]] = []
+    replies = iter([_call("finish", {"answer": "Hi!"}), _text("Hi!")])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return next(replies)
+
+    respx.post(f"{BASE_URL}/chat/completions").mock(side_effect=handler)
+    with XllamaClient(BASE_URL) as client:
+        required = evals.run(client, "m", cases=[case], variant="protocol-required")
+        after = evals.run(client, "m", cases=[case], variant="protocol-after-call")
+    for report in (required, after):
+        (row,) = report.results
+        assert row.got is None and row.reply == "Hi!" and row.ok
+    assert [b["tool_choice"] for b in sent] == ["required", "auto"]

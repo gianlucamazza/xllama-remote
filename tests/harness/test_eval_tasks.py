@@ -199,11 +199,13 @@ def _text(text: str) -> httpx.Response:
     return httpx.Response(200, json={"choices": [{"message": msg, "finish_reason": "stop"}]})
 
 
-def _scripted(*replies: httpx.Response, case_id: str = "task-fix-percent-en") -> evals.EvalReport:
+def _scripted(
+    *replies: httpx.Response, case_id: str = "task-fix-percent-en", variant: str = "base"
+) -> evals.EvalReport:
     queue = iter(replies)
     respx.post(CHAT_URL).mock(side_effect=lambda _r: next(queue))
     with XllamaClient(BASE_URL) as client:
-        return evals.run(client, "m", suite="task", cases=[BY_ID[case_id]])
+        return evals.run(client, "m", suite="task", cases=[BY_ID[case_id]], variant=variant)
 
 
 @pytest.fixture(autouse=True)
@@ -283,6 +285,24 @@ def test_an_inspect_answer_needs_a_file_read_not_a_guess() -> None:
         case_id="task-inspect-shapes-en",
     )
     assert looked.results[0].checks["looked"] is True and looked.results[0].ok
+
+
+@respx.mock
+def test_a_question_is_kept_in_the_row_but_is_not_an_answer() -> None:
+    # The row keeps what an "asked" run asked, so a report shows it; a
+    # question that happens to hold the facts still does not pass "answer".
+    question = "It sums the floor area of the rooms; run python3 -m unittest?"
+    report = _scripted(
+        _call("read_file", {"path": "report.py"}, "c1"),
+        _call("ask_user", {"question": question}, "c2"),
+        case_id="task-inspect-shapes-en",
+        variant="protocol-required",
+    )
+    [row] = report.results
+    assert row.error is None, row.error
+    assert row.stopped == "asked" and row.reply == question
+    assert row.checks["answer"] is False and row.checks["finished"] is False
+    assert not row.ok
 
 
 def test_looked_accepts_absolute_paths_inside_the_copy_only(tmp_path: Path) -> None:
