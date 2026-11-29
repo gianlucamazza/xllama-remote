@@ -14,8 +14,10 @@ Contract notes (xllama ``docs/api-endpoint.md``):
 from __future__ import annotations
 
 import json
+import logging
 import math
 import random
+import threading
 import time
 from collections.abc import Callable, Generator, Iterator, Sequence
 from contextlib import AbstractContextManager, closing, nullcontext
@@ -115,6 +117,9 @@ def origin_of(base_url: str) -> str:
 
 
 RETRY_CHECK_S = 0.25  # a busy-retry wait looks at its cancel check this often
+HEALTH_RETRY_S = 30.0  # a /health that failed is read again after this long
+
+log = logging.getLogger(__name__)
 
 
 def _ignore(_event: StreamEvent) -> None:
@@ -148,6 +153,8 @@ class XllamaClient:
         # A /health body already read by the caller (another client of the
         # same command), so it is not fetched again.
         self._server_info: dict[str, Any] | None = server_info
+        self._server_info_lock = threading.Lock()
+        self._server_info_retry_at = 0.0  # after a failed /health (monotonic)
         headers = {"user-agent": f"xlr/{__version__}"}
         if api_key:
             headers["authorization"] = f"Bearer {api_key}"
@@ -283,13 +290,24 @@ class XllamaClient:
 
     def server_info(self) -> dict[str, Any]:
         """``/health``, read once and kept; ``{}`` when it cannot be read
-        (metadata is best effort: callers fall back to their defaults)."""
-        if self._server_info is None:
+        (metadata is best effort: callers fall back to their defaults).
+
+        A failure is not kept: it is read again after ``HEALTH_RETRY_S``. The
+        daemon shares one client for its whole life, and one ``/health`` that
+        timed out at the first request must not turn streaming and the
+        per-model sampling off until it restarts. Threads share the read."""
+        with self._server_info_lock:
+            if self._server_info is not None:
+                return self._server_info
+            if time.monotonic() < self._server_info_retry_at:
+                return {}
             try:
                 self._server_info = self.health()
-            except Exception:  # any failure means "nothing reported"
-                self._server_info = {}
-        return self._server_info
+                return self._server_info
+            except Exception:  # any failure means "nothing reported" for now
+                log.debug("/health could not be read", exc_info=True)
+                self._server_info_retry_at = time.monotonic() + HEALTH_RETRY_S
+                return {}
 
     def streams_replies(self) -> bool:
         """The server streams chat replies and tool proposals alike (xllama
