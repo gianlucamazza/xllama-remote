@@ -76,12 +76,17 @@ class ReviewPane(UIControl):
 
 
 def confirmation_layout(
-    request: ApprovalRequest | str, close: Callable[[bool], None], interrupt: Callable[[], None]
+    request: ApprovalRequest | str,
+    close: Callable[[bool], None],
+    interrupt: Callable[[], None],
+    allow_workspace: Callable[[], None] | None = None,
 ) -> Layout:
     if isinstance(request, ApprovalRequest):
         title = "Tool approval"
         section = "Command" if request.tool == "run_shell" else "Details"
         text = f"Tool    {request.tool}\nTarget  {request.target}\n\n{section}\n{request.summary}"
+        if allow_workspace is not None:
+            text = f"Workspace  {request.write_workspace}\n" + text
     else:
         title = "Confirm permission"
         text = request
@@ -109,9 +114,17 @@ def confirmation_layout(
         interrupt()
         close(False)
 
-    actions = action_bar(
-        lambda: ("Enter deny (default)", "Alt+Y allow", "PgUp/PgDn scroll"), focusable=True
-    )
+    hints = ["Enter deny (default)", "Alt+Y allow"]
+    if allow_workspace is not None:
+
+        @keys.add("escape", "s")
+        @keys.add("escape", "S")
+        def allow_edits(_event: KeyPressEvent) -> None:
+            allow_workspace()
+
+        hints[1:] = ["Alt+Y allow once", "Alt+S allow session edits"]
+    hints.append("PgUp/PgDn scroll")
+    actions = action_bar(lambda: hints, focusable=True)
     panel = HSplit(
         [
             Window(FormattedTextControl(title), height=1, style="reverse bold"),

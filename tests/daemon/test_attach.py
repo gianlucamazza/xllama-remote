@@ -268,3 +268,19 @@ def test_a_vanished_token_is_an_error_not_a_traceback(
     monkeypatch.setattr(daemon_state, "read", lambda directory=None: running)
     with pytest.raises(XlrError, match="daemon token"):
         DaemonClient.discover()
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_sessions_rm_respects_the_active_controller(
+    tmp_path: Path, runner: CliRunner, monkeypatch: pytest.MonkeyPatch, closed: bool
+) -> None:
+    service, store = _attach(tmp_path, Console(lambda _r: _reply("ok")), monkeypatch)
+    session = store.create(tools="none")
+    service.claim(session.id, "another-terminal")
+    if closed:
+        service.close_session(session.id, "another-terminal")
+    result = runner.invoke(app, ["sessions", "rm", session.id])
+    assert (result.exit_code == 0) == closed, cli_output(result)
+    assert session.path.exists() != closed
+    if not closed:
+        assert "Another client" in cli_output(result)

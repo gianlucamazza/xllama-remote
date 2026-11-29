@@ -329,3 +329,25 @@ def test_set_model_keeps_the_old_model_if_the_rewrite_fails(tmp_path: Path) -> N
     with pytest.raises(XlrError):
         session.set_model("b")
     assert session.model == "a"
+
+
+def test_preferences_preserve_legacy_history_and_reject_stale_updates(tmp_path: Path) -> None:
+    import json
+
+    from xllama_remote.harness.sessions import SessionChanged
+
+    (tmp_path / "legacy.jsonl").write_text(
+        '{"type":"session","id":"legacy","created":1,"model":"m","future_field":42}\n'
+        '{"type":"message","message":{"role":"user","content":"hello"}}\n'
+    )
+    store = SessionStore(tmp_path)
+    session = store.load("legacy")
+    stale = store.load("legacy")
+    assert session.language is None and not session.show_thinking
+    session.set_header(tools="none", language="auto", show_thinking=True)
+    with pytest.raises(SessionChanged):
+        stale.set_header(tools="edit", show_thinking=True)
+    assert stale.tools is None and not stale.show_thinking
+    header = json.loads(session.path.read_text().splitlines()[0])
+    assert header["future_field"] == 42 and header["tools"] == "none"
+    assert store.load("legacy").messages == [{"role": "user", "content": "hello"}]

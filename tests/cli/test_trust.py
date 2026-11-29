@@ -16,11 +16,46 @@ from xllama_remote.harness.tools import ToolContext, get_tools
 from xllama_remote.harness.trust import is_trusted
 
 
-def test_trust_rules(tmp_path: Path) -> None:
-    proj = tmp_path / "proj"
+def test_trust_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    proj = home / "proj"
     (proj / "sub").mkdir(parents=True)
     assert is_trusted(proj / "sub", [proj]) and not is_trusted(tmp_path, [proj])
-    assert not is_trusted(Path.home() / "anything", [Path.home()])
+    assert is_trusted(proj, [home])
+    assert not is_trusted(home / ".ssh" / "keys", [home])
+    (home / "outside").symlink_to(tmp_path, target_is_directory=True)
+    assert not is_trusted(home / "outside", [home])
+
+
+def test_home_trust_leaves_its_hidden_entries_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    (home / ".config" / "gh").mkdir(parents=True)
+    (home / ".kube").mkdir()
+    (home / "projects" / "x").mkdir(parents=True)
+    assert is_trusted(home / "projects" / "x", [home])
+    assert not is_trusted(home / ".config", [home])
+    assert not is_trusted(home / ".config" / "gh", [home])
+    assert not is_trusted(home / ".kube", [home])
+    assert is_trusted(home / ".config" / "gh", [home / ".config" / "gh"])
+
+    p = Permissions(cwd=home.resolve(), mode="yolo", protected_dirs=[])
+    for tool, risk, path in [
+        ("read_file", "read", ".config/gh/hosts.yml"),
+        ("read_file", "read", ".kube/config"),
+        ("write_file", "write", ".bashrc"),
+        ("write_file", "write", ".config/systemd/user/x.service"),
+    ]:
+        decision = p.check(tool, risk, {"path": path})
+        assert not decision.allowed and "hidden file in your home" in decision.reason, path
+    assert p.check("write_file", "write", {"path": "projects/x/notes.md"}).allowed
+    assert p.check("read_file", "read", {"path": "projects/x/.gitignore"}).allowed
+
+    own = Permissions(cwd=(home / ".config" / "gh").resolve(), mode="yolo", protected_dirs=[])
+    assert own.check("read_file", "read", {"path": "config.yml"}).allowed
 
 
 def test_untrusted_run_without_tty_refuses_tools(
@@ -32,7 +67,8 @@ def test_untrusted_run_without_tty_refuses_tools(
     assert r.exit_code == 2 and "not a trusted folder" in " ".join(cli_output(r).split())
     assert runner.invoke(app, ["trust", str(tmp_path)]).exit_code == 0
     assert tmp_path.resolve() in [p.resolve() for p in trusted_dirs()]
-    assert runner.invoke(app, ["trust", str(Path.home())]).exit_code == 1
+    assert runner.invoke(app, ["trust", str(Path.home())]).exit_code == 0
+    assert Path.home().resolve() in trusted_dirs()
 
 
 def test_trust_dir_roundtrip(tmp_path: Path) -> None:
@@ -71,15 +107,16 @@ def _prompted(monkeypatch: pytest.MonkeyPatch, answers: list[str]) -> list[str]:
     return labels
 
 
-def test_home_offers_no_always_and_rejects_it(
+def test_home_can_be_trusted_persistently_from_the_prompt(
     monkeypatch: pytest.MonkeyPatch, isolated_config: Path
 ) -> None:
     from xllama_remote.cli.trust import ensure_trust
 
-    labels = _prompted(monkeypatch, ["a", "always", "o"])
+    labels = _prompted(monkeypatch, ["always"])
     assert ensure_trust(Path.home(), "read") == "read"
-    assert "always" not in labels[0] and len(labels) == 3  # "a" and "always" asked again
-    assert trusted_dirs() == []
+    assert "[a]lways" in labels[0] and len(labels) == 1
+    assert trusted_dirs() == [Path.home().resolve()]
+    assert ensure_trust(Path.home(), "read") == "read" and len(labels) == 1
 
 
 def test_project_always_saves_and_no_turns_tools_off(
@@ -193,6 +230,10 @@ def test_fullscreen_trust_separates_this_session_from_future_sessions(
     monkeypatch.setattr(config, "trusted_dirs", lambda: [])
     saved: list[Path] = []
     monkeypatch.setattr(config, "trust_dir", saved.append)
-    for answers, expected in [([False], "none"), ([True, False], "read"), ([True, True], "read")]:
-        assert ensure_trust(tmp_path, "read", confirm=Mock(side_effect=answers)) == expected
+    once: list[Path] = []
+    for answer, expected in [("deny", "none"), ("once", "read"), ("always", "read")]:
+        choice = Mock(return_value=answer)
+        assert ensure_trust(tmp_path, "read", choose=choice, on_once=once.append) == expected
+        choice.assert_called_once_with(tmp_path, "read")
+    assert once == [tmp_path]
     assert saved == [tmp_path]

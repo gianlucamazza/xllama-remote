@@ -140,7 +140,7 @@ def known_profile(name: str) -> bool:
     return name in PROFILES or name in ALIASES
 
 
-def get_tools(profile: str, *, web: bool = False) -> list[Tool]:
+def profile_names(profile: str, *, web: bool = False, search: bool = True) -> tuple[str, ...]:
     """The tools of ``profile``; ``web`` adds the web tools to the WEB_JOINS profiles."""
     profile = ALIASES.get(profile, profile)
     if profile not in PROFILES:
@@ -151,5 +151,10 @@ def get_tools(profile: str, *, web: bool = False) -> list[Tool]:
         # Before get_current_time, as in the "web" profile: small models are order-sensitive.
         at = names.index("get_current_time")
         names[at:at] = WEB_TOOLS
+    return tuple(name for name in names if search or name != "web_search")
+
+
+def get_tools(profile: str, *, web: bool = False, search: bool = True) -> list[Tool]:
+    names = profile_names(profile, web=web, search=search)
     table = _builtin()
     return [table[name] for name in names]

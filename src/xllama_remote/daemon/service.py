@@ -33,6 +33,7 @@ from typing import Any
 
 from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import StreamEvent
+from xllama_remote.daemon import folder_grant
 from xllama_remote.daemon.gate import ConsoleGate
 from xllama_remote.harness.agent import AgentEvent
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
@@ -422,6 +423,7 @@ class Service:
             # in between (_open re-checks the file before inserting).
             self._delete_file(session_id)
             self.last_logs.pop(session_id, None)
+            self._unclaim(session_id, client)
             if current is not None:
                 del self.sessions[session_id]
                 self._opened()
@@ -437,7 +439,7 @@ class Service:
         created is dropped again if the operation fails."""
         created = self.claim(session_id, client)
         try:
-            current = self._open(session_id)
+            current = self._open(session_id, client)
             with self._lock:
                 if self.closing:
                     raise ShuttingDown()
@@ -465,11 +467,14 @@ class Service:
 
     def update(self, session_id: str, client: str, changes: dict[str, Any]) -> dict[str, Any]:
         """``PATCH /v1/sessions/{id}``: model, tools, cwd, mode, language."""
-        unknown = set(changes) - {"model", "tools", "cwd", "mode", "language"}
+        unknown = set(changes) - {"model", "tools", "cwd", "mode", "language", "show_thinking"}
         if unknown:
             raise BadRequest(f"Unknown fields: {', '.join(sorted(unknown))}.")
         for name, value in changes.items():
-            if value is not None and not isinstance(value, str):
+            if name == "show_thinking":
+                if not isinstance(value, bool):
+                    raise BadRequest("show_thinking must be a boolean.")
+            elif value is not None and not isinstance(value, str):
                 raise BadRequest(f"{name} must be a string.")
         tools, cwd, mode = changes.get("tools"), changes.get("cwd"), changes.get("mode")
         if tools is not None and not known_profile(tools):
@@ -490,16 +495,15 @@ class Service:
                 raise Conflict("turn_running", "A turn is running; cancel it first.")
             self._updating.add(session_id)  # no turn starts until both phases are done
         try:
-            language = current.runtime.state.language if current is not None else None
             if tools is not None or cwd is not None or mode is not None:
-                language = self._rewrite_header(session_id, current, tools, cwd, mode, language)
+                self._rewrite_header(session_id, client, current, tools, cwd, mode)
             out: dict[str, Any] = {}
             with self._exclusive(session_id, client) as opened:
                 runtime = opened.runtime
                 if "language" in changes:
                     runtime.set_language(changes["language"])
-                elif language is not None:  # carried over a reopen, as in-process
-                    runtime.set_language(language)
+                if "show_thinking" in changes:
+                    runtime.set_show_thinking(changes["show_thinking"])
                 if changes.get("model"):
                     done = runtime.switch_model(changes["model"])
                     out["switch"] = {
@@ -522,17 +526,17 @@ class Service:
     def _rewrite_header(
         self,
         session_id: str,
+        client: str,
         current: OpenSession | None,
         tools: str | None,
         cwd: str | None,
         mode: str | None,
-        language: str | None,
-    ) -> str | None:
+    ) -> None:
         """Write the new folder, tools or mode. The tool set, folder and MCP
         servers are fixed when a session opens, so an open one is closed and
         the caller opens it again; nothing reopens when nothing changed. The
         old folder is not checked: this is how a moved or untrusted one is
-        replaced. Returns the language to carry over."""
+        replaced."""
         session = current.runtime.session if current is not None else self._load(session_id)
         assert session is not None  # the daemon always writes its sessions
         new_tools = tools if tools is not None else (session.tools or "none")
@@ -540,14 +544,13 @@ class Service:
         if new_tools != "none":
             if new_cwd is None:
                 raise BadRequest("Tools need a cwd (the folder they act in).")
-            self._check_folder(new_cwd)
+            self._check_folder(new_cwd, session_id, client)
         if not session.set_header(cwd=cwd, tools=tools, mode=mode) or current is None:
-            return language
+            return
         with self._lock:
             if self.sessions.get(session_id) is current:
                 self._forget(current)
         current.close()
-        return language
 
     def clear(self, session_id: str, client: str = ANONYMOUS) -> dict[str, Any]:
         with self._exclusive(session_id, client) as current:
@@ -578,6 +581,7 @@ class Service:
             "cwd": str(st.cwd) if st.cwd is not None else None,
             "mode": (session.mode if session else None) or "default",
             "language": st.language,
+            "show_thinking": st.show_thinking,
             "n_ctx": st.n_ctx,
             "max_tokens": st.max_tokens,
             "max_tools": st.max_tools,
@@ -589,22 +593,26 @@ class Service:
     def state_of(self, session_id: str, client: str = ANONYMOUS) -> dict[str, Any]:
         """``GET /v1/sessions/{id}/state``: opens the session if needed."""
         self.check_controller(session_id, client)
-        return self._state(self._open(session_id))
+        return self._state(self._open(session_id, client))
 
     def close_session(self, session_id: str, client: str = ANONYMOUS) -> None:
         """Forget the open session (and stop its MCP servers); the file stays.
         The next message opens it again from disk."""
-        self.check_controller(session_id, client)
         with self._lock:
+            self.check_controller(session_id, client)
+            if session_id in self._updating:
+                raise Conflict("session_busy", "The session is being updated; try again.")
             current = self.sessions.get(session_id)
-            if current is not None:
+            if current is None:
+                self._load(session_id, lock=False)  # 404 for an unknown id
+            else:
                 if current.running:
                     raise Conflict("turn_running", "A turn is running; cancel it first.")
                 self._forget(current)
-        if current is None:
-            self._load(session_id, lock=False)  # 404 for an unknown id
-            return
-        current.close()
+            # Explicit exit releases the controller. Network drops still get the reconnect grace.
+            self._unclaim(session_id, client)
+        if current is not None:
+            current.close()
 
     # -- turns -------------------------------------------------------------
 
@@ -616,7 +624,7 @@ class Service:
             raise BadRequest(f"A message is limited to {MAX_MESSAGE_CHARS} characters.")
         created = self.claim(session_id, client)  # the poster controls the turn
         try:
-            current = self._open(session_id)
+            current = self._open(session_id, client)
             with self._lock:
                 if self.closing:
                     raise ShuttingDown()
@@ -633,14 +641,14 @@ class Service:
                     raise Busy(holder)
                 state = current.runtime.state
                 if state.agent and state.cwd is not None:
-                    self._check_folder(str(state.cwd))  # trust can change after creation
+                    self._check_folder(str(state.cwd), session_id, client)
                 self.turns += 1
                 current.turn = self.turns
                 turn_log = TurnLog(self.epoch, current.turn)
                 cancel = CancelToken()
                 worker = threading.Thread(
                     target=self._run,
-                    args=(current, content, turn_log, cancel),
+                    args=(current, content, turn_log, cancel, client),
                     name=f"xlr-turn-{session_id}",
                     daemon=True,
                 )
@@ -749,14 +757,18 @@ class Service:
 
     # -- internals ---------------------------------------------------------
 
-    def _check_folder(self, where: str) -> None:
+    def _check_folder(
+        self, where: str, session_id: str | None = None, client: str = ANONYMOUS
+    ) -> None:
         path = Path(where)
         if not path.is_dir() or path.resolve() != path:
             raise Conflict(
                 "cwd_moved",
                 f"The session's folder {where} is gone or now points elsewhere.",
             )
-        if not self.trusted(path):
+        if not self.trusted(path) and not (
+            session_id and folder_grant.active(client, session_id, path)
+        ):
             raise Conflict(
                 "untrusted_cwd",
                 f"{where} is not a trusted folder for tools; run `xlr trust {where}`.",
@@ -774,10 +786,13 @@ class Service:
         except (SessionNotFound, InvalidSessionId) as exc:
             raise NotFound(str(exc)) from exc
 
-    def _open(self, session_id: str) -> OpenSession:
+    def _open(self, session_id: str, client: str = ANONYMOUS) -> OpenSession:
         with self._lock:
             current = self.sessions.get(session_id)
         if current is not None:
+            state = current.runtime.state
+            if state.agent and state.cwd is not None:
+                self._check_folder(str(state.cwd), session_id, client)
             return current
         session = self._load(session_id)
         tools = session.tools or "none"
@@ -788,7 +803,7 @@ class Service:
                     "This session has no recorded folder for its tools (an older xlr "
                     "rewrote it); open it in the REPL, or create a new one.",
                 )
-            self._check_folder(session.cwd)
+            self._check_folder(session.cwd, session_id, client)
         runtime, close = self.open_runtime(session)  # slow: models, MCP servers
         opened = OpenSession(session_id, runtime, close)
         with self._lock:
@@ -825,15 +840,7 @@ class Service:
 
     @staticmethod
     def _header(session: Session) -> dict[str, Any]:
-        return {
-            "id": session.id,
-            "model": session.model,
-            "created": session.created,
-            "cwd": session.cwd,
-            "tools": session.tools,
-            "mode": session.mode or "default",
-            "title": session.title,
-        }
+        return {**session.metadata(), "mode": session.mode or "default", "title": session.title}
 
     def _approval(
         self, current: OpenSession, turn: TurnLog, cancel: CancelToken, request: ApprovalRequest
@@ -859,6 +866,7 @@ class Service:
                     "tool": request.tool,
                     "target": request.target,
                     "summary": request.summary,
+                    "write_workspace": request.write_workspace,
                     "timeout_s": self.approval_timeout_s,
                     "expires_at": round(wall_deadline, 3),  # what is left, after a reconnect
                 }
@@ -896,7 +904,9 @@ class Service:
         )
         return decision
 
-    def _run(self, current: OpenSession, content: str, turn: TurnLog, cancel: CancelToken) -> None:
+    def _run(
+        self, current: OpenSession, content: str, turn: TurnLog, cancel: CancelToken, client: str
+    ) -> None:
         runtime = current.runtime
 
         def on_delta(event: StreamEvent) -> None:
@@ -931,8 +941,20 @@ class Service:
                 }
             )
             if runtime.state.agent:
+                cwd = runtime.state.cwd
+                assert cwd is not None
+
+                def check_workspace() -> None:
+                    self._check_folder(str(cwd), current.id, client)
+
+                check_workspace()
                 result = runtime.agent_turn(
-                    content, on_delta=on_delta, on_event=on_event, cancel=cancel, approve=approve
+                    content,
+                    on_delta=on_delta,
+                    on_event=on_event,
+                    cancel=cancel,
+                    approve=approve,
+                    check_workspace=check_workspace,
                 )
                 end = {
                     "type": "done",

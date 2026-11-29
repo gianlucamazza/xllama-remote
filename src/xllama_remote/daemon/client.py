@@ -30,6 +30,8 @@ class DaemonError(XlrError):
 
 
 class DaemonClient:
+    session_folder_grants = True
+
     def __init__(
         self,
         base_url: str,
@@ -69,7 +71,9 @@ class DaemonClient:
             token = auth.read(Path(running.token_path))
         except OSError as exc:  # gone or unreadable while the daemon runs
             raise XlrError(f"Cannot read the daemon token {running.token_path}: {exc}") from exc
-        return cls(running.url, token)
+        client = cls(running.url, token)
+        client.session_folder_grants = running.session_folder_grants
+        return client
 
     def close(self) -> None:
         self._http.close()

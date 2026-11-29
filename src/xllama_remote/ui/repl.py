@@ -13,7 +13,7 @@ from __future__ import annotations
 import time
 from collections import deque
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, TextIO
 
 from rich.console import Console
@@ -37,8 +37,9 @@ from xllama_remote.harness.runtime import (
     SessionRuntime,
 )
 from xllama_remote.harness.sessions import Session, display_exchanges
-from xllama_remote.harness.tools.registry import known_profile
+from xllama_remote.harness.tools.registry import PROFILES, known_profile
 from xllama_remote.ui import output, render
+from xllama_remote.ui.commands import ALIASES, COMMANDS, help_text, starts_command, suggest_command
 from xllama_remote.ui.fullscreen_render import (
     ReplScreen,
     ScreenProgress,
@@ -48,65 +49,15 @@ from xllama_remote.ui.fullscreen_render import (
 
 Message = dict[str, Any]
 
-# name → (arguments, one-line help, group); completion, /help and dispatch use it.
-COMMANDS = {
-    "/history": (" [N]", "show the last N exchanges (default 5)", "Conversation"),
-    "/compact": (" [trim]", "summarize older turns, or drop them with trim", "Conversation"),
-    "/clear": ("", "forget the conversation", "Conversation"),
-    "/model": (" [ID]", "switch model, or pick one from a list", "Model & tools"),
-    "/tools": (" PROFILE", "none, read, edit, shell, web, all (auto = all)", "Model & tools"),
-    "/thinking": (" on|off", "show the reasoning of thinking models", "Model & tools"),
-    "/lang": (" CODE|auto", "reply language (it, en, es…); auto = mirror you", "Model & tools"),
-    "/status": ("", "model, tools, context and the last turn's tokens", "Session"),
-    "/help": (" [COMMAND]", "this list, or one command in detail", "Session"),
-    "/exit": ("", "quit (Ctrl+D works too)", "Session"),
-}
-ALIASES = {"/models": "/model", "/m": "/model", "/quit": "/exit", "/q": "/exit", "/h": "/help"}
-DETAILS = {
-    "/model": "/model ID switches to a chat model the backend serves; a mistyped id gets "
-    "suggestions. Bare /model opens a picker (a list with --plain-repl).\n"
-    "Context, tool count, reply budget and sampling follow the model.",
-    "/tools": "/tools PROFILE sets the tools offered to the model: none (plain chat), "
-    "read, edit, shell, web, all. The status bar shows the current one.",
-    "/compact": "/compact asks the model to summarize older turns (kept facts survive); "
-    "/compact trim just drops them, with no request.",
-    "/history": "/history N shows the last N exchanges (1–50) of this conversation.",
-    "/lang": "/lang it|en|… fixes the reply language; /lang auto lets the model mirror you.",
-    "/thinking": "/thinking on shows the reasoning of thinking models; off hides it.",
-    "/status": "/status shows model, tools, language, saving, context and token counts.",
-    "/clear": "/clear forgets the conversation (and empties a saved session).",
-}
-KEYS = "Keys: Enter sends · Alt+Enter new line · Tab completes · ↑ history · Ctrl+R search"
+
+def _cache_reuse(usage: dict[str, int]) -> int | None:
+    prompt = usage.get("prompt_tokens", 0)
+    if prompt > 0 and "cached_tokens" in usage:
+        return usage["cached_tokens"] * 100 // prompt
+    return None
 
 
-def help_text(topic: str = "") -> str:
-    """Commands by group, or one command (aliases accepted) in detail."""
-    if topic:
-        name = topic if topic.startswith("/") else "/" + topic
-        name = ALIASES.get(name, name)
-        if name in COMMANDS:
-            args, line, _ = COMMANDS[name]
-            return DETAILS.get(name, f"{name}{args}  {line}")
-        return f"no command {topic}" + suggest_command(name)
-    groups: dict[str, list[str]] = {}
-    for name, (args, line, group) in COMMANDS.items():
-        groups.setdefault(group, []).append(f"  {name + args:<19}{line}")
-    blocks = [f"{group}\n" + "\n".join(rows) for group, rows in groups.items()]
-    return "\n".join(blocks) + "\n" + KEYS
-
-
-def suggest_command(name: str) -> str:
-    import difflib
-
-    close = difflib.get_close_matches(name, [*COMMANDS, *ALIASES], n=1, cutoff=0.75)
-    return f" (did you mean {ALIASES.get(close[0], close[0])}?)" if close else " (try /help)"
-
-
-@dataclass
-class ReplState(ConversationState):
-    """The conversation's state plus what only the terminal shows."""
-
-    show_thinking: bool = False
+ReplState = ConversationState
 
 
 class Repl:
@@ -148,7 +99,13 @@ class Repl:
         self.screen: ReplScreen | None = None
         self.cancel: CancelToken | None = None
         self.modal_approve: Callable[[ApprovalRequest], bool] | None = None
-        self.confirm: Callable[[str], bool] | None = None
+        self.choose_trust: Callable[[Path, str], str | None] | None = None
+        self.tool_profiles: Callable[[], dict[str, tuple[str, ...]]] = lambda: PROFILES
+        self.pick_tools: Callable[[str, bool, dict[str, tuple[str, ...]]], str | None] | None = None
+        self.ask_write: Callable[[ApprovalRequest], str] | None = None
+        self.accept_edits = False  # explicit launcher flag
+        self._edit_folder: str | None = None  # granted in this editor, never serialized
+        self.disable_launch_edits: Callable[[], object] | None = None
         self._agent_preview: render.ReplStream | ScreenStream | None = None
         self.console = (
             Console(file=out, highlight=False)
@@ -246,7 +203,7 @@ class Repl:
         stream.flush()
 
     def attach_screen(self, screen: ReplScreen) -> None:
-        """Route all interactive output into the fullscreen application's transcript."""
+        """Route interactive output through the fullscreen application's active view."""
         self.screen = screen
         self.out = self.err = TranscriptWriter(screen)
         self.enhanced = True
@@ -278,7 +235,7 @@ class Repl:
             self.note(note)
         if not self.state.agent:
             # Plain chat cannot see files; say so, or a small model claims it can.
-            self.note("File access is off · /tools read to enable file reading")
+            self.note("File access is off · enable with /tools read")
 
     def run(self) -> None:
         self.startup()
@@ -297,10 +254,10 @@ class Repl:
         if not trimmed:
             return True
         try:
-            if trimmed.startswith("/") and (
-                not self.enhanced or ("\n" not in line and "\r" not in line)
-            ):
+            if starts_command(line, single_line=self.enhanced):
                 return self._command(trimmed) != "exit"
+            if self.screen is not None:
+                self.screen.write_user(line)
             self._turn(line if self.enhanced else trimmed)
         except (KeyboardInterrupt, TurnCancelled):
             self.note("interrupted")
@@ -326,9 +283,8 @@ class Repl:
                 self.switch_model(arg)
             else:
                 self._choose_model()
-        elif cmd == "/tools" and known_profile(arg):
-            self.runtime.set_tools(self.select_tools(arg) if self.select_tools is not None else arg)
-            self._say(f"tools: {st.tools}", to_err=True)
+        elif cmd == "/tools" and (not arg or known_profile(arg) or arg == "ask"):
+            self._tools(arg)
         elif cmd == "/lang":
             self.runtime.set_language(normalize(arg) if arg not in ("", "auto", "off") else None)
             shown = NAMES.get(st.language or "", st.language) or "auto (the model mirrors you)"
@@ -336,7 +292,7 @@ class Repl:
             if self.on_language is not None:
                 self.on_language(st.language)
         elif cmd == "/thinking" and arg in ("on", "off"):
-            st.show_thinking = arg == "on"
+            self.runtime.set_show_thinking(arg == "on")
             self._say(f"thinking: {'shown' if st.show_thinking else 'hidden'}", to_err=True)
         elif cmd == "/clear":
             self.runtime.clear()
@@ -351,6 +307,46 @@ class Repl:
             hint = f" (/help {cmd[1:]})" if known else suggest_command(cmd)
             self._error(f"{what}: {line}{hint}")
         return None
+
+    @property
+    def writes_allowed(self) -> bool:
+        return self.accept_edits or (
+            self._edit_folder is not None and self._edit_folder == str(self.state.cwd)
+        )
+
+    def _tools(self, profile: str) -> None:
+        if not profile:
+            if self.pick_tools is None:
+                self._say(f"tools: {self.state.tools} · profiles: {', '.join(PROFILES)}")
+                self._say("Workspace writes: " + ("allowed" if self.writes_allowed else "ask"))
+                return
+            selected = self.pick_tools(self.state.tools, self.writes_allowed, self.tool_profiles())
+            if selected is None:
+                return
+            profile = selected
+        if profile == "ask":
+            if self.accept_edits and self.disable_launch_edits is not None:
+                self.disable_launch_edits()
+            self.accept_edits = False
+            self._edit_folder = None
+            self._say("Workspace writes now ask for approval.")
+            return
+        chosen = self.select_tools(profile) if self.select_tools is not None else profile
+        self.runtime.set_tools(chosen)
+        self._say(f"tools: {self.state.tools}", to_err=True)
+
+    def _approve_tool(self, request: ApprovalRequest) -> bool:
+        # Only the executing permission engine marks eligible workspace writes.
+        folder = request.write_workspace
+        if folder is not None and self.state.cwd is not None and folder == str(self.state.cwd):
+            if self._edit_folder == folder:
+                return True
+            if self.ask_write is not None:
+                choice = self.ask_write(request)
+                if choice == "session":
+                    self._edit_folder = folder
+                return choice in ("once", "session")
+        return self.modal_approve(request) if self.modal_approve else False
 
     def apply_profile(self, prof: ModelProfile) -> None:
         """Context, tools, reply budget, reasoning and sampling from a profile:
@@ -412,13 +408,13 @@ class Repl:
         self.runtime.note_context(usage)
 
     def status_details(self) -> tuple[str, ...]:
-        """Metadata shared by the line editor and fullscreen session header."""
+        """Session metadata for the line editor."""
         st = self.state
         used, reported = self.context_tokens()
         parts = [f"tools {st.tools}", f"ctx {'' if reported else '~'}{used}/{st.n_ctx}"]
         usage = self.last_usage[1] if self.last_usage else {}
-        if usage.get("prompt_tokens") and "cached_tokens" in usage:
-            parts.append(f"cache {usage['cached_tokens'] * 100 // usage['prompt_tokens']}%")
+        if (share := _cache_reuse(usage)) is not None:
+            parts.append(f"cache {share}%")
         parts.append("saved" if self.session else "not saved")
         return tuple(parts)
 
@@ -428,23 +424,24 @@ class Repl:
         return " · ".join((model, *self.status_details()))
 
     def _footer(self, usage: dict[str, int]) -> None:
-        """One dim line after a reply: time, generated tokens, prompt reuse."""
+        """Show reply duration, with token statistics in the line editor."""
         if not self.enhanced or self.last_seconds is None:
             return
-        parts = [f"{self.last_seconds:.1f} s"]
+        duration = f"{self.last_seconds:.1f} s"
+        if self.screen is not None:
+            self.screen.write(duration + "\n", role="metadata")
+            self.fresh_model = False
+            return
+        parts = [duration]
         if usage.get("completion_tokens"):
             parts.append(f"{usage['completion_tokens']} tokens")
-        if usage.get("prompt_tokens") and "cached_tokens" in usage:
-            share = usage["cached_tokens"] * 100 // usage["prompt_tokens"]
+        if (share := _cache_reuse(usage)) is not None:
             if share == 0 and self.fresh_model:
                 parts.append("new model, nothing cached yet")
             else:
                 parts.append(f"{share}% of the prompt reused")
         self.fresh_model = False
-        if self.screen is not None:
-            self.screen.write(" · ".join(parts) + "\n", role="metadata")
-        else:
-            self._say("  " + " · ".join(parts), to_err=True)
+        self._say("  " + " · ".join(parts), to_err=True)
 
     def _show_status(self) -> None:
         st = self.state
@@ -460,6 +457,9 @@ class Repl:
             f"Model: {st.model or 'console default'} · Tools: {st.tools} · Language: {language}"
         )
         self._say(f"Session: {saving} · {context}")
+        if st.cwd is not None:
+            self._say(f"Workspace: {output.literal(str(st.cwd))}")
+        self._say(f"Show thinking: {'on' if st.show_thinking else 'off'}")
         if self.last_usage is None:
             self._say("No completed turn in this run.")
             return
@@ -471,6 +471,8 @@ class Repl:
             ("reasoning", "reasoning_tokens"),
         )
         counts = " · ".join(f"{label} {usage.get(key, '—')}" for label, key in fields)
+        if (share := _cache_reuse(usage)) is not None:
+            counts += f" · cache reuse {share}%"
         self._say(f"Last turn ({model or 'console default'}, backend-reported tokens): {counts}")
 
     def _compact(self, *, trim: bool) -> None:
@@ -595,7 +597,7 @@ class Repl:
                 on_stream_rejected=self._disable_agent_stream if streaming else None,
                 on_answer=self._show_answer,
                 cancel=self.cancel,
-                approve=self.modal_approve,
+                approve=self._approve_tool if self.modal_approve is not None else None,
                 on_event=self.agent_event,  # the same one the local factory sets
             )
         except (XlrError, KeyboardInterrupt):

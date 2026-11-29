@@ -1,27 +1,28 @@
 # SPDX-License-Identifier: MIT
 """Workspace trust: tools act only in folders the user has trusted.
 
-Same idea as Claude Code's "Do you trust the files in this folder?" and
-Codex's trusted projects. A folder is trusted when it, or a parent, is in
-``[trust] dirs``. The home directory itself is never trusted implicitly:
-an agent with file tools there sees every dotfile and project at once.
+A trusted folder includes its descendants. A home grant covers ordinary
+workspaces below it, never the home's hidden entries (``~/.config``,
+``~/.kube``…) or the file tools' other protected paths: those need their own
+``xlr trust``.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
 
-
-def is_home(cwd: Path) -> bool:
-    return cwd.resolve() == Path.home().resolve()
+from xllama_remote.harness.permissions import Permissions
 
 
 def is_trusted(cwd: Path, trusted: list[Path]) -> bool:
     here = cwd.resolve()
-    for root in trusted:
-        root = root.resolve()
-        if root == Path.home().resolve() and here != root:
-            continue  # trusting ~ itself must not trust every folder under it
-        if here == root or root in here.parents:
+    home = Path.home().resolve()
+    for entry in trusted:
+        root = entry.resolve()
+        if here == root:
+            return True
+        if root in here.parents:
+            if root == home and Permissions(root).check_path(here, "write") is not None:
+                continue
             return True
     return False

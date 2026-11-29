@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Annotated
 
 import typer
@@ -11,7 +10,7 @@ import typer
 from xllama_remote import __version__
 from xllama_remote.cli import daemon, mcp, media, model, run, system
 from xllama_remote.cli.model import format_model_line
-from xllama_remote.cli.state import CwdOpt, State, ToolsOpt
+from xllama_remote.cli.state import State
 
 HELP_SECURITY = (
     "The xllama LAN API is plain HTTP with no authentication, "
@@ -59,8 +58,8 @@ def main(
     ] = 30.0,
     no_retry: Annotated[bool, typer.Option("--no-retry", help="Same as --wait 0.")] = False,
     repl_model: Annotated[str | None, typer.Option("--model", "-m", help="REPL: model id.")] = None,
-    repl_tools: ToolsOpt = "read",
-    repl_cwd: CwdOpt = Path("."),
+    repl_tools: run.ReplToolsOpt = None,
+    repl_cwd: run.SessionCwdOpt = None,
     accept_edits: Annotated[
         bool, typer.Option("--accept-edits", help="REPL: allow writes in cwd without asking.")
     ] = False,

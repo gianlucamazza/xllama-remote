@@ -19,8 +19,8 @@ from prompt_toolkit.styles import Style
 
 from xllama_remote.harness.language import NAMES
 from xllama_remote.harness.tools.registry import ALIASES, PROFILES
-from xllama_remote.ui.repl import ALIASES as COMMAND_ALIASES
-from xllama_remote.ui.repl import COMMANDS
+from xllama_remote.ui.commands import ALIASES as COMMAND_ALIASES
+from xllama_remote.ui.commands import COMMANDS, starts_command
 
 SLASH = re.compile(r"[ \t]*(/[a-z-]*)(?:[ \t]+(\S*))?")
 
@@ -49,7 +49,7 @@ class SlashCompleter(Completer):
             choices = self.models()
         else:
             choices = {
-                "/tools": (*PROFILES, *ALIASES),
+                "/tools": (*PROFILES, *ALIASES, "ask"),
                 "/lang": (*NAMES, "auto", "system"),
                 "/compact": ("trim",),
                 "/thinking": ("on", "off"),
@@ -57,11 +57,6 @@ class SlashCompleter(Completer):
         for choice in choices:
             if choice.startswith(argument) and choice.isprintable():
                 yield Completion(choice, start_position=-len(argument))
-
-
-def starts_command(text: str) -> bool:
-    """The menu opens by itself only for slash commands, never inside a prompt."""
-    return text.lstrip().startswith("/") and "\n" not in text
 
 
 def bind_editor_keys(keys: KeyBindings, completer: SlashCompleter, editing: Filter) -> None:

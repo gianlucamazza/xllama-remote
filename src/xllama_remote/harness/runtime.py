@@ -24,6 +24,7 @@ from xllama_remote.harness.agent import Agent, AgentEvent, AgentResult
 from xllama_remote.harness.cancel import CancelToken
 from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
 from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
+from xllama_remote.harness.language import normalize
 from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.models import ModelProfile, reply_budget
 from xllama_remote.harness.permissions import ApprovalRequest, Decision
@@ -37,7 +38,7 @@ REPLY_TOKENS = 512  # the reply budget before reply_budget() adjusts it per mode
 
 @dataclass
 class ConversationState:
-    """What a conversation needs between turns (no display settings)."""
+    """Turn settings and preferences shared by clients of a conversation."""
 
     model: str | None
     tools: str = "read"
@@ -51,6 +52,7 @@ class ConversationState:
     full_noted: bool = False  # "history no longer fits" said since the last compaction
     # The model profile's; unset fields are the backend's default.
     sampling: Sampling = field(default_factory=Sampling)
+    show_thinking: bool = False
 
     @property
     def agent(self) -> bool:
@@ -132,6 +134,9 @@ class SessionRuntime(Generic[S]):
         self.context_reported: int | None = None
         if session:
             state.history = list(session.messages)
+            if session.language is not None:
+                state.language = normalize(session.language)
+            state.show_thinking = session.show_thinking
 
     # -- model and settings ------------------------------------------------
 
@@ -194,10 +199,19 @@ class SessionRuntime(Generic[S]):
         return ModelSwitch(model, previous, notes=tuple(notes), warnings=tuple(warnings))
 
     def set_tools(self, profile: str) -> None:
+        if self.session:
+            self.session.set_header(tools=profile)
         self.state.tools = profile
 
     def set_language(self, code: str | None) -> None:
-        self.state.language = code
+        if self.session:
+            self.session.set_header(language=code or "auto")
+        self.state.language = normalize(code)
+
+    def set_show_thinking(self, show: bool) -> None:
+        if self.session:
+            self.session.set_header(show_thinking=show)
+        self.state.show_thinking = show
 
     # -- history -----------------------------------------------------------
 
@@ -285,6 +299,7 @@ class SessionRuntime(Generic[S]):
         self,
         line: str,
         *,
+        check_workspace: Callable[[], None] | None = None,
         on_progress: Callable[[RequestProgress], None] | None = None,
         on_delta: Callable[[StreamEvent], None] | None = None,
         on_stream_rejected: Callable[[], None] | None = None,
@@ -300,6 +315,7 @@ class SessionRuntime(Generic[S]):
         self.check_current()
         agent = self.agent_factory(st)
         agent.cancel = cancel
+        agent.check_workspace = check_workspace
         if on_event is not None:
             agent.on_event = on_event
         if approve is not None or self.approve is not None:
@@ -415,6 +431,7 @@ class Runtime(Protocol[S]):
     def switch_model(self, requested: str) -> ModelSwitch: ...
     def set_tools(self, profile: str) -> None: ...
     def set_language(self, code: str | None) -> None: ...
+    def set_show_thinking(self, show: bool) -> None: ...
     def check_current(self) -> None: ...
     def clear(self) -> None: ...
     def compact(self, *, trim: bool) -> Compacted: ...
