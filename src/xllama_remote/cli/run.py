@@ -41,6 +41,7 @@ from xllama_remote.harness.agent import (
     MAX_STEPS_LIMIT,
     SUCCEEDED,
     Agent,
+    AgentResult,
     StepTrace,
     TurnLimits,
     is_blank,
@@ -51,7 +52,7 @@ from xllama_remote.harness.models import (
     empty_reply_note,
     reply_budget,
 )
-from xllama_remote.harness.permissions import ApprovalRequest
+from xllama_remote.harness.permissions import ApprovalRequest, Mode
 from xllama_remote.harness.runtime import (
     REPLY_TOKENS,
     ConversationState,
@@ -233,27 +234,10 @@ def run(
         return
     max_steps = DEFAULT_MAX_STEPS if max_steps is None else max_steps
     max_tokens = REPLY_TOKENS if max_tokens is None else max_tokens
-    try:
-        with st.client() as probe:
-            model = st.pick_model(probe, model, session_model=session.model if session else None)
-            prof = st.model_profile(probe, model)
-            if temperature is not None:  # --temperature is an override on both paths
-                prof = prof.with_overrides(temperature=temperature)
-    except XlrError as exc:
-        fail(exc)
-    try:
-        if session is None and save:
-            session = store.create(model, cwd=str(cwd), tools=tools)
-        if session:
-            session.set_header(
-                model=model,
-                cwd=str(cwd),
-                tools=tools,
-                mode="default",
-                language=(normalize(lang) or "auto") if lang is not None else None,
-            )
-    except XlrError as exc:
-        fail(exc)
+    model, prof = _local_profile(st, model, session, temperature)
+    session = _local_session(
+        store, session, save=save, model=model, cwd=cwd, tools=tools, lang=lang
+    )
     warn_language(model, prof, language)
     if tools == "none":
         sampling = prof.sampling
@@ -274,6 +258,83 @@ def run(
             reasoning=prof.reasoning,
         )
         return
+    _local_agent_run(
+        st,
+        text,
+        session,
+        fmt,
+        model=model,
+        prof=prof,
+        tools=tools,
+        cwd=cwd,
+        mode=mode_for(accept_edits, yolo),
+        max_steps=max_steps,
+        max_tokens=max_tokens,
+        language=language,
+    )
+
+
+def _local_profile(
+    st: State, model: str | None, session: Session | None, temperature: float | None
+) -> tuple[str, ModelProfile]:
+    """The model a run in this process uses and its profile, with
+    ``--temperature`` as an override (as on the daemon path)."""
+    try:
+        with st.client() as probe:
+            chosen = st.pick_model(probe, model, session_model=session.model if session else None)
+            prof = st.model_profile(probe, chosen)
+            if temperature is not None:  # --temperature is an override on both paths
+                prof = prof.with_overrides(temperature=temperature)
+    except XlrError as exc:
+        fail(exc)
+    return chosen, prof
+
+
+def _local_session(
+    store: SessionStore,
+    session: Session | None,
+    *,
+    save: bool,
+    model: str,
+    cwd: Path,
+    tools: str,
+    lang: str | None,
+) -> Session | None:
+    """The session a run in this process writes to (a new one on --save), its
+    header updated to this run's settings."""
+    try:
+        if session is None and save:
+            session = store.create(model, cwd=str(cwd), tools=tools)
+        if session:
+            session.set_header(
+                model=model,
+                cwd=str(cwd),
+                tools=tools,
+                mode="default",
+                language=(normalize(lang) or "auto") if lang is not None else None,
+            )
+    except XlrError as exc:
+        fail(exc)
+    return session
+
+
+def _local_agent_run(
+    st: State,
+    text: str,
+    session: Session | None,
+    fmt: OutputFormat,
+    *,
+    model: str,
+    prof: ModelProfile,
+    tools: str,
+    cwd: Path,
+    mode: Mode,
+    max_steps: int,
+    max_tokens: int,
+    language: str | None,
+) -> None:
+    """``xlr run`` with tools in this process: one agent turn of a
+    :class:`SessionRuntime`, its result printed (exit 1 unless it succeeded)."""
     conversation = ConversationState(
         model=model,
         tools=tools,
@@ -292,7 +353,7 @@ def run(
                     model=s.model,
                     tools=s.tools,
                     cwd=cwd,
-                    mode=mode_for(accept_edits, yolo),
+                    mode=mode,
                     profile=prof,
                     max_steps=max_steps,
                     max_tokens=s.max_tokens,
@@ -311,18 +372,13 @@ def run(
             result = runtime.agent_turn(text)
     except XlrError as exc:
         fail(exc)
-    fields: dict[str, Any] = {
-        "final": result.final,
-        "stopped": result.stopped,
-        "steps": result.steps,
-        "model": model,
-        "finish_reason": result.finish_reason,
-        "usage": result.usage,
-        "trace": [step.as_dict() for step in result.trace],
-        "warnings": warnings,
-        "session": session.id if session else None,
-        "messages": result.new_messages,
-    }
+    fields = _result_fields(
+        result,
+        model=model,
+        warnings=warnings,
+        session=session.id if session else None,
+        messages=result.new_messages,
+    )
     _emit_result(fmt, fields)
     if result.stopped not in SUCCEEDED:  # a question back is a turn that worked
         raise typer.Exit(1)
@@ -394,21 +450,40 @@ def _attached_run(
                 sid = None
     except XlrError as exc:
         fail(exc)
-    fields: dict[str, Any] = {
+    fields = _result_fields(
+        result,
+        model=result.model,
+        warnings=warnings,
+        session=sid,
+        messages=conversation.history[before:],
+    )
+    _emit_result(fmt, fields)
+    if result.stopped not in SUCCEEDED:  # a question back is a turn that worked
+        raise typer.Exit(1)
+
+
+def _result_fields(
+    result: AgentResult,
+    *,
+    model: str | None,
+    warnings: list[str],
+    session: str | None,
+    messages: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """The result object of an agent run, the same in this process and through
+    the daemon (``render.result_object``)."""
+    return {
         "final": result.final,
         "stopped": result.stopped,
         "steps": result.steps,
-        "model": result.model,
+        "model": model,
         "finish_reason": result.finish_reason,
         "usage": result.usage,
         "trace": [step.as_dict() for step in result.trace],
         "warnings": warnings,
-        "session": sid,
-        "messages": conversation.history[before:],
+        "session": session,
+        "messages": messages,
     }
-    _emit_result(fmt, fields)
-    if result.stopped not in SUCCEEDED:  # a question back is a turn that worked
-        raise typer.Exit(1)
 
 
 def _emit_result(fmt: OutputFormat, fields: dict[str, Any], *, printed: bool = False) -> None:
