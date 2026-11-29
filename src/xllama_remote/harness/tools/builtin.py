@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from xllama_remote.harness import sandbox
+from xllama_remote.harness import procs, sandbox
 from xllama_remote.harness.context import truncate_text
 from xllama_remote.harness.permissions import NO_READ_NAMES, NO_WRITE_NAMES, PathEscape
 from xllama_remote.harness.tools.registry import Tool, ToolContext, ToolError
@@ -160,14 +160,8 @@ def run_shell(args: dict[str, Any], ctx: ToolContext) -> str:
         except sandbox.SandboxRefused as exc:
             raise ToolError(str(exc)) from exc
     try:
-        proc = subprocess.run(
-            cmd,
-            shell=not confined,
-            cwd=perms.cwd,
-            capture_output=True,
-            text=True,
-            timeout=SHELL_TIMEOUT_S,
-            stdin=subprocess.DEVNULL,
+        proc = procs.run(
+            cmd, shell=not confined, cwd=perms.cwd, timeout=SHELL_TIMEOUT_S, cancel=ctx.cancel
         )
     except subprocess.TimeoutExpired as exc:
         raise ToolError(f"timed out after {SHELL_TIMEOUT_S}s") from exc

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from xllama_remote.harness.permissions import Permissions, Risk
 
 if TYPE_CHECKING:
+    from xllama_remote.harness.cancel import CancelToken
     from xllama_remote.harness.web import Web
 
 
@@ -29,6 +30,7 @@ class ToolContext:
     cwd: Path
     permissions: Permissions
     web: Web | None = None  # what web_search/web_fetch share for the session
+    cancel: CancelToken | None = None  # the turn's: a long command stops on a cancel
 
 
 @dataclass(frozen=True)

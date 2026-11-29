@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`run_shell` and hooks leave no process behind, and stop on a cancel.** A command runs in a process group of its own, killed when it is done, when it times out and when the turn is cancelled (within 0.25 s, instead of up to the 60 s timeout). Before, a timeout killed only the shell: `npm run dev &` kept running, and a command that only started a background job was reported as timed out. The same as the bubblewrap sandbox already did with `--die-with-parent`.
+
 ## [0.3.0] - 2026-11-29
 
 Everything since v0.2.0, tagged `v0.3.0`. Entries describe the behaviour at release; intermediate steps are in the git history.
