@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `[[hooks]]` commands run in the agent's working folder: the session's folder in the daemon, no longer the folder `xlr daemon start` ran in (#67). A `pre_tool` hook that cannot start (its folder is gone) blocks the call, as exit 2 does; a `post_tool` one is a warning.
+- A console on the LAN, or a self-hosted `web_search` engine on it, is no longer reached through `HTTP_PROXY`/`HTTPS_PROXY` from the environment. A corporate proxy broke the connection, or received the prompts (#70). This covers loopback, private, link-local, CGNAT, ULA and `0.0.0.0` addresses, and local names (`localhost`, single-label names, `.localhost`, `.local`, `.lan`, `.home.arpa`, `.internal`). `SSL_CERT_FILE`/`SSL_CERT_DIR` still apply to them. Backends on the internet keep the proxy ([SECURITY.md](SECURITY.md#api-keys-and-network)).
 
 ## [0.2.0] - 2026-11-27
 
