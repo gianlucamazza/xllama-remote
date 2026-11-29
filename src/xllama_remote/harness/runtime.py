@@ -103,7 +103,59 @@ class NotCompacted(Exception):
 S = TypeVar("S", bound=ConversationState)
 
 
-class SessionRuntime(Generic[S]):
+class RuntimeBase(Generic[S]):
+    """What :class:`SessionRuntime` and the daemon's ``RemoteRuntime`` compute
+    the same way from the state they hold: the profile rule, the model picker
+    rows and the context accounting."""
+
+    state: S
+    list_models: Callable[[], Sequence[ModelInfo]] | None
+    backend_kind: str
+    context_reported: int | None
+
+    def apply_profile(self, prof: ModelProfile) -> None:
+        """Context, tools, reply budget, reasoning and sampling from a profile:
+        one rule at startup and on a model switch."""
+        st = self.state
+        st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
+        st.max_tokens = reply_budget(REPLY_TOKENS, prof)
+        st.reasoning = prof.reasoning
+        st.sampling = prof.sampling
+
+    def model_choices(self) -> list[ModelChoice]:
+        """The models a switch can pick from ([] when the backend lists none)."""
+        listed = list(self.list_models()) if self.list_models is not None else []
+        return model_choice.choices(listed, self.backend_kind)
+
+    def context_tokens(self) -> tuple[int, bool]:
+        """Tokens the conversation takes, and whether the backend reported them.
+
+        After a turn: that turn's prompt plus reply, as the backend counted them
+        (system prompt, tool definitions and environment blocks included). Before
+        the first one: the client-side estimate of the history, which leaves
+        those out."""
+        if self.context_reported is not None:
+            return self.context_reported, True
+        st = self.state
+        return (estimate_tokens(st.history) if st.history else 0), False
+
+    def note_context(self, usage: dict[str, int] | None) -> None:
+        prompt = (usage or {}).get("prompt_tokens")
+        self.context_reported = (
+            prompt + usage.get("completion_tokens", 0) if prompt and usage else None
+        )
+
+    def newly_full(self) -> bool:
+        """True once when older turns start being left out of requests."""
+        st = self.state
+        budget = st.n_ctx - reply_reserve(st.max_tokens)
+        if st.full_noted or estimate_tokens(st.history) <= budget:
+            return False
+        st.full_noted = True
+        return True
+
+
+class SessionRuntime(RuntimeBase[S]):
     """A conversation's state and the only code that changes it.
 
     ``session`` is the writer (None: in memory). ``agent_factory`` builds the
@@ -152,20 +204,6 @@ class SessionRuntime(Generic[S]):
             state.show_thinking = session.show_thinking
 
     # -- model and settings ------------------------------------------------
-
-    def apply_profile(self, prof: ModelProfile) -> None:
-        """Context, tools, reply budget, reasoning and sampling from a profile:
-        one rule at startup and on a model switch."""
-        st = self.state
-        st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
-        st.max_tokens = reply_budget(REPLY_TOKENS, prof)
-        st.reasoning = prof.reasoning
-        st.sampling = prof.sampling
-
-    def model_choices(self) -> list[ModelChoice]:
-        """The models a switch can pick from ([] when the backend lists none)."""
-        listed = list(self.list_models()) if self.list_models is not None else []
-        return model_choice.choices(listed, self.backend_kind)
 
     def switch_model(self, requested: str) -> ModelSwitch:
         """The only way a conversation changes model (``harness/model_choice`` rules).
@@ -336,33 +374,6 @@ class SessionRuntime(Generic[S]):
         st.full_noted = False
         self.context_reported = None  # until the next turn is counted
         return Compacted(before, describe(st.history), summary)
-
-    def context_tokens(self) -> tuple[int, bool]:
-        """Tokens the conversation takes, and whether the backend reported them.
-
-        After a turn: that turn's prompt plus reply, as the backend counted them
-        (system prompt, tool definitions and environment blocks included). Before
-        the first one: the client-side estimate of the history, which leaves
-        those out."""
-        if self.context_reported is not None:
-            return self.context_reported, True
-        st = self.state
-        return (estimate_tokens(st.history) if st.history else 0), False
-
-    def note_context(self, usage: dict[str, int] | None) -> None:
-        prompt = (usage or {}).get("prompt_tokens")
-        self.context_reported = (
-            prompt + usage.get("completion_tokens", 0) if prompt and usage else None
-        )
-
-    def newly_full(self) -> bool:
-        """True once when older turns start being left out of requests."""
-        st = self.state
-        budget = st.n_ctx - reply_reserve(st.max_tokens)
-        if st.full_noted or estimate_tokens(st.history) <= budget:
-            return False
-        st.full_noted = True
-        return True
 
     def _save(self, messages: list[Message], model: str | None) -> None:
         if self.session:

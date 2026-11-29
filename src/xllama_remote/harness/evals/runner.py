@@ -462,31 +462,19 @@ def _one(
     seconds = time.monotonic() - start
     reply_lang = judge(done.reply) if done.reply and done.got is None else None
     outcome = Outcome(case, root, done.got, done.got_args, done.reply, reply_lang)
-    offered = [t.name for t in tools]
+    offered = {t.name for t in tools}
     wanted = [name for name in case.expect if name]
-    return CaseResult(
-        id=case.id,
-        category=case.category,
-        lang=case.lang,
-        expect=list(case.expect),
-        got=done.got,
-        got_args=done.got_args,
+    return _case_result(
+        case,
+        done,
+        tools,
         checks=score(outcome),
-        text_instead_of_call=done.got is None and any(case.expect) and None not in case.expect,
         reply_lang=reply_lang,
-        lang_ok=(reply_lang == case.lang) if reply_lang else None,
-        seconds=round(seconds, 2),
+        seconds=seconds,
         error=error,
-        reply=done.reply[:300],
-        offered=offered,
-        offered_ok=bool(set(wanted) & set(offered)) if wanted and tools else None,
+        text_instead_of_call=done.got is None and any(case.expect) and None not in case.expect,
+        offered_ok=bool(set(wanted) & offered) if wanted and tools else None,
         asked_after_error=done.asked,
-        prompt_tokens=done.usage.get("prompt_tokens"),
-        cached_tokens=done.usage.get("cached_tokens"),
-        completion_tokens=done.usage.get("completion_tokens"),
-        reasoning_tokens=done.usage.get("reasoning_tokens"),
-        finish_reason=done.finish,
-        trace=done.trace,
     )
 
 
@@ -529,6 +517,35 @@ def _one_task(
             read=done.read,
         )
         checks = score(outcome)
+    return _case_result(
+        case,
+        done,
+        tools,
+        checks=checks,
+        reply_lang=reply_lang,
+        seconds=time.monotonic() - start,
+        error=error,
+        text_instead_of_call=False,  # scored on the outcome, not on a first call
+        stopped=done.stopped,
+        steps=done.steps,
+        verified=done.verified,
+        changed=list(done.changed),
+        read=list(done.read),
+    )
+
+
+def _case_result(
+    case: Case,
+    done: _Run,
+    tools: list[Tool],
+    *,
+    checks: dict[str, bool | None],
+    reply_lang: str | None,
+    seconds: float,
+    error: str | None,
+    **mode: Any,
+) -> CaseResult:
+    """The fields both case modes fill the same way; ``mode`` has the rest."""
     return CaseResult(
         id=case.id,
         category=case.category,
@@ -537,10 +554,9 @@ def _one_task(
         got=done.got,
         got_args=done.got_args,
         checks=checks,
-        text_instead_of_call=False,  # scored on the outcome, not on a first call
         reply_lang=reply_lang,
         lang_ok=(reply_lang == case.lang) if reply_lang else None,
-        seconds=round(time.monotonic() - start, 2),
+        seconds=round(seconds, 2),
         error=error,
         reply=done.reply[:300],
         offered=[t.name for t in tools],
@@ -549,12 +565,8 @@ def _one_task(
         completion_tokens=done.usage.get("completion_tokens"),
         reasoning_tokens=done.usage.get("reasoning_tokens"),
         finish_reason=done.finish,
-        stopped=done.stopped,
-        steps=done.steps,
-        verified=done.verified,
-        changed=list(done.changed),
-        read=list(done.read),
         trace=done.trace,
+        **mode,
     )
 
 
