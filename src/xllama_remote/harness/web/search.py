@@ -21,6 +21,7 @@ from typing import Any, Protocol
 
 import httpx
 
+from xllama_remote.api import network
 from xllama_remote.harness.context import TOOL_OUTPUT_LIMIT
 from xllama_remote.harness.tools import ToolError
 from xllama_remote.harness.web.fetch import USER_AGENT
@@ -63,6 +64,8 @@ def _get(url: str, *, params: dict[str, Any], headers: dict[str, str], who: str)
             params=params,
             headers={"User-Agent": USER_AGENT, "Accept": "application/json", **headers},
             timeout=TIMEOUT_S,
+            # A self-hosted engine on the LAN never through a proxy (#70).
+            **network.options(url),
         )
     except httpx.HTTPError as exc:
         raise ProviderError(f"{who} is not reachable: {exc}") from exc

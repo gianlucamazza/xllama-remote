@@ -34,6 +34,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `api/sse` | `data:` frames with `[DONE]` tracking; NDJSON for `/api/pull` |
 | `api/sampling` | `Sampling` (temperature, top_p, top_k, repetition_penalty) and which fields a server takes: the OpenAI ones everywhere, more only where xllama's `/health` `sampling` lists them; the client negotiates once, lazily |
 | `api/wire` | The chat wire format, no I/O: `Completion`, `ToolCall`, `StreamEvent`, `ModelInfo` and their parsers (replies, tool calls, usage, reasoning fields) |
+| `api/network` | Whether a host is on this machine or the LAN (no DNS), so its requests skip the environment's proxy but keep its CA settings (#70) |
 | `api/client` | Transport and every LAN API endpoint; 503 retry; truncation detection; stream assembly |
 | `harness/turn` | Builds every request (profile, tools, system prompt, environment) for the REPL, `xlr run` and the evals |
 | `harness/models` | `ModelProfile`: per-field resolution (override → backend → models.dev → catalogue → default); reply and request budgets |
