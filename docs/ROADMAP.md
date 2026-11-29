@@ -1,5 +1,19 @@
 # Roadmap
 
+## v0.3.0 (released 2026-11-29)
+
+- **Multi-step tasks, measured** ([ADR 0003](adr/0003-agent-turn-protocol-and-context-budget.md), accepted):
+  - a reply budget with a ceiling that never exceeds the context, checked against the server's own counts, and `truncated` as an outcome of its own (#83);
+  - the turn protocol (`finish`/`ask_user` on `tool_choice: required`) behind eval variants, with `auto` as the default until the reasoning budget is measured (#87, #90).
+- **Prompt warm-up on xllama** (#92, #97): the REPL and the daemon have the console prefill the next turn's opening while you type. The first turn on qwen3-4b went from 32.1 s to 2.0–4.0 s.
+- **Fullscreen chat** (#84, #85, #88): transcript, fixed editor, live turn status, command panels, a profile selector for `/tools`, approvals for a chat's workspace edits, trust for the home workspace.
+- **Daemon follow-ups**:
+  - hooks run in the session's folder (#89);
+  - idle sessions are closed (#93);
+  - `xlr run`'s limits go with the turn (#96);
+  - the web client switches model and tools and deletes a session (#95).
+- **Network:** a LAN console is never reached through the environment's proxy, and its CA settings still apply (#94).
+
 ## v0.2.0 (released 2026-11-27)
 
 - Every LAN API endpoint as a command: `health`, `model ls`/`show`/`pull`, `run -t none` (chat), `embed`, `image`, `train status`/`prefs`

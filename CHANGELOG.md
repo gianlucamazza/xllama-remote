@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
+Everything since v0.2.0, tagged `v0.3.0`. Entries describe the behaviour at release; intermediate steps are in the git history.
+
 ### Added
 
 - **The turn protocol of [ADR 0003](docs/adr/0003-agent-turn-protocol-and-context-budget.md) (points 1–8), behind eval variants.**
