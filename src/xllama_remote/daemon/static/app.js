@@ -703,6 +703,9 @@ function handle(event, turn) {
       settle(event.approval);
       break;
     case "warning":
+      turn.warned = true; // an agent turn says why it stopped: finish adds nothing
+      addMessage("note", clip(event.message));
+      break;
     case "info":
     case "retry":
       addMessage("note", clip(event.message));
@@ -739,7 +742,12 @@ function finish(event, turn) {
     showWhere();
   }
   if (!turn.answer && final) turn.answer = addMessage("assistant", visible(final));
-  if (!final) {
+  // A plain-chat reply cut off at max_tokens is not a complete answer (the
+  // CLI says so too); an agent turn has already said why it stopped.
+  if (final && event.stopped === "truncated" && !turn.warned) {
+    addMessage("note", "The reply hit max_tokens: it may be cut off.");
+  }
+  if (!final && !turn.warned) {
     const why =
       event.finish_reason === "length"
         ? "The reply ran out of tokens while the model was still reasoning."

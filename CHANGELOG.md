@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The web client says when a chat reply hit `max_tokens`** and may be cut off, as the CLI and the REPL do. An agent turn's own warning (cut off, invalid reply) is no longer followed by a second, generic note.
 - **`read_file` and `grep` read a file a line at a time** (#98): a huge file or a one-line dump in the working folder can no longer use up the memory of xlr or the daemon (20 MiB had peaked at 42–212 MB). At most 2000 characters of a line are kept, and a longer line is marked `[line cut at 2000 characters]`. `edit_file` on a binary file says it edits text only.
 - **`run_shell` and hooks leave no process behind, and stop on a cancel** (#100). A command runs in a process group of its own, killed when it is done, when it times out and when the turn is cancelled (within 0.25 s, instead of up to the 60 s timeout). Before, a timeout killed only the shell: `npm run dev &` kept running, and a command that only started a background job was reported as timed out. The same as the bubblewrap sandbox already did with `--die-with-parent`.
 
