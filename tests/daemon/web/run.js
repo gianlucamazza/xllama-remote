@@ -354,6 +354,31 @@ const checks = {
     assert.ok(!env.get("where").textContent.includes("2026"));
   },
 
+  async "a chat reply cut off at max_tokens says so, an agent turn's warning is not repeated"() {
+    const run = async (...events) => {
+      const env = boot({ store: { "xlr-open": "A" }, routes: [
+        [(p) => p === "/v1/sessions/A", () => session("A", true)],
+      ] });
+      await tick();
+      env.streams[0].push(events.map((e, i) => frame(`e.1-${i}`, e)).join(""));
+      await tick();
+      return env.get("messages").textContent;
+    };
+    const cut = { type: "done", stopped: "truncated", finish_reason: "length" };
+    let text = await run({ type: "turn" }, { ...cut, final: "Half an ans" });
+    assert.ok(text.includes("Half an ans") && text.includes("hit max_tokens"), text);
+
+    text = await run({ type: "turn" },
+                     { type: "warning", message: "the reply was cut off at max_tokens (512)" },
+                     { ...cut, final: "Other half" });
+    assert.ok(text.includes("cut off at max_tokens (512)") && !text.includes("hit max_tokens"), text);
+
+    text = await run({ type: "turn" },
+                     { type: "warning", message: "invalid reply: text where a tool call was required: x" },
+                     { type: "done", final: "", stopped: "invalid_reply" });
+    assert.ok(text.includes("invalid reply") && !text.includes("returned no answer"), text);
+  },
+
   async "a duplicated tab gets its own client id"() {
     const env = boot({ store: { "xlr-client": "web-copied" }, windowName: "" });
     await tick();
