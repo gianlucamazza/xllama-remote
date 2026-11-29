@@ -240,3 +240,7 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - `xlr --help` states that the LAN API is plain HTTP with no authentication and is for a trusted LAN or a private tunnel.
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
+
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/gianlucamazza/xllama-remote/releases/tag/v0.2.0
