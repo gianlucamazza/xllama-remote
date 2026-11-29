@@ -37,6 +37,7 @@ from xllama_remote.daemon import folder_grant
 from xllama_remote.daemon.gate import ConsoleGate
 from xllama_remote.harness.agent import AgentEvent
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
+from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.permissions import ApprovalRequest, Decision
 from xllama_remote.harness.runtime import ConversationState, NotCompacted, SessionRuntime
 from xllama_remote.harness.sessions import (
@@ -276,6 +277,9 @@ class Service:
     # Told the open session ids whenever they change (the daemon's state file
     # lists them, so a --no-daemon process can refuse those sessions, #43).
     on_open: Callable[[list[str]], None] | None = None
+    # The models a session can switch to (``harness/model_choice`` rows from
+    # the backend's list), built by the CLI layer; None lists nothing.
+    model_choices: Callable[[], list[ModelChoice]] | None = None
     sessions: dict[str, OpenSession] = field(default_factory=dict)
     # One console request at a time across sessions (daemon/gate.py); the
     # CLI layer sets the same gate as the console client's compute_gate.
@@ -379,6 +383,19 @@ class Service:
 
     def list_sessions(self) -> list[dict[str, Any]]:
         return [info.__dict__ for info in self.store.list()]
+
+    def models(self) -> dict[str, Any]:
+        """``GET /v1/models``: the rows of the REPL's ``/model`` picker. Empty
+        when the backend lists nothing (a switch is then not checked, the
+        ``harness/model_choice`` rules); a list that cannot be read raises
+        the client's error (502 ``backend_error``), never an empty list."""
+        rows = self.model_choices() if self.model_choices is not None else []
+        return {
+            "models": [
+                {"id": r.id, "display": r.display, "active": r.active, "on_backend": r.on_backend}
+                for r in rows
+            ]
+        }
 
     def create(
         self, *, model: str | None, tools: str, cwd: str | None, mode: str = "default"
@@ -979,7 +996,13 @@ class Service:
                     "budget": reply.budget,
                 }
             context, reported = runtime.context_tokens()
-            end.update(context=context, context_reported=reported, full=runtime.newly_full())
+            end.update(
+                context=context,
+                context_reported=reported,
+                full=runtime.newly_full(),
+                # The session's model; ``model`` is what the backend's reply named.
+                session_model=runtime.state.model,
+            )
         except TurnCancelled:
             end = {"type": "cancelled", "message": "The turn was cancelled; nothing saved."}
         except XlrError as exc:

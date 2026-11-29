@@ -12,7 +12,11 @@
 // - an approval is answered only by a tap on Allow or Deny. Leaving the
 //   session declines what is open; closing or reloading the tab leaves it to
 //   the daemon, which re-sends it on reconnect and denies it when nobody
-//   comes back within its grace (30 s).
+//   comes back within its grace (30 s);
+// - model, tools and delete go through the daemon, which applies the REPL's
+//   rules (#71): a refused model keeps the old one, a tool profile needs a
+//   trusted folder; the page shows the daemon's reason. Delete is confirmed
+//   in the page, never with a browser dialog.
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -20,11 +24,22 @@ const store = window.sessionStorage;
 const ENV_TAG = "<environment_context>";
 const END = new Set(["done", "error", "cancelled"]);
 const PREVIEW = 400; // characters of a tool line shown
+const TOOL_PROFILES = [
+  ["none", "Chat (no tools)"],
+  ["read", "Read files"],
+  ["edit", "Edit files"],
+  ["shell", "Shell"],
+];
 
 const state = {
   token: store.getItem("xlr-token"),
   client: tabClientId(),
   session: null, // the open session's id
+  info: null, // { model, tools, cwd } of the open session, as the daemon last said
+  models: [], // GET /v1/models rows for the picker
+  busy: false, // a turn is being posted or read
+  updating: null, // the session whose PATCH or DELETE is on its way
+  confirming: false, // the delete confirmation is open
   reader: null, // { session, controller } of the turn being read
   pending: new Map(), // approval id -> { card, session, timer }
 };
@@ -105,7 +120,7 @@ function explain(error) {
   if (error.status === 401) return "The token was refused. Paste it again.";
   if (error.code === "controller_attached") return "This session is in use by another client.";
   if (error.code === "busy") return "The console is busy with another session. Try again shortly.";
-  return error.message;
+  return visible(error.message); // it may quote a folder name or a model id
 }
 
 // A refused token (rotated, or the daemon restarted with a new one): back to
@@ -173,6 +188,8 @@ function leaveSession(reason) {
   stopReading();
   declineAll(reason);
   state.session = null;
+  state.info = null;
+  state.models = [];
   store.removeItem("xlr-open");
 }
 
@@ -253,7 +270,8 @@ async function openSession(id) {
     store.setItem("xlr-open", id);
     $("title").textContent =
       session.title && session.title !== "(empty)" ? visible(session.title) : "New session";
-    $("where").textContent = visible([session.tools, session.cwd].filter(Boolean).join(" · "));
+    state.info = { model: session.model, tools: session.tools || "none", cwd: session.cwd };
+    resetSettings();
     banner("");
     renderHistory(session.messages || []);
     show("chat");
@@ -262,6 +280,7 @@ async function openSession(id) {
     } else {
       setBusy(false);
     }
+    loadModels(id);
   } catch (error) {
     if (error.status === 401) return; // signedOut() showed the login
     // Deleted, or the daemon is down: never a blank page, back to the list.
@@ -271,9 +290,25 @@ async function openSession(id) {
 }
 
 function setBusy(busy) {
-  $("send").disabled = busy;
+  state.busy = busy;
   $("stop").hidden = !busy;
   $("messages").setAttribute("aria-busy", busy ? "true" : "false");
+  syncControls();
+}
+
+// A change of another session (left while it was on its way) locks nothing here.
+function changing() {
+  return state.updating !== null && state.updating === state.session;
+}
+
+// One thing at a time on a session: no change while a turn runs (the daemon
+// would say turn_running), no message while a change is on its way.
+function syncControls() {
+  $("send").disabled = state.busy || changing() || state.confirming;
+  const locked = state.busy || changing() || !state.session;
+  for (const id of ["model", "tools", "cwd", "tools-apply", "delete", "delete-yes", "delete-no"]) {
+    $(id).disabled = locked;
+  }
 }
 
 function banner(text) {
@@ -316,6 +351,224 @@ $("stop").addEventListener("click", async () => {
   } catch (error) {
     if (error.code !== "no_turn" && error.status !== 401) banner(explain(error));
   }
+});
+
+// -- model, tools, delete (#71) --------------------------------------------
+
+function sessionPath(session) {
+  return "/v1/sessions/" + encodeURIComponent(session);
+}
+
+function settingsError(text) {
+  $("settings-error").textContent = text;
+}
+
+function showWhere() {
+  const info = state.info || {};
+  const tools = info.tools && info.tools !== "none" ? info.tools : null;
+  $("where").textContent = visible([info.model, tools, info.cwd].filter(Boolean).join(" · "));
+}
+
+function resetSettings() {
+  settingsError("");
+  $("model-note").textContent = "";
+  askDelete(false);
+  renderModels();
+  renderTools();
+  showWhere();
+}
+
+function option(value, label, disabled = false) {
+  const node = element("option", "", label);
+  node.value = value;
+  node.disabled = disabled;
+  return node;
+}
+
+// The same model as harness/model_choice.validate matches it: case aside, and
+// a bare name for a listed "name:latest" (Ollama).
+function sameModel(a, b) {
+  const base = (id) => String(id ?? "").toLowerCase().replace(/:latest$/, "");
+  return Boolean(a) && Boolean(b) && base(a) === base(b);
+}
+
+// The rows of the REPL's /model: chat models, the active one first; on xllama
+// also catalogue models not downloaded yet, shown but not selectable.
+function renderModels() {
+  const select = $("model");
+  const model = state.info ? state.info.model : null;
+  const listed = state.models.find((row) => sameModel(row.id, model));
+  const current = listed ? listed.id : model; // the backend's spelling
+  select.replaceChildren();
+  if (!listed) {
+    // Not listed (or nothing listed): still the one in use. null: the daemon
+    // picks one when the session first opens.
+    select.append(option(current || "", current ? visible(current) : "Default model"));
+  }
+  for (const row of state.models) {
+    const marks = [];
+    if (row.active) marks.push("active");
+    if (!row.on_backend) marks.push("not downloaded");
+    let label = visible(row.id);
+    if (row.display && row.display !== row.id) label += " · " + visible(row.display);
+    if (marks.length) label += " (" + marks.join(", ") + ")";
+    select.append(option(row.id, label, !row.on_backend));
+  }
+  select.value = current || "";
+}
+
+function renderTools() {
+  const select = $("tools");
+  const current = state.info ? state.info.tools : "none";
+  select.replaceChildren();
+  for (const [value, label] of TOOL_PROFILES) select.append(option(value, label));
+  // A profile set elsewhere (the REPL's /tools web, all): shown as it is.
+  if (!TOOL_PROFILES.some(([value]) => value === current)) {
+    select.append(option(current, visible(current)));
+  }
+  select.value = current;
+  $("cwd").value = state.info && state.info.cwd ? state.info.cwd : "";
+}
+
+async function loadModels(session) {
+  try {
+    const { models } = await api("GET", "/v1/models");
+    if (state.session !== session) return;
+    state.models = models;
+    renderModels();
+    $("model-note").textContent = models.length
+      ? ""
+      : "The backend lists no models: the session keeps the one it has.";
+  } catch (error) {
+    if (state.session !== session || error.status === 401) return;
+    state.models = [];
+    renderModels();
+    $("model-note").textContent =
+      error.code === "backend_error"
+        ? "The backend could not list its models: " + explain(error)
+        : explain(error);
+  }
+}
+
+// What a PATCH answered is the session now: model, tools and folder as applied.
+function applied(reply) {
+  state.info = { model: reply.model, tools: reply.tools || "none", cwd: reply.cwd };
+  renderModels();
+  renderTools();
+  showWhere();
+}
+
+function startChange(session) {
+  state.updating = session;
+  syncControls();
+}
+
+function endChange(session) {
+  if (state.updating === session) state.updating = null;
+  syncControls();
+}
+
+async function update(session, changes) {
+  startChange(session);
+  try {
+    const reply = await api("PATCH", sessionPath(session), changes);
+    if (state.session === session) applied(reply);
+    return reply;
+  } finally {
+    endChange(session);
+  }
+}
+
+$("model").addEventListener("change", async () => {
+  const session = state.session;
+  const wanted = $("model").value;
+  if (!session || !state.info || !wanted || sameModel(wanted, state.info.model)) return;
+  if (state.busy || changing()) return renderModels();
+  settingsError("");
+  try {
+    const reply = await update(session, { model: wanted });
+    if (state.session !== session) return;
+    const done = reply.switch || {};
+    if (!done.ok) {
+      settingsError(visible(done.error || "The model was not changed."));
+      return;
+    }
+    addMessage("note", "model: " + visible(reply.model));
+    for (const line of [...(done.notes || []), ...(done.warnings || [])]) {
+      addMessage("note", clip(line));
+    }
+    loadModels(session); // what the backend has active may have changed
+  } catch (error) {
+    if (state.session !== session || error.status === 401) return;
+    renderModels(); // back to the model in use
+    settingsError(explain(error));
+  }
+});
+
+$("tools-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const session = state.session;
+  if (!session || state.busy || changing()) return;
+  const changes = { tools: $("tools").value };
+  const cwd = $("cwd").value.trim();
+  if (cwd) changes.cwd = cwd;
+  settingsError("");
+  try {
+    const reply = await update(session, changes);
+    if (state.session !== session) return;
+    const where = reply.cwd ? " in " + visible(reply.cwd) : "";
+    addMessage("note", "tools: " + visible(reply.tools) + where);
+  } catch (error) {
+    // The form keeps what was typed (a folder to trust first, say); the
+    // header line shows what the session has.
+    if (state.session !== session || error.status === 401) return;
+    settingsError(explain(error));
+  }
+});
+
+function askDelete(open) {
+  state.confirming = open;
+  $("delete-confirm").hidden = !open;
+  $("delete").hidden = open;
+  syncControls(); // no message is sent while the question is open
+}
+
+$("delete").addEventListener("click", () => {
+  if (!state.session || state.busy || changing()) return;
+  settingsError("");
+  askDelete(true);
+  $("delete-no").focus(); // into the dialog, on the safe answer
+});
+
+$("delete-no").addEventListener("click", () => {
+  askDelete(false);
+  $("delete").focus();
+});
+
+$("delete-yes").addEventListener("click", async () => {
+  const session = state.session;
+  if (!session || state.busy || changing()) return;
+  startChange(session);
+  let gone = null; // null: deleted; else the message for the list
+  try {
+    await api("DELETE", sessionPath(session));
+  } catch (error) {
+    if (error.status === 401) return;
+    if (error.code !== "not_found") {
+      if (state.session === session) {
+        askDelete(false);
+        settingsError(explain(error));
+      }
+      return;
+    }
+    gone = "That session was already deleted.";
+  } finally {
+    endChange(session);
+  }
+  if (state.session !== session) return;
+  leaveSession(null);
+  await listSessions();
+  if (gone) $("sessions-error").textContent = gone;
 });
 
 // -- events -----------------------------------------------------------------
@@ -477,6 +730,14 @@ function handle(event, turn) {
 
 function finish(event, turn) {
   const final = event.final || "";
+  // The session's model, not event.model (the name the backend's reply
+  // gave, which may be a dated id or an alias): a new session gets its model
+  // when it first opens.
+  if (typeof event.session_model === "string" && event.session_model && state.info) {
+    state.info.model = event.session_model;
+    renderModels();
+    showWhere();
+  }
   if (!turn.answer && final) turn.answer = addMessage("assistant", visible(final));
   if (!final) {
     const why =

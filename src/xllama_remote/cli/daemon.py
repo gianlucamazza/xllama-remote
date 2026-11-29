@@ -19,6 +19,7 @@ from xllama_remote.daemon import DEFAULT_PORT, auth
 from xllama_remote.daemon import state as state_mod
 from xllama_remote.daemon.gate import ConsoleGate
 from xllama_remote.daemon.service import OpenRuntime, Service
+from xllama_remote.harness import model_choice
 from xllama_remote.harness import trust as trust_mod
 from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.runtime import ConversationState, SessionRuntime
@@ -152,6 +153,11 @@ def start_cmd(
                 trusted=lambda path: trust_mod.is_trusted(path, cfgmod.trusted_dirs()),
                 approval_timeout_s=_approval_timeout(),
                 gate=gate,
+                # The same rows as the REPL's /model, re-read: the active model
+                # changes. A failed read is an error, not an empty list.
+                model_choices=lambda: model_choice.choices(
+                    st.models(client, refresh=True), st.backend(client)
+                ),
             )
             serve(
                 host,

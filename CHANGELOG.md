@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Measured first:** `xlr model eval --variant protocol-auto|protocol-required|protocol-after-call|protocol-after-call-env-off`. The default stays `auto` (today's loop). On lfm25-8b-a1b the protocol removes plans written as text, but the failures move to the reasoning ceiling, so it is measured again once the server's reasoning budget ships (ADR 0003, amendment of 2026-11-29). In `task` rows, an `asked` run keeps its question as the reply (its language is judged too), and only a `done` run can pass `answer`.
   - MCP tools named `finish` or `ask_user` are exposed as `<server>_finish`/`<server>_ask_user`. Tool arguments with a JSON-schema `minLength` are checked against it.
 
+- **The web client switches the model and the tool profile and deletes a session (#71).** A settings panel in the chat view offers the chat models the REPL's `/model` offers, a tool profile with its folder, and delete with a confirmation inside the page. The daemon's rules apply: a model it refuses keeps the old one and the page says why, and a tool profile needs a trusted folder. The daemon adds `GET /v1/models`, which returns the picker's rows (`502` when the backend's list cannot be read), and the `done` event carries `session_model`, the session's model, beside `model`, the name the backend's reply gave.
+
 ### Changed
 
 - The CLI and fullscreen folder prompt support persistent trust for the home workspace and its ordinary subfolders. The home's hidden entries (`.bashrc`, `.config`, `.kube`…) stay out of reach of the tools and are not trusted along with the home. Config edits keep the file's permissions.
