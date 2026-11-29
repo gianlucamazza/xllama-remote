@@ -1,7 +1,7 @@
 # ADR 0003: the agent turn protocol and the context budget
 
 - **Status:** proposed
-- **Date:** 2026-11-27
+- **Date:** 2026-11-27; amended 2026-11-27 and 2026-11-29
 - **Issues:** #79 (this ADR); measurement in #77 (per-request trace) and #78 (`--suite task`)
 
 ## Context
@@ -130,6 +130,55 @@ This adds two decisions to point 10:
 - **A ceiling for reasoning replies.** A reasoning model's reply, thinking included, gets at most `REASONING_REPLY_TOKENS` (1536, about two minutes on the console), or a larger `--max-tokens`. The request is never more than the room the prompt leaves. When xllama ships a per-request reasoning budget (#680, reported per model in `/v1/models` capabilities), the ceiling splits into thinking and answer through that field. Until then `max_tokens` is the only cap the contract guarantees.
 - **Only a count grounded in the server's refuses.** The estimate runs 1.2–2x high, so with it alone the request goes to the server, which counts exactly. A calibrated count needs a server whose `prompt_tokens` is the whole prompt: one that reports `cached_tokens` (Ollama with its cache reports only what it evaluated). `ContextBudgetError` says `param="tools"` when dropping the schemas could make room, so recovery tries fewer tools first.
 - **Every reply streams on xllama.** `complete()` sends `stream: true` when `/health` reports `tools_stream`. A stream carries keepalives every 5 s, also during a buffered tool proposal (#594). A failed SSE write aborts the decode: the xllama gates measured 9 s from disconnect to free slot. A JSON request is never aborted, so streaming is what lets a cancelled or timed-out turn give the console back.
+
+## Amendment, 2026-11-29: what the C1 measurements change (points 2, 7)
+
+Two measurements after the budget and outcomes shipped. Both runs use lfm25-8b-a1b at n_ctx 8192, `--suite task --repeat 3`, with the console reserved and the package logged at the start and end of each run.
+
+**C1 on xllama 1.11.0.2359.** 6/21 passed: inspect 6/6, fix and change 0/15. Six runs stopped `truncated` at the 1536 ceiling. Over the run, the calibrated count is a median 1.04× the server's count, down from 1.25× for the estimate. No request got `503`. So the budget now holds, and plans written as text are again the main failure.
+
+**Environment block on and off, xllama 1.11.0.2473.** Base is the default `<environment_context>` user message; `env-off` has no block.
+
+| | Base | `env-off` |
+| --- | --- | --- |
+| task cases passed | 7/21 | 8/21 |
+| fix | 1/9 | 4/9 |
+| inspect | 6/6 | 4/6 |
+| `task_verified` (fix and change) | 2/15 | 4/15 |
+| runs ending on a `{"analysis": …}` plan | 7 | 1 |
+| runs ending `truncated` | 3 | 7 |
+| runs ending `error` (repeated invalid calls) | 0 | 2 |
+| runs ending `max_steps` | 1 | 0 |
+| median seconds per case | 93 | 167 |
+
+- **What is measured.** The block is strongly associated with the plans written as text: 7 against 1 (Fisher's exact test, p ≈ 0.045, one run of three trials per arm, so borderline). The plans match Terminus-2's reply format (`analysis`, `plan`, `commands`). The likely reason is that a tagged environment block reads like the start of an agent-benchmark transcript to this model. That reason is an inference, and the effect needs the C2 runs to confirm it.
+- **What is not settled.** Without the block, more runs act, then run out of room: 7 truncated against 3. `task_verified` 4/15 against 2/15 is within noise (p ≈ 0.65). Inspect drops from 6/6 to 4/6. In one of the two failures the model made no tool call and answered that it had no information about the project; the block's working directory may be what it was missing, but that is an inference. The other failure read the files and gave an incomplete answer.
+- **What follows.** Turning the block off would trade one failure for another, so the default stays. Under `protocol-required` a plan written as text can no longer end a task (point 1). Under `protocol-after-call` it still can on step 1: one of the base run's 7 plans came before any call (`task-addtest-it`). Whether the block still costs anything is a question for the C2 variants, measured against the protocol and not on `auto`.
+
+These results and the published guidance on forced tool use revise three decisions:
+
+1. **Point 2: the control tools' schemas are strict.**
+   - `finish` takes one `answer` string; `ask_user` takes one `question` string.
+   - Each argument is in `required`, with `minLength: 1` and `additionalProperties: false`. The server's grammar then builds a call that has its argument, where the server applies the schema (llama.cpp does).
+   - The client check in point 2 stays, for servers that do not apply the schema.
+2. **Point 7: `protocol-after-call` is the candidate default, and `protocol-required` is its control.**
+   - The spike measured `required` from the first step at irrelevance 26 → 20: on step 1 a direct answer is a text reply, and `required` forbids it.
+   - Clients that force a tool call usually reset it to `auto` once a call has been made, so the model can answer. The OpenAI Agents SDK does this by default (`reset_tool_choice`) to avoid loops. Here, `finish` already gives a forced run a way out, so the reset is not needed for that. `protocol-after-call` goes the other way: `auto` on step 1, where a direct answer is right, and `required` once the task has started acting, where a plan written as text is the failure.
+   - Both are measured. The candidate wins only on the numbers.
+3. **Point 7: `protocol-required-reasoning` is dropped.**
+   - At n_ctx 8192 the reply budget is the second failure after plans written as text: 3 to 7 runs in 21 end `truncated`, and more when the model acts instead of writing a plan.
+   - Reasoning sent back adds hundreds of prompt tokens a step and slows decode as the context fills.
+   - A variant whose cost is already the measured bottleneck is not worth a console slot. It can come back if the reasoning budget (#680) frees room.
+
+The measurements for C2 follow from this:
+
+- **Variants:**
+  - `protocol-after-call`, `protocol-required` and base, on `--suite task` and `v1`, `--repeat 3`, compared per case;
+  - `protocol-after-call` with `env-off`, so the protocol and the environment axes are measured together.
+- **Instruct models:** the same cases on models without reasoning that the catalogue offers with tools. This tells whether the remaining failures come from reasoning eating the budget or from the model's ability.
+  - `lfm25-1.2b-instruct` against `lfm25-1.2b-thinking`: the same family and size, so the pair isolates reasoning;
+  - `llama32-3b` and `lfm2-2.6b`: larger instruct models from other families, for comparison with the 8B.
+- **Reasoning budget (#680):** when `/v1/models` reports it, the 1536 ceiling becomes a reasoning budget plus room for the call: `max_tokens` = budget + the answer's share. A thinking model then always has tokens left to emit the call. This is the fix for `truncated`; a larger ceiling is not, because it only makes each request slower (see the amendment above).
 
 ## Consequences
 

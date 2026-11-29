@@ -40,7 +40,7 @@
 
 ## Next
 
-- **Multi-step tasks on the console models** ([ADR 0003](adr/0003-agent-turn-protocol-and-context-budget.md), #79): a turn protocol on `tool_choice: required` with `finish`/`ask_user`, a context budget checked against the server's own counts, and `truncated`/`invalid_reply` as outcomes of their own. Measured with `--suite task` (#78); the baseline on lfm25-8b-a1b is 4/21, 9 of its failures a plan written as text.
+- **Multi-step tasks on the console models** ([ADR 0003](adr/0003-agent-turn-protocol-and-context-budget.md), #79): a turn protocol on `tool_choice: required` with `finish`/`ask_user`, a context budget checked against the server's own counts, and `truncated`/`invalid_reply` as outcomes of their own. Measured with `--suite task` (#78); the baseline on lfm25-8b-a1b is 4/21, 9 of its failures a plan written as text. Budget and outcomes shipped in #83; at n_ctx 8192 the 8B passes 6–8/21, and its plans written as text are strongly associated with the `<environment_context>` block (7 against 1 without it, one run per arm; amendment of 2026-11-29). Next: the protocol (C2), variant `protocol-after-call` as the candidate default.
 
 - **Download catalogue from the server** ([ADR 0002](adr/0002-scalable-structure.md), amendment 2026-11-27): once xllama v1.11 serves `GET /api/catalog` (`/health` lists `catalog`), take download suggestions from it and retire the hand-written manifest copy in `api/catalog.py`; servers without it get no suggestions, with the reason shown. The LFM2.5 model-card sampling was measured (`scripts/console/card_sampling_eval.py`: no regression, no gain) and lives in the xllama manifest (xllama #643).
 
