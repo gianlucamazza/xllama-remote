@@ -260,6 +260,11 @@ def _service_routes(service: Service) -> list[Route]:
         session_id = request.path_params["session_id"]
         return JSONResponse(await asyncio.to_thread(service.state_of, session_id, _client(request)))
 
+    async def warm(request: Request) -> Response:
+        session_id = request.path_params["session_id"]
+        await asyncio.to_thread(service.warm, session_id, _client(request))
+        return Response(status_code=202)  # started; it runs in the background
+
     async def close(request: Request) -> Response:
         await asyncio.to_thread(
             service.close_session, request.path_params["session_id"], _client(request)
@@ -327,6 +332,7 @@ def _service_routes(service: Service) -> list[Route]:
         Route(sid + "/events", events, methods=["GET"]),
         Route(sid + "/cancel", cancel, methods=["POST"]),
         Route(sid + "/close", close, methods=["POST"]),
+        Route(sid + "/warm", warm, methods=["POST"]),
         Route(sid + "/approvals/{approval_id}", approval, methods=["POST"]),
     ]
 

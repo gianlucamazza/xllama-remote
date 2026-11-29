@@ -111,6 +111,20 @@ def test_a_turn_waiting_for_an_approval_is_never_closed(tmp_path: Path) -> None:
     _wait_idle(service, sid)
 
 
+def test_a_session_warming_up_is_never_closed(tmp_path: Path) -> None:
+    http, service, _, _ = _setup(tmp_path, Console())
+    _idle(service)
+    sid = _chat(http, service)
+    time.sleep(2 * LIMIT)
+    service.gate.bind(sid)  # as a warm-up's thread does (_warm_setup)
+    try:
+        with service.gate.hold():  # its request is at the console
+            assert service.close_idle() == [] and sid in service.sessions
+    finally:
+        service.gate.unbind()
+    assert service.close_idle() == [sid]
+
+
 def test_zero_never_closes(tmp_path: Path) -> None:
     http, service, _, _ = _setup(tmp_path, Console())
     sid = _chat(http, service)
