@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 import time
@@ -553,3 +554,52 @@ with folder_grant.hold("client", "sid", root):
     with ThreadPoolExecutor(max_workers=4) as readers:
         checks = [readers.submit(folder_grant.active, "client", "sid", tmp_path) for _ in range(12)]
     assert not any(check.result() for check in checks)
+
+
+def test_a_refused_update_does_not_keep_the_session(tmp_path: Path) -> None:
+    """A PATCH refused as session_busy or turn_running gives the lease it took
+    back, so another client is not locked out for the reconnect grace."""
+    from xllama_remote.daemon.service import Conflict
+
+    console = Console()
+    console.gate = threading.Event()
+    http, service, _, _ = _setup(tmp_path, console)
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    service.leases.pop(sid, None)  # nobody controls it: the grace ran out
+
+    service._updating.add(sid)
+    with pytest.raises(Conflict, match="being updated"):
+        service.update(sid, "phone", {"language": "it"})
+    service._updating.discard(sid)
+    assert sid not in service.leases
+
+    assert http.post(f"/v1/sessions/{sid}/messages", json={"content": "a"}).status_code == 202
+    assert console.entered.wait(5)
+    service.leases.pop(sid, None)  # the turn goes on with its client gone
+    with pytest.raises(Conflict, match="turn is running"):
+        service.update(sid, "phone", {"language": "it"})
+    assert sid not in service.leases
+    console.gate.set()
+    _wait_idle(service, sid)
+    service.update(sid, "laptop", {"language": "it"})  # another client can take it
+
+
+def test_listing_sessions_reads_the_files_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every session file is read: on the loop it would stall all SSE streams."""
+    http, service, _, _ = _setup(tmp_path, Console())
+    on_loop: list[bool] = []
+    real = service.list_sessions
+
+    def spy() -> list[dict[str, Any]]:
+        try:
+            asyncio.get_running_loop()
+            on_loop.append(True)
+        except RuntimeError:
+            on_loop.append(False)
+        return real()
+
+    monkeypatch.setattr(service, "list_sessions", spy)
+    assert http.get("/v1/sessions").status_code == 200
+    assert on_loop == [False]

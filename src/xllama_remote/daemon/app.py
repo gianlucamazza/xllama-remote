@@ -195,7 +195,7 @@ def _service_routes(service: Service) -> list[Route]:
 
     async def sessions(request: Request) -> Response:
         if request.method == "GET":
-            return JSONResponse({"sessions": service.list_sessions()})
+            return JSONResponse({"sessions": await asyncio.to_thread(service.list_sessions)})
         body = await _json_body(request)
         model, tools, cwd = body.get("model"), body.get("tools", "read"), body.get("cwd")
         mode = body.get("mode", "default")

@@ -513,13 +513,18 @@ class Service:
                 raise BadRequest(f"cwd must be an existing absolute folder, not {cwd!r}.")
             cwd = str(path.resolve())
         created = self.claim(session_id, client)
-        with self._lock:
-            if session_id in self._updating:
-                raise Conflict("session_busy", "The session is being updated; try again.")
-            current = self.sessions.get(session_id)
-            if current is not None and current.running:
-                raise Conflict("turn_running", "A turn is running; cancel it first.")
-            self._updating.add(session_id)  # no turn starts until both phases are done
+        try:
+            with self._lock:
+                if session_id in self._updating:
+                    raise Conflict("session_busy", "The session is being updated; try again.")
+                current = self.sessions.get(session_id)
+                if current is not None and current.running:
+                    raise Conflict("turn_running", "A turn is running; cancel it first.")
+                self._updating.add(session_id)  # no turn starts until both phases are done
+        except BaseException:
+            if created:  # refused: the lease this call took goes back
+                self._unclaim(session_id, client)
+            raise
         try:
             if tools is not None or cwd is not None or mode is not None:
                 self._rewrite_header(session_id, client, current, tools, cwd, mode)
