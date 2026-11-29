@@ -55,6 +55,7 @@ MAX_MESSAGE_CHARS = 200_000
 # Session modes a client may set. Not "yolo": over HTTP every write and
 # command that needs asking is asked (ADR 0001, #42).
 MODES = ("default", "accept-edits")
+LAST_LOGS = 64  # closed sessions whose last turn a late subscriber can still read
 
 
 class ServiceError(XlrError):
@@ -380,10 +381,14 @@ class Service:
     # The last turn of a session that is no longer open (closed, or dropped
     # after "changed on disk"), so a client that subscribes late still sees
     # how it ended.
+    # At most LAST_LOGS of them, the most recent: with idle sessions closing
+    # on their own, a daemon that runs for weeks would otherwise keep a turn
+    # of every session it ever opened.
     last_logs: dict[str, TurnLog] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     # Only for ``leases``, so the event loop never waits on ``_lock`` (held
-    # across disk writes by other threads).
+    # across disk writes by other threads). Lock order: ``_leases_lock`` may
+    # be taken while ``_lock`` is held, never the other way round.
     _leases_lock: threading.Lock = field(default_factory=threading.Lock)
     _updating: set[str] = field(default_factory=set)  # sessions inside update()
 
@@ -799,9 +804,10 @@ class Service:
         self.begin_shutdown()
         with self._lock:
             open_sessions = list(self.sessions.values())
+        deadline = time.monotonic() + timeout  # one wait for all, not one per session
         for current in open_sessions:
             if current.worker is not None:
-                current.worker.join(timeout)
+                current.worker.join(max(0.0, deadline - time.monotonic()))
         with self._lock:
             idle = [c for c in open_sessions if not c.running]
             for current in idle:
@@ -941,7 +947,10 @@ class Service:
         """Drop an open session from the table (``_lock`` held); keep its last turn."""
         del self.sessions[current.id]
         if current.log is not None:
+            self.last_logs.pop(current.id, None)  # re-inserted as the newest
             self.last_logs[current.id] = current.log
+            while len(self.last_logs) > LAST_LOGS:
+                del self.last_logs[next(iter(self.last_logs))]
         if publish:
             self._opened()
 
