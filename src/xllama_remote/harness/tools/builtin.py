@@ -12,7 +12,12 @@ from typing import Any, TextIO
 
 from xllama_remote.harness import procs, sandbox
 from xllama_remote.harness.context import truncate_text
-from xllama_remote.harness.permissions import NO_READ_NAMES, NO_WRITE_NAMES, PathEscape
+from xllama_remote.harness.permissions import (
+    NO_READ_NAMES,
+    NO_WRITE_NAMES,
+    PathEscape,
+    protected_part,
+)
 from xllama_remote.harness.tools.registry import Tool, ToolContext, ToolError
 
 MAX_READ_LINES = 200
@@ -92,9 +97,15 @@ def list_dir(args: dict[str, Any], ctx: ToolContext) -> str:
     show_hidden = bool(args.get("all"))
     entries, hidden, withheld = [], 0, 0
     for p in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name)):
+        dot = p.name.startswith(".") and not show_hidden
         if not ctx.permissions.readable(p):
-            withheld += 1  # secret stores, symlinks out of cwd: not even the name
-        elif p.name.startswith(".") and not show_hidden:
+            # Secret stores, symlinks out of cwd: not even the name. A home's
+            # other dotfiles are off-limits too, but are reported as hidden.
+            if dot and not protected_part((p.name,), NO_READ_NAMES):
+                hidden += 1
+            else:
+                withheld += 1
+        elif dot:
             hidden += 1
         else:
             entries.append(p)

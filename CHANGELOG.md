@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`list_dir` in a home workspace reports dotfiles as hidden.** `/home/me` listed `61 protected entries withheld`: every dotfile there is off-limits, and each was counted as protected. Without `all=true` they are now `55 hidden entries not shown (all=true to include)`, and only secret stores (`.ssh`, `.gnupg`…) are counted as protected, as in any other folder. With `all=true` nothing changes: no off-limits name is shown.
+
 ## [0.3.1] - 2026-11-29
 
 Fixes since v0.3.0, tagged `v0.3.1`; no new features.
