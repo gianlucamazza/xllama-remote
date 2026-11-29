@@ -118,6 +118,14 @@ class RemoteRuntime(Generic[S]):
     def _reload(self) -> None:
         self.state.history = list(self.daemon.get(self.id).get("messages") or [])
 
+    def warm(self) -> None:
+        """The daemon warms the session's prompt (SessionRuntime.warm); best
+        effort, as there: a failure costs only the time it would have saved."""
+        try:
+            self.daemon.warm(self.id)
+        except XlrError:
+            pass
+
     def apply_profile(self, prof: ModelProfile) -> None:
         st = self.state
         st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
