@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Prompt warm-up on xllama.** The interactive REPL has the console evaluate the opening of the next turn while you type: the system message, the tool schemas and the history.
   - **When:** at start and after `/model`, as one single-token request.
-  - **Effect:** the first reply reuses that prefix instead of prefilling it. On Series S with qwen3-4b and `-t all`, starting with another model resident and 30 s of typing, the first turn went from 32.1 s to 2.0–4.0 s.
+  - **Effect:** the first reply reuses that prefix instead of prefilling it. On Series S with qwen3-4b and `-t all`, starting with another model resident and 30 s of typing, the first turn went from 32.1 s to 2.0–4.0 s. It took 8.7 s when the first message made tool retrieval pick a different set.
   - **Never in the way:** a busy console is skipped, never retried, and the conversation's own turn waits for its warm-up instead of getting `503 busy`.
   - **Where it does not run:** never for `xlr run`, evals or other backends.
   - **Daemon:** `POST /v1/sessions/{id}/warm`.

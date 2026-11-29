@@ -145,6 +145,7 @@ llama.cpp and xllama keep the KV cache of the previous request and evaluate only
 - **Where it does not run:** never for `xlr run`, evals or another backend.
 
 Measured on Series S, qwen3-4b, `-t all` (2026-11-29): with another model resident and 30 s of typing, the first turn took 32.1 s without the warm-up (918 prompt tokens, none cached) and 2.0–4.0 s with it (857–905 cached).
+- **When retrieval picks other tools:** the warm-up has no message yet, so retrieval runs on the history alone, and a first message can make it pick a different set. Offered `get_current_time` instead of `run_shell`, the first turn took 8.7 s (629 of 901 tokens cached): everything before the first differing schema is still reused.
 
 The client reads the backend's `usage.prompt_tokens_details.cached_tokens` (and `completion_tokens_details.reasoning_tokens`) into flat `usage` keys, and `xlr model eval` sums them as `prompt_tokens_cached`, so the reuse is visible on any backend that reports it.
 
