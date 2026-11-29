@@ -501,7 +501,9 @@ def test_repl_saves_effective_model_and_resume_can_override_it(
     session = SessionStore(tmp_path / "sessions").latest()
     assert session is not None and session.model == "resolved-model"
     assert received == ["alias"]
-    assert warmed == ["lfm25-350m", "alias"]  # at start, and after /model
+    # One warm-up at start and one after /model. The first reads the model
+    # when its thread runs, so if /model came first it warms "alias" too.
+    assert len(warmed) == 2 and warmed[0] in ("lfm25-350m", "alias") and warmed[1] == "alias"
 
     resume_args = ["sessions", "resume", session.id, "-t", "none"]
     resumed = runner.invoke(app, resume_args, input="/status\n/exit\n")
