@@ -35,7 +35,7 @@ from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import StreamEvent
 from xllama_remote.daemon import folder_grant
 from xllama_remote.daemon.gate import ConsoleGate
-from xllama_remote.harness.agent import AgentEvent
+from xllama_remote.harness.agent import AgentEvent, TurnLimits
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.permissions import ApprovalRequest, Decision
 from xllama_remote.harness.runtime import ConversationState, NotCompacted, SessionRuntime
@@ -595,6 +595,13 @@ class Service:
         self.check_controller(session_id, client)
         return self._state(self._open(session_id, client))
 
+    def warm(self, session_id: str, client: str = ANONYMOUS) -> None:
+        """``POST /v1/sessions/{id}/warm``: start the session's prompt warm-up
+        (SessionRuntime.warm). An interactive client asks for it when the user
+        is about to type: at start and after a model switch."""
+        self.check_controller(session_id, client)
+        self._open(session_id, client).runtime.warm()
+
     def close_session(self, session_id: str, client: str = ANONYMOUS) -> None:
         """Forget the open session (and stop its MCP servers); the file stays.
         The next message opens it again from disk."""
@@ -616,12 +623,24 @@ class Service:
 
     # -- turns -------------------------------------------------------------
 
-    def post(self, session_id: str, content: object, client: str = ANONYMOUS) -> int:
-        """Start a turn; returns its number. Its events go to :meth:`log_of`."""
+    def post(
+        self,
+        session_id: str,
+        content: object,
+        client: str = ANONYMOUS,
+        limits: dict[str, Any] | None = None,
+    ) -> int:
+        """Start a turn; returns its number. Its events go to :meth:`log_of`.
+        ``limits`` (``max_steps``, ``max_tokens``, ``temperature``) apply to
+        this turn only (#69)."""
         if not isinstance(content, str) or not content.strip():
             raise BadRequest('Send {"content": "<text>"} with some text.')
         if len(content) > MAX_MESSAGE_CHARS:
             raise BadRequest(f"A message is limited to {MAX_MESSAGE_CHARS} characters.")
+        try:
+            turn_limits = TurnLimits.parse(limits or {})
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from exc
         created = self.claim(session_id, client)  # the poster controls the turn
         try:
             current = self._open(session_id, client)
@@ -635,11 +654,15 @@ class Service:
                 if session_id in self._updating:
                     raise Conflict("session_busy", "The session is being updated; try again.")
                 holder = self.gate.holder
-                if holder is not None:
+                if holder is not None and holder != session_id:
                     # A new turn waits for nobody: a turn already running reaches
-                    # the console in order, a new one is told to retry.
+                    # the console in order, a new one is told to retry. With no
+                    # turn running, the session's own holder is its warm-up,
+                    # which the turn waits for (SessionRuntime.warm).
                     raise Busy(holder)
                 state = current.runtime.state
+                if turn_limits.fields() and not state.agent:
+                    raise BadRequest("Turn limits apply to sessions with tools.")
                 if state.agent and state.cwd is not None:
                     self._check_folder(str(state.cwd), session_id, client)
                 self.turns += 1
@@ -648,7 +671,7 @@ class Service:
                 cancel = CancelToken()
                 worker = threading.Thread(
                     target=self._run,
-                    args=(current, content, turn_log, cancel, client),
+                    args=(current, content, turn_log, cancel, client, turn_limits),
                     name=f"xlr-turn-{session_id}",
                     daemon=True,
                 )
@@ -805,6 +828,8 @@ class Service:
                 )
             self._check_folder(session.cwd, session_id, client)
         runtime, close = self.open_runtime(session)  # slow: models, MCP servers
+        runtime.warm_enabled = True
+        runtime.warm_setup = lambda: self._warm_setup(session_id)
         opened = OpenSession(session_id, runtime, close)
         with self._lock:
             existing = self.sessions.get(session_id)
@@ -821,6 +846,15 @@ class Service:
         if closing:
             raise ShuttingDown()
         raise NotFound(f"No session {session_id!r}.")
+
+    def _warm_setup(self, session_id: str) -> bool:
+        """On a warm-up's thread: its request is the session's in the gate, so
+        that session's next turn is not refused for it (:meth:`post_turn`).
+        Skipped while another request holds the console."""
+        if self.gate.holder is not None:
+            return False
+        self.gate.bind(session_id)
+        return True
 
     def _forget(self, current: OpenSession) -> None:
         """Drop an open session from the table (``_lock`` held); keep its last turn."""
@@ -905,7 +939,13 @@ class Service:
         return decision
 
     def _run(
-        self, current: OpenSession, content: str, turn: TurnLog, cancel: CancelToken, client: str
+        self,
+        current: OpenSession,
+        content: str,
+        turn: TurnLog,
+        cancel: CancelToken,
+        client: str,
+        limits: TurnLimits,
     ) -> None:
         runtime = current.runtime
 
@@ -955,6 +995,7 @@ class Service:
                     cancel=cancel,
                     approve=approve,
                     check_workspace=check_workspace,
+                    limits=limits,
                 )
                 end = {
                     "type": "done",

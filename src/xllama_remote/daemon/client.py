@@ -114,8 +114,10 @@ class DaemonClient:
     def update(self, session_id: str, **changes: Any) -> dict[str, Any]:
         return dict(self._call("PATCH", f"/v1/sessions/{session_id}", changes))
 
-    def post(self, session_id: str, content: str) -> int:
-        reply = self._call("POST", f"/v1/sessions/{session_id}/messages", {"content": content})
+    def post(self, session_id: str, content: str, **limits: int | float) -> int:
+        """Start a turn; ``limits`` (max_steps, max_tokens, temperature) are its own."""
+        body: dict[str, Any] = {"content": content, **limits}
+        reply = self._call("POST", f"/v1/sessions/{session_id}/messages", body)
         return int(reply["turn"])
 
     def answer(
@@ -125,6 +127,9 @@ class DaemonClient:
         if reason:
             body["reason"] = reason
         self._call("POST", f"/v1/sessions/{session_id}/approvals/{approval_id}", body)
+
+    def warm(self, session_id: str) -> None:
+        self._call("POST", f"/v1/sessions/{session_id}/warm")
 
     def cancel(self, session_id: str) -> None:
         self._call("POST", f"/v1/sessions/{session_id}/cancel")

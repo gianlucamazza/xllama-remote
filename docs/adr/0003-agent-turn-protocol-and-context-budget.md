@@ -1,6 +1,6 @@
 # ADR 0003: the agent turn protocol and the context budget
 
-- **Status:** proposed
+- **Status:** accepted. Points 9–10 (budget and outcomes) implemented in #83; points 1–8 (the turn protocol) in #87, behind eval variants, with `auto` as the default until the reasoning budget is measured (#90).
 - **Date:** 2026-11-27; amended 2026-11-27 and 2026-11-29
 - **Issues:** #79 (this ADR); measurement in #77 (per-request trace) and #78 (`--suite task`)
 

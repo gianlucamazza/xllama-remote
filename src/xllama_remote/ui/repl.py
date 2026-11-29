@@ -88,6 +88,9 @@ class Repl:
             approve=approve,
             save=save,
         )
+        if isinstance(self.runtime, SessionRuntime):
+            # The user types between turns: time to warm the prompt (warm()).
+            self.runtime.warm_enabled = True
         self.state = state
         self.resumed = session if resumed else None
         self.last_seconds: float | None = None
@@ -236,6 +239,7 @@ class Repl:
         if not self.state.agent:
             # Plain chat cannot see files; say so, or a small model claims it can.
             self.note("File access is off · enable with /tools read")
+        self.runtime.warm()  # while the first message is typed
 
     def run(self) -> None:
         self.startup()
@@ -291,6 +295,7 @@ class Repl:
             self._say(f"reply language: {shown}", to_err=True)
             if self.on_language is not None:
                 self.on_language(st.language)
+            self.runtime.warm()  # the system message names the reply language
         elif cmd == "/thinking" and arg in ("on", "off"):
             self.runtime.set_show_thinking(arg == "on")
             self._say(f"thinking: {'shown' if st.show_thinking else 'hidden'}", to_err=True)
@@ -334,6 +339,7 @@ class Repl:
         chosen = self.select_tools(profile) if self.select_tools is not None else profile
         self.runtime.set_tools(chosen)
         self._say(f"tools: {self.state.tools}", to_err=True)
+        self.runtime.warm()  # other tool schemas, so another prompt opening
 
     def _approve_tool(self, request: ApprovalRequest) -> bool:
         # Only the executing permission engine marks eligible workspace writes.
@@ -368,6 +374,7 @@ class Repl:
             self._warn(warning)
         if self.on_language is not None:
             self.on_language(self.state.language)
+        self.runtime.warm()  # last: the new model's system message and tools
         return True
 
     def _choose_model(self) -> None:

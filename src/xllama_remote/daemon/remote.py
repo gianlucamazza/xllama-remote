@@ -31,6 +31,7 @@ from xllama_remote.harness.agent import (
     AgentResult,
     StepTrace,
     Stopped,
+    TurnLimits,
 )
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.context import estimate_tokens, reply_reserve
@@ -116,6 +117,14 @@ class RemoteRuntime(Generic[S]):
 
     def _reload(self) -> None:
         self.state.history = list(self.daemon.get(self.id).get("messages") or [])
+
+    def warm(self) -> None:
+        """The daemon warms the session's prompt (SessionRuntime.warm); best
+        effort, as there: a failure costs only the time it would have saved."""
+        try:
+            self.daemon.warm(self.id)
+        except XlrError:
+            pass
 
     def apply_profile(self, prof: ModelProfile) -> None:
         st = self.state
@@ -271,8 +280,9 @@ class RemoteRuntime(Generic[S]):
         on_event: Callable[[AgentEvent], None] | None,
         approve: Callable[[ApprovalRequest], bool | Decision] | None,
         cancel: CancelToken | None,
+        limits: TurnLimits | None = None,
     ) -> Event:
-        self._post(line, cancel)
+        self._post(line, cancel, limits)
         ask = approve or self.approve
         end: Event = {}
         answered: set[str] = set()
@@ -290,7 +300,7 @@ class RemoteRuntime(Generic[S]):
         self._full = bool(end.get("full"))
         return end
 
-    def _post(self, line: str, cancel: CancelToken | None) -> None:
+    def _post(self, line: str, cancel: CancelToken | None, limits: TurnLimits | None) -> None:
         # A turn just cancelled (or a /compact interrupted here) may still be
         # finishing on the daemon: wait for it a little instead of refusing.
         deadline = time.monotonic() + POST_WAIT_S
@@ -298,7 +308,7 @@ class RemoteRuntime(Generic[S]):
             if cancel is not None:
                 cancel.check()
             try:
-                self.daemon.post(self.id, line)
+                self.daemon.post(self.id, line, **(limits.fields() if limits else {}))
                 return
             except DaemonError as exc:
                 if exc.code == "turn_running" and time.monotonic() < deadline:
@@ -365,8 +375,9 @@ class RemoteRuntime(Generic[S]):
         on_event: Callable[[AgentEvent], None] | None = None,
         cancel: CancelToken | None = None,
         approve: Callable[[ApprovalRequest], bool | Decision] | None = None,
+        limits: TurnLimits | None = None,
     ) -> AgentResult:
-        end = self._run(line, on_delta, on_event, approve, cancel)
+        end = self._run(line, on_delta, on_event, approve, cancel, limits)
         final = str(end.get("final") or "")
         if on_answer is not None:
             on_answer(final)

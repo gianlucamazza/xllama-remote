@@ -218,14 +218,41 @@ def test_a_folder_trusted_only_for_this_run_stays_in_process(
     assert "here" in result.stdout and console_api.called
 
 
-@pytest.mark.parametrize("extra", [["--max-steps", "3"], ["--max-tokens", "100"], ["--yolo"]])
-def test_run_options_the_daemon_does_not_take_stay_in_process(
-    tmp_path: Path,
-    runner: CliRunner,
-    console_api: Any,
-    monkeypatch: pytest.MonkeyPatch,
-    extra: list[str],
+def test_run_limits_go_with_the_turn_through_the_daemon(
+    tmp_path: Path, runner: CliRunner, console_api: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # #69: --max-steps, --max-tokens and --temperature no longer keep xlr run
+    # in this process; the daemon applies them to that turn only.
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "notes.txt").write_text("42\n")
+    console = Console(lambda _r: _propose("read_file", {"path": "notes.txt"}))  # never answers
+    _attach(tmp_path, console, monkeypatch)
+    args = ["run", "-t", "read", "--cwd", str(work), "-o", "json", "--max-steps", "2"]
+    result = runner.invoke(app, [*args, "--max-tokens", "100", "--temperature", "0.3", "ciao"])
+    assert not console_api.called, cli_output(result)  # the CLI sent no chat request itself
+    assert result.exit_code == 1, cli_output(result)  # max_steps is not an answer
+    out = json.loads(result.stdout)
+    assert out["stopped"] == "max_steps" and out["steps"] == 2
+    assert len(console.requests) == 2
+    assert {r["max_tokens"] for r in console.requests} == {100}
+    assert {r["temperature"] for r in console.requests} == {0.3}
+
+
+@pytest.mark.parametrize("value", ["2.5", "-0.1"])
+def test_a_temperature_out_of_range_is_refused_before_the_daemon(
+    tmp_path: Path, runner: CliRunner, console_api: Any, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    console = Console()
+    _attach(tmp_path, console, monkeypatch)
+    result = runner.invoke(app, ["run", "-t", "read", "--temperature", value, "ciao"])
+    assert result.exit_code == 2 and not console.requests and not console_api.called
+
+
+def test_yolo_stays_in_process(
+    tmp_path: Path, runner: CliRunner, console_api: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    extra = ["--yolo"]
     _attach(tmp_path, Console(lambda _r: _reply("from the daemon")), monkeypatch)
     console_api.mock(
         return_value=httpx.Response(

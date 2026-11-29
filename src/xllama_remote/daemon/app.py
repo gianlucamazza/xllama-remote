@@ -216,8 +216,11 @@ def _service_routes(service: Service) -> list[Route]:
     async def messages(request: Request) -> Response:
         session_id = request.path_params["session_id"]
         body = await _json_body(request)
+        limits: dict[str, Any] = {
+            k: body[k] for k in ("max_steps", "max_tokens", "temperature") if k in body
+        }
         turn = await asyncio.to_thread(
-            service.post, session_id, body.get("content"), _client(request)
+            service.post, session_id, body.get("content"), _client(request), limits
         )
         events = f"/v1/sessions/{session_id}/events"
         return JSONResponse({"turn": turn, "events": events}, status_code=202)
@@ -255,6 +258,11 @@ def _service_routes(service: Service) -> list[Route]:
     async def state(request: Request) -> Response:
         session_id = request.path_params["session_id"]
         return JSONResponse(await asyncio.to_thread(service.state_of, session_id, _client(request)))
+
+    async def warm(request: Request) -> Response:
+        session_id = request.path_params["session_id"]
+        await asyncio.to_thread(service.warm, session_id, _client(request))
+        return Response(status_code=202)  # started; it runs in the background
 
     async def close(request: Request) -> Response:
         await asyncio.to_thread(
@@ -323,6 +331,7 @@ def _service_routes(service: Service) -> list[Route]:
         Route(sid + "/events", events, methods=["GET"]),
         Route(sid + "/cancel", cancel, methods=["POST"]),
         Route(sid + "/close", close, methods=["POST"]),
+        Route(sid + "/warm", warm, methods=["POST"]),
         Route(sid + "/approvals/{approval_id}", approval, methods=["POST"]),
     ]
 
