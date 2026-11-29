@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import math
 import os
+import stat
 import tomllib
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -126,7 +127,10 @@ def load_file(path: Path | None = None) -> dict[str, Any]:
 
 @contextmanager
 def _edit_file(path: Path | None, *, replace: bool = False) -> Iterator[dict[str, Any]]:
-    """Serialize read/modify/write and publish a complete TOML file to lock-free readers."""
+    """Serialize read/modify/write and publish a complete TOML file to lock-free readers.
+
+    The new file keeps the old one's permission bits; a file created here is
+    private to the user (0600), like the temporary file it starts as."""
     target = (path if path is not None else config_file_path()).resolve()
     temp: Path | None = None
     try:
@@ -141,6 +145,8 @@ def _edit_file(path: Path | None, *, replace: bool = False) -> Iterator[dict[str
                 tomli_w.dump(data, stream)
                 stream.flush()
                 os.fsync(stream.fileno())
+            if target.exists():
+                os.chmod(temp, stat.S_IMODE(target.stat().st_mode))
             os.replace(temp, target)
     except Timeout as exc:
         raise ConfigError("Configuration is busy. Try again.") from exc

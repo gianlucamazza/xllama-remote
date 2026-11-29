@@ -184,3 +184,17 @@ def test_failed_config_replace_keeps_previous_preferences(
     with pytest.raises(ConfigError, match="disk full"):
         set_interactive_tools("auto", config_path=isolated_config)
     assert isolated_config.read_bytes() == old
+
+
+def test_a_config_edit_keeps_the_file_permissions(isolated_config: Path) -> None:
+    import stat
+
+    from xllama_remote.api.config import trust_dir
+
+    isolated_config.write_text('base_url = "http://console:11434/v1"\n', encoding="utf-8")
+    isolated_config.chmod(0o644)
+    trust_dir(isolated_config.parent / "work", config_path=isolated_config)
+    assert stat.S_IMODE(isolated_config.stat().st_mode) == 0o644
+    fresh = isolated_config.parent / "new" / "config.toml"
+    trust_dir(isolated_config.parent / "work", config_path=fresh)
+    assert stat.S_IMODE(fresh.stat().st_mode) == 0o600

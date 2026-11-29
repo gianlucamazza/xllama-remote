@@ -28,6 +28,36 @@ def test_trust_rules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert not is_trusted(home / "outside", [home])
 
 
+def test_home_trust_leaves_its_hidden_entries_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    (home / ".config" / "gh").mkdir(parents=True)
+    (home / ".kube").mkdir()
+    (home / "projects" / "x").mkdir(parents=True)
+    assert is_trusted(home / "projects" / "x", [home])
+    assert not is_trusted(home / ".config", [home])
+    assert not is_trusted(home / ".config" / "gh", [home])
+    assert not is_trusted(home / ".kube", [home])
+    assert is_trusted(home / ".config" / "gh", [home / ".config" / "gh"])
+
+    p = Permissions(cwd=home.resolve(), mode="yolo", protected_dirs=[])
+    for tool, risk, path in [
+        ("read_file", "read", ".config/gh/hosts.yml"),
+        ("read_file", "read", ".kube/config"),
+        ("write_file", "write", ".bashrc"),
+        ("write_file", "write", ".config/systemd/user/x.service"),
+    ]:
+        decision = p.check(tool, risk, {"path": path})
+        assert not decision.allowed and "hidden file in your home" in decision.reason, path
+    assert p.check("write_file", "write", {"path": "projects/x/notes.md"}).allowed
+    assert p.check("read_file", "read", {"path": "projects/x/.gitignore"}).allowed
+
+    own = Permissions(cwd=(home / ".config" / "gh").resolve(), mode="yolo", protected_dirs=[])
+    assert own.check("read_file", "read", {"path": "config.yml"}).allowed
+
+
 def test_untrusted_run_without_tty_refuses_tools(
     runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_config: Path
 ) -> None:

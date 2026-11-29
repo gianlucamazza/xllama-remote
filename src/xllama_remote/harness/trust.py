@@ -2,7 +2,9 @@
 """Workspace trust: tools act only in folders the user has trusted.
 
 A trusted folder includes its descendants. A home grant covers ordinary
-workspaces below it while respecting the file tools' protected paths.
+workspaces below it, never the home's hidden entries (``~/.config``,
+``~/.kube``…) or the file tools' other protected paths: those need their own
+``xlr trust``.
 """
 
 from __future__ import annotations

@@ -12,7 +12,9 @@ easily steered by text inside a tool result. Evaluation order:
    mode. Names match case-insensitively and by prefix (``.env.local``,
    ``.envrc``, ``.GIT``), and xlr's own config and data directories are
    protected so the model cannot grant itself shell access through
-   ``allow_shell`` or ``[[hooks]]``;
+   ``allow_shell`` or ``[[hooks]]``. When cwd contains the home directory,
+   the home's hidden entries (``.bashrc``, ``.config``, ``.kube``…) are
+   neither read nor written: trusting the home covers its ordinary folders;
 4. ``read`` tools are allowed;
 5. ``write`` tools ask, unless mode is ``accept-edits`` or ``yolo``;
 6. ``exec`` tools ask, unless the command matches ``allow_shell`` with no
@@ -167,11 +169,27 @@ class Permissions:
             if path == root or root in path.parents:
                 return "is xlr's own config or data"
         parts = path.relative_to(self.cwd).parts
+        if hit := self._home_dotfile(path):
+            return f"is a hidden file in your home ({hit})"
         if risk == "write" and (hit := protected_part(parts, NO_WRITE_NAMES)):
             return f"is a protected path ({hit})"
         if hit := protected_part(parts, NO_READ_NAMES):
             return f"may hold secrets ({hit})"
         return None
+
+    def _home_dotfile(self, path: Path) -> str | None:
+        """The hidden entry of the home directory that ``path`` is in, when cwd
+        contains the home: dotfiles and dot-folders there hold shell start-up
+        files, credentials and app settings (``.bashrc``, ``.config/gh``,
+        ``.kube``), so a home workspace never reaches them. A folder below them
+        trusted on its own (``xlr trust ~/.config/x``) is its own cwd and unaffected."""
+        home = Path.home().resolve()
+        if home != self.cwd and self.cwd not in home.parents:
+            return None
+        if home not in path.parents:
+            return None
+        first = path.relative_to(home).parts[0]
+        return first if first.startswith(".") else None
 
     def readable(self, path: Path) -> bool:
         """For tools that walk directories: may this file be read?"""

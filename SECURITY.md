@@ -12,7 +12,7 @@ Enable **Settings → LAN API** only on a network you trust. Keep xllama in the 
 
 `xlr run` and the REPL (any `/tools` profile but `none`) execute tool calls that a small model proposes. Treat every proposal as untrusted: text inside a file or a command's output can steer the model. The permission engine, not the prompt, decides what runs:
 
-- tools only in trusted folders (including the home directory when explicitly trusted); reads only inside `--cwd`;
+- tools only in trusted folders (including the home directory when explicitly trusted); reads only inside `--cwd`. Trusting the home covers its ordinary folders, never its hidden entries (`.bashrc`, `.config`, `.kube`, `.docker`…): with the home as `--cwd` they are neither read nor written, and a folder among them needs its own `xlr trust`;
 - `list_dir` hides dotfiles unless asked and never lists secret stores (`.ssh`, `.aws`, `.gnupg`, `.env*`, `.netrc`) or xlr's own config; writes and shell commands ask first, and are refused without a terminal;
 - `.git`, `.xlr`, `.direnv` and the secret stores (`.ssh`, `.aws`, `.gnupg`, `.env*`, `.netrc`) are never written, and secret stores never read, even with `--yolo`;
 - `deny` rules in `[agent]` always win;
