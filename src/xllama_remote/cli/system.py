@@ -9,9 +9,10 @@ import typer
 
 from xllama_remote.api import config as cfgmod
 from xllama_remote.api import discovery
-from xllama_remote.api.errors import EXIT_ERROR, XlrError
-from xllama_remote.cli.agent import sandbox_mode, web_settings
+from xllama_remote.api.errors import EXIT_ERROR, ConfigError, XlrError
+from xllama_remote.cli.agent import interactive_tools, sandbox_mode, web_settings
 from xllama_remote.cli.state import JsonOpt, fail, state
+from xllama_remote.harness.tools.registry import known_profile
 from xllama_remote.ui import doctor, output
 
 config_app = typer.Typer(help="Console address and profiles.", invoke_without_command=True)
@@ -73,6 +74,21 @@ def show(ctx: typer.Context, as_json: JsonOpt = False) -> None:
     ):
         if line:
             con.print(line, markup=False)
+
+
+@config_app.command("tools")
+def config_tools(
+    profile: Annotated[str | None, typer.Argument(help="Default interactive tool profile.")] = None,
+) -> None:
+    """Show or change the tool profile for new interactive sessions."""
+    try:
+        if profile is not None:
+            if not known_profile(profile):
+                raise ConfigError(f"Unknown tool profile {profile!r}.")
+            cfgmod.set_interactive_tools(profile)
+        output.out().print(interactive_tools(), markup=False)
+    except XlrError as exc:
+        fail(exc)
 
 
 @config_app.command("set")

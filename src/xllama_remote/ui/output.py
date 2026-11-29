@@ -66,7 +66,7 @@ _diagnostics: ContextVar[Console | None] = ContextVar("xlr_diagnostics", default
 
 @contextmanager
 def diagnostics_to(stream: TextIO) -> Iterator[None]:
-    """Send a fullscreen worker's CLI diagnostics into the transcript."""
+    """Send worker diagnostics to the active fullscreen output stream."""
     token = _diagnostics.set(Console(file=stream, highlight=False, soft_wrap=True))
     try:
         yield

@@ -18,7 +18,7 @@ from rich.text import Text
 
 from xllama_remote.ui.output import literal
 
-WriteRole = Literal["plain", "system", "tool", "error", "thinking", "metadata"]
+WriteRole = Literal["plain", "command", "system", "tool", "error", "thinking", "metadata"]
 _Role = Literal["user", "assistant", "partial", "stream"] | WriteRole
 _LABELS = {
     "user": "You",
@@ -126,7 +126,7 @@ class _Entry:
             rendered = self.document.rows(console)
             if rendered:
                 return rows + rendered
-        if self.role in {"system", "error", "thinking", "metadata"}:
+        if self.role in {"system", "command", "error", "thinking", "metadata"}:
             style = "class:metadata" if self.role == "metadata" else ""
             rows.extend(
                 [(style, row.plain)] for row in Text(self.text.expandtabs(4)).wrap(console, width)
@@ -191,7 +191,8 @@ class Transcript(UIControl):
             self._tail = self._preview = ""
             self._generation += 1
 
-    def create_content(self, width: int, height: int) -> UIContent:
+    def row_count(self, width: int) -> int:
+        """Lay out pending changes and measure the result without moving the viewport."""
         width = max(1, width)
         # Snapshot under the lock. Markdown layout never blocks a worker's writes.
         with self._lock:
@@ -221,8 +222,11 @@ class Transcript(UIControl):
                     _Entry("stream", preview).rows(self._console, role if tail else self._previous)
                 )
             self._pending_key = pending
+        return len(self._rows) + len(self._pending_rows)
+
+    def create_content(self, width: int, height: int) -> UIContent:
         self.page_size = max(1, height - 1)
-        self._bottom = max(0, len(self._rows) + len(self._pending_rows) - height)
+        self._bottom = max(0, self.row_count(width) - height)
         self._last_top = self._bottom if self.top is None else min(self.top, self._bottom)
         end = self._last_top + height
         rows = self._rows[self._last_top : end]
@@ -230,6 +234,10 @@ class Transcript(UIControl):
             max(0, self._last_top - len(self._rows)) : max(0, end - len(self._rows))
         ]
         return UIContent(get_line=rows.__getitem__, line_count=len(rows), show_cursor=False)
+
+    @property
+    def overflows(self) -> bool:
+        return self._bottom > 0
 
     def scroll(self, amount: int) -> None:
         target = max(0, self._last_top + amount)

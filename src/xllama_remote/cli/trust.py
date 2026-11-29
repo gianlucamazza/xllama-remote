@@ -22,22 +22,30 @@ def ensure_trust(
     *,
     assume: bool = False,
     allow_chat_fallback: bool = False,
-    confirm: Callable[[str], bool] | None = None,
+    choose: Callable[[Path, str], str | None] | None = None,
+    on_once: Callable[[Path], None] | None = None,
 ) -> str:
     """The tool profile to use in ``cwd``: unchanged if trusted, else ask or refuse."""
     import os
 
-    if tools == "none" or assume or os.environ.get("XLR_TRUST") == "1":
+    if tools == "none":
         return tools
     here = cwd.resolve()
     if trust_mod.is_trusted(here, cfgmod.trusted_dirs()):
         return tools
-    home = trust_mod.is_home(here)
-    if confirm is not None:
-        if not confirm(f"Allow {tools} tools in {here} for this session?"):
-            return "none"
-        if not home and confirm(f"Always trust {here} for tools in future sessions?"):
+    if assume or os.environ.get("XLR_TRUST") == "1":
+        if on_once:
+            on_once(here)
+        return tools
+    if choose is not None:
+        choice = choose(here, tools)
+        if choice == "always":
             cfgmod.trust_dir(here)
+        elif choice == "once":
+            if on_once:
+                on_once(here)
+        else:
+            return "none"
         return tools
     if not output.can_ask():
         hint = "pass --trust, or run `xlr trust` in that folder once"
@@ -49,14 +57,13 @@ def ensure_trust(
     con = output.err()
     from xllama_remote.ui.render import short_paths
 
-    shown = escape(output.literal(short_paths(str(here), None) if not home else "~"))
+    shown = escape(output.literal(short_paths(str(here), None)))
     con.print(
-        f"[bold yellow]?[/] [bold]Use tools ({escape(tools)}) in {shown}"
-        + (" for this session?[/] [dim](home is never trusted for good)[/]" if home else "?[/]"),
+        f"[bold yellow]?[/] [bold]Use tools ({escape(tools)}) in {shown}?[/]",
         highlight=False,
         soft_wrap=True,
     )
-    choices = {"o": "once", "n": "no"} if home else {"a": "always", "o": "once", "n": "no"}
+    choices = {"a": "always", "o": "once", "n": "no"}
     label = " / ".join(f"[{k}]{v[1:]}" if k != "n" else "[N]o" for k, v in choices.items())
     words = {word: key for key, word in choices.items()}
     while True:
@@ -71,6 +78,8 @@ def ensure_trust(
         con.print(f"[dim]  trusted from now on: {shown}[/]", highlight=False)
         return tools
     if answer == "o":
+        if on_once:
+            on_once(here)
         return tools  # the status bar shows the tools
     con.print("[dim]  plain chat this session (xlr trust to allow tools here)[/]")
     return "none"

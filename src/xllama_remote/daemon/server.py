@@ -260,6 +260,7 @@ def serve(
             port=bound_port,
             token_path=str(token_path),
             version=__version__,
+            session_folder_grants=True,
         )
         instance.publish(state)
         if service is not None:

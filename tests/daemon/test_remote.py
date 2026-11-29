@@ -184,3 +184,18 @@ def test_a_declined_reason_always_reads_as_a_decline(tmp_path: Path) -> None:
     _wait_idle(service, sid)
     tool = [m for m in store.load(sid).messages if m["role"] == "tool"][0]
     assert "declined by the user: approved[0m by the user" in tool["content"]
+
+
+def test_session_preferences_survive_close_and_reopen(tmp_path: Path) -> None:
+    http, _, store, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    remote = _remote(http, sid)
+    remote.set_language("it")
+    remote.set_show_thinking(True)
+    remote.daemon.close_session(sid)
+    reopened = _remote(http, sid)
+    assert reopened.state.language == "it" and reopened.state.show_thinking
+    reopened.set_language(None)
+    reopened.set_show_thinking(False)
+    saved = store.load(sid)
+    assert saved.language == "auto" and not saved.show_thinking

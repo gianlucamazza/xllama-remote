@@ -465,3 +465,41 @@ def test_a_body_without_a_length_is_still_capped(tmp_path: Path) -> None:
 
     reply = http.post(f"/v1/sessions/{sid}/messages", content=chunks())
     assert reply.status_code == 400 and "limited" in reply.json()["error"]["message"]
+
+
+def test_dead_cli_cannot_authorize_a_new_folder_access(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+
+    from xllama_remote.daemon import folder_grant
+
+    # Use the same isolated config root as the parent. Exit without unwinding
+    # the context manager, leaving its database behind as a crashed CLI would.
+    script = """
+import os, sys
+from pathlib import Path
+from xllama_remote.daemon import auth, folder_grant
+root = Path(sys.argv[1])
+auth.default_path = lambda: root / "daemon-token"
+with folder_grant.hold("client", "sid", root):
+    print("ready", flush=True)
+    sys.stdin.readline()
+    os._exit(0)
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", script, str(tmp_path)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as cli:
+        assert cli.stdout is not None and cli.stdin is not None
+        assert cli.stdout.readline().strip() == "ready"
+        try:
+            assert folder_grant.active("client", "sid", tmp_path)
+        finally:
+            cli.stdin.close()
+            cli.wait(timeout=5)
+    with ThreadPoolExecutor(max_workers=4) as readers:
+        checks = [readers.submit(folder_grant.active, "client", "sid", tmp_path) for _ in range(12)]
+    assert not any(check.result() for check in checks)

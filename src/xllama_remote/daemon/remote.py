@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Generic, TypeVar
 
 from xllama_remote.api.client import RequestProgress, XllamaClient
@@ -98,6 +99,9 @@ class RemoteRuntime(Generic[S]):
         st = self.state
         st.model = remote.get("model", st.model)
         st.tools = remote.get("tools", st.tools)
+        if "cwd" in remote:
+            st.cwd = Path(remote["cwd"]) if remote["cwd"] is not None else None
+        st.show_thinking = remote.get("show_thinking", st.show_thinking)
         st.language = remote.get("language", st.language)
         for name in ("n_ctx", "max_tokens", "max_tools"):
             if isinstance(remote.get(name), int):
@@ -149,7 +153,9 @@ class RemoteRuntime(Generic[S]):
 
     def set_language(self, code: str | None) -> None:
         self._apply(self.daemon.update(self.id, language=code))
-        self.state.language = code
+
+    def set_show_thinking(self, show: bool) -> None:
+        self._apply(self.daemon.update(self.id, show_thinking=show))
 
     def check_current(self) -> None:
         """The daemon checks the file itself before every turn."""
@@ -319,7 +325,10 @@ class RemoteRuntime(Generic[S]):
                 on_text(StreamEvent(reasoning=str(event.get("text", ""))))
             elif kind == "approval" and str(event.get("approval")) not in answered:
                 request = ApprovalRequest(
-                    str(event.get("tool")), str(event.get("target")), str(event.get("summary"))
+                    str(event.get("tool")),
+                    str(event.get("target")),
+                    str(event.get("summary")),
+                    write_workspace=event.get("write_workspace"),
                 )
                 if cancel is not None and cancel.cancelled:
                     continue  # the daemon resolves the pending approval on cancel

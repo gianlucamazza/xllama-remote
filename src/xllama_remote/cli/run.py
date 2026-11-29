@@ -16,21 +16,22 @@ import typer
 from xllama_remote.api.errors import ConfigError, StreamTruncatedError, XlrError
 from xllama_remote.api.sampling import Sampling
 from xllama_remote.cli.agent import (
+    interactive_tools,
     language_note,
     make_agent,
     mcp_hub,
     mode_for,
     repl_approver,
     warn_language,
+    web_settings,
 )
 from xllama_remote.cli.state import (
-    CwdOpt,
     JsonOpt,
     State,
     ToolsOpt,
     fail,
-    open_session,
     read_prompt,
+    resume_session,
     state,
 )
 from xllama_remote.cli.trust import ensure_trust
@@ -45,6 +46,7 @@ from xllama_remote.harness.models import (
 from xllama_remote.harness.permissions import ApprovalRequest
 from xllama_remote.harness.runtime import ConversationState, Runtime, SessionRuntime
 from xllama_remote.harness.sessions import Session, SessionStore
+from xllama_remote.harness.tools.registry import PROFILES, known_profile, profile_names
 from xllama_remote.harness.turn import chat_turn, fit_chat
 from xllama_remote.ui import output, render
 from xllama_remote.ui.render import OutputFormat
@@ -59,6 +61,40 @@ sessions_app = typer.Typer(help="Saved conversations.", no_args_is_help=True)
 FormatOpt = Annotated[
     str,
     typer.Option("--output-format", "-o", help="text, json, or stream-json (one event per line)."),
+]
+
+
+SessionCwdOpt = Annotated[
+    Path | None,
+    typer.Option("--cwd", help="Workspace (saved folder on resume, current folder otherwise)."),
+]
+
+
+def _workspace_settings(
+    session: Session | None, cwd: Path | None, tools: str | None, *, interactive: bool
+) -> tuple[Path, str]:
+    folder = (cwd or Path(session.cwd if session and session.cwd else ".")).resolve()
+    profile = tools if tools is not None else (session.tools if session else None)
+    if profile is None:
+        try:
+            profile = interactive_tools() if interactive else "read"
+        except XlrError as exc:
+            fail(exc)
+    if not known_profile(profile):
+        fail(ConfigError(f"Unknown tool profile {profile!r}. Choose another with -t."))
+    if profile != "none" and not folder.is_dir():
+        fail(ConfigError(f"Workspace {folder} is unavailable. Choose a folder with --cwd."))
+    return folder, profile
+
+
+ReplToolsOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--tools",
+        "-t",
+        help="Interactive tool profile (none, read, edit, shell, web, all, auto). "
+        "Defaults to [agent] interactive_tools or read.",
+    ),
 ]
 
 
@@ -103,8 +139,8 @@ def run(
     ctx: typer.Context,
     task: Annotated[list[str] | None, typer.Argument(help="Words; - inserts stdin.")] = None,
     model: Annotated[str | None, typer.Option("--model", "-m", help="Catalogue id.")] = None,
-    tools: ToolsOpt = "read",
-    cwd: CwdOpt = Path("."),
+    tools: ToolsOpt = None,
+    cwd: SessionCwdOpt = None,
     accept_edits: Annotated[
         bool, typer.Option("--accept-edits", help="Allow file writes inside cwd without asking.")
     ] = False,
@@ -138,17 +174,14 @@ def run(
     """Do one task. -t none is plain chat; other profiles let the model use tools here."""
     st = state(ctx)
     fmt = _format(output_format)
+    store = SessionStore()
+    session = resume_session(store, cont=cont, cid=cid)
+    target = session.id if session else None
+    cwd, tools = _workspace_settings(session, cwd, tools, interactive=False)
     tools = ensure_trust(cwd, tools, assume=trust)
     text = read_prompt(task)
-    store = SessionStore()
-    language = normalize(lang) or st.cfg().language
-    target = cid
-    if cont and cid is None:
-        try:
-            latest = store.latest()
-        except XlrError as exc:
-            fail(exc)
-        target = latest.id if latest else None
+    language_choice = lang if lang is not None else (session.language if session else None)
+    language = normalize(language_choice if language_choice is not None else st.cfg().language)
     # Through the daemon only what it can run as asked: tools in a folder
     # trusted for good, no --yolo (over HTTP everything asks), and the
     # daemon's own step and token limits and the model's own sampling (a turn
@@ -170,26 +203,37 @@ def run(
         _attached_run(
             st,
             daemon,
-            store,
+            session,
             text,
-            target=target,
-            wanted=cont or cid is not None,
             keep=save or cont or cid is not None,
             model=model,
             tools=tools,
             cwd=cwd,
             accept_edits=accept_edits,
             language=language,
+            explicit_language=lang is not None,
             fmt=fmt,
         )
         return
-    session = open_session(store, cont=cont, cid=cid, save=save, model=model)
     try:
         with st.client() as probe:
             model = st.pick_model(probe, model, session_model=session.model if session else None)
             prof = st.model_profile(probe, model)
             if temperature is not None:  # --temperature is an override on both paths
                 prof = prof.with_overrides(temperature=temperature)
+    except XlrError as exc:
+        fail(exc)
+    try:
+        if session is None and save:
+            session = store.create(model, cwd=str(cwd), tools=tools)
+        if session:
+            session.set_header(
+                model=model,
+                cwd=str(cwd),
+                tools=tools,
+                mode="default",
+                language=(normalize(lang) or "auto") if lang is not None else None,
+            )
     except XlrError as exc:
         fail(exc)
     warn_language(model, prof, language)
@@ -269,25 +313,22 @@ def run(
 def _attached_run(
     st: State,
     daemon: DaemonClient,
-    store: SessionStore,
+    loaded: Session | None,
     text: str,
     *,
-    target: str | None,
-    wanted: bool,
     keep: bool,
     model: str | None,
     tools: str,
     cwd: Path,
     accept_edits: bool,
     language: str | None,
+    explicit_language: bool,
     fmt: OutputFormat,
 ) -> None:
     """``xlr run`` with tools through the running daemon (#43). A run that
     keeps nothing (no --save, -c or --cid) uses a session deleted afterwards."""
     from xllama_remote.daemon.remote import RemoteRuntime
 
-    if wanted and target is None:
-        fail(XlrError("No saved session to continue. Use --save to start one."))
     here = str(cwd.resolve())
     mode = "accept-edits" if accept_edits else "default"
     sid: str | None = None
@@ -295,7 +336,6 @@ def _attached_run(
     warnings: list[str] = []  # -o json reports them in the result object
     try:
         with st.client() as probe, closing(daemon):
-            loaded = store.load(target, lock=False) if target is not None else None
             chosen = st.pick_model(probe, model, session_model=loaded.model if loaded else None)
             warn_language(chosen, st.model_profile(probe, chosen), language)
             if loaded is None:
@@ -308,13 +348,13 @@ def _attached_run(
                     daemon.update(sid, tools=tools, cwd=here, mode=mode)
                     if chosen != loaded.model:
                         _switch_or_warn(daemon, sid, chosen)
-                if language:
-                    daemon.update(sid, language=language)
                 conversation = ConversationState(model=chosen, tools=tools, cwd=cwd.resolve())
                 remote: RemoteRuntime[ConversationState] = RemoteRuntime(
                     daemon, conversation, sid, approve=repl_approver(cwd), console=probe
                 )
                 remote.sync()
+                if explicit_language or normalize(conversation.language) != language:
+                    remote.set_language(language)
                 before = len(conversation.history)
                 result = remote.agent_turn(
                     text, on_event=render.event_printer(fmt, cwd=cwd, warnings=warnings)
@@ -467,8 +507,8 @@ def launch_repl(
     st: State,
     *,
     model: str | None = None,
-    tools: str = "read",
-    cwd: Path = Path("."),
+    tools: str | None = None,
+    cwd: Path | None = None,
     accept_edits: bool = False,
     cont: bool = False,
     cid: str | None = None,
@@ -483,26 +523,23 @@ def launch_repl(
     ``xlr attach``): through the running local daemon if there is one (#43),
     otherwise in this process."""
     store = SessionStore()
-    target = cid
-    if cont and cid is None:
-        try:
-            latest = store.latest()
-        except XlrError as exc:
-            fail(exc)
-        target = latest.id if latest else None
     if require_daemon:
         from xllama_remote.daemon import state as daemon_state
 
         if daemon_state.read() is None:
             fail(ConfigError("No daemon is running: start one with `xlr daemon start`."))
-    tools = ensure_trust(cwd, tools)
-    # The daemon only knows folders trusted in the config: a folder trusted
-    # "once" (or with XLR_TRUST) keeps the session in this process.
-    once = tools != "none" and not _trusted_for_good(cwd)
-    if once and require_daemon:
-        fail(ConfigError(f"The daemon needs a trusted folder: run `xlr trust {cwd.resolve()}`."))
+    session = resume_session(store, cont=cont, cid=cid)
+    target = session.id if session else None
+    cwd, tools = _workspace_settings(session, cwd, tools, interactive=True)
+    temporary_folders: set[Path] = set()
+    tools = ensure_trust(cwd, tools, on_once=temporary_folders.add)
     try:
-        daemon = _daemon_for(no_daemon=no_daemon or once, save=save, session_id=target)
+        daemon = _daemon_for(no_daemon=no_daemon, save=save, session_id=target)
+        if daemon is not None and cwd in temporary_folders and not daemon.session_folder_grants:
+            daemon.close()
+            if require_daemon:
+                raise ConfigError("Restart the local daemon to use temporary folder trust.")
+            daemon = _daemon_for(no_daemon=True, save=save, session_id=target)
     except XlrError as exc:
         fail(exc)
     if daemon is None and require_daemon:
@@ -511,9 +548,8 @@ def launch_repl(
         _attached_repl(
             st,
             daemon,
-            store,
-            target=target,
-            wanted=cont or cid is not None,
+            session,
+            temporary_folder=cwd in temporary_folders,
             model=model,
             tools=tools,
             cwd=cwd,
@@ -523,8 +559,6 @@ def launch_repl(
             no_alt_screen=no_alt_screen,
         )
         return
-    session = open_session(store, cont=cont, cid=cid, save=save, model=model)
-    mode = mode_for(accept_edits, False)
     with st.client() as client, ExitStack() as stack:
         hub = stack.enter_context(mcp_hub(tools, cwd)) if tools != "none" else None
 
@@ -534,7 +568,7 @@ def launch_repl(
                 return profile
             try:
                 trusted_profile = ensure_trust(
-                    cwd, profile, allow_chat_fallback=True, confirm=repl.confirm
+                    cwd, profile, allow_chat_fallback=True, choose=repl.choose_trust
                 )
             except typer.Abort:
                 return "none"
@@ -549,9 +583,12 @@ def launch_repl(
         rs = ReplState(model=chosen, tools=tools)
         rs.cwd = cwd.resolve()
         rs.language = st.cfg().language
-        if session and save:  # -c --no-save reads the session without touching it
+        if save:
             try:
-                session.set_model(chosen)  # the header holds the model actually used
+                if session is None:
+                    session = store.create(chosen, cwd=str(cwd), tools=tools)
+                else:
+                    session.set_header(model=chosen, cwd=str(cwd), tools=tools, mode="default")
             except XlrError as exc:
                 fail(exc)
 
@@ -561,7 +598,7 @@ def launch_repl(
                 model=s.model,
                 tools=s.tools,
                 cwd=cwd,
-                mode=mode,
+                mode=mode_for(repl.accept_edits, False),
                 profile=st.model_profile(client, s.model),
                 max_tokens=s.max_tokens,
                 on_event=repl.agent_event,
@@ -581,6 +618,7 @@ def launch_repl(
             plain=plain,
             no_agent_stream=no_agent_stream,
         )
+        repl.accept_edits = accept_edits
         _run_repl(repl, no_alt_screen=no_alt_screen, cached_models=st.cached_model_ids)
     if session and save:
         output.err().print(
@@ -615,8 +653,7 @@ def _daemon_for(*, no_daemon: bool, save: bool, session_id: str | None) -> Daemo
 
 
 def _trusted_for_good(cwd: Path) -> bool:
-    """Trusted in the config (``xlr trust``), not only for this run: the
-    daemon checks the config before every turn and knows nothing else."""
+    """Whether the folder has persistent trust for one-shot daemon runs."""
     from xllama_remote.api import config as cfgmod
     from xllama_remote.harness import trust as trust_mod
 
@@ -635,10 +672,9 @@ def _switch_or_warn(daemon: DaemonClient, sid: str, model: str) -> None:
 def _attached_repl(
     st: State,
     daemon: DaemonClient,
-    store: SessionStore,
+    loaded: Session | None,
     *,
-    target: str | None,
-    wanted: bool,
+    temporary_folder: bool,
     model: str | None,
     tools: str,
     cwd: Path,
@@ -649,25 +685,41 @@ def _attached_repl(
 ) -> None:
     """The REPL on a session of the running daemon: turns, approvals and
     slash commands go through its API; trust is still asked here."""
+    from xllama_remote.daemon import folder_grant
     from xllama_remote.daemon.remote import RemoteRuntime
 
-    if wanted and target is None:
-        fail(XlrError("No saved session to continue. Start one without -c."))
     here = str(cwd.resolve())
     mode = "accept-edits" if accept_edits else "default"
-    with st.client() as client, closing(daemon):
-        loaded: Session | None = None
+    with st.client() as client, closing(daemon), ExitStack() as grants:
+        folder_allowed = False
+
+        def grant_once(folder: Path) -> None:
+            nonlocal folder_allowed
+            if not folder_allowed:
+                if not daemon.session_folder_grants:
+                    raise ConfigError("Restart the local daemon to use temporary folder trust.")
+                grants.enter_context(folder_grant.hold(daemon.client_id, sid, folder))
+                folder_allowed = True
+
         try:
-            if target is not None:
-                loaded = store.load(target, lock=False)
             chosen = st.pick_model(client, model, session_model=loaded.model if loaded else None)
             if loaded is None:
-                sid = str(daemon.create(model=chosen, tools=tools, cwd=here, mode=mode)["id"])
+                initial = "none" if temporary_folder else tools
+                sid = str(daemon.create(model=chosen, tools=initial, cwd=here, mode=mode)["id"])
             else:
                 sid = loaded.id
-                daemon.update(sid, tools=tools, cwd=here, mode=mode)
-                if chosen != loaded.model:
-                    _switch_or_warn(daemon, sid, chosen)
+            if loaded is not None or temporary_folder:
+                try:
+                    if temporary_folder:
+                        grant_once(cwd)
+                    daemon.update(sid, tools=tools, cwd=here, mode=mode)
+                except XlrError:
+                    if loaded is None:
+                        with suppress(XlrError):
+                            daemon.delete(sid)
+                    raise
+            if loaded is not None and chosen != loaded.model:
+                _switch_or_warn(daemon, sid, chosen)
             rs = ReplState(model=chosen, tools=tools)
             rs.cwd = cwd.resolve()
             rs.language = st.cfg().language
@@ -679,20 +731,18 @@ def _attached_repl(
             fail(exc)
 
         def select_tools(profile: str) -> str:
-            if profile == "none":
+            if profile == "none" or folder_allowed:
                 return profile
             try:
-                chosen = ensure_trust(cwd, profile, allow_chat_fallback=True, confirm=repl.confirm)
+                return ensure_trust(
+                    cwd,
+                    profile,
+                    allow_chat_fallback=True,
+                    choose=repl.choose_trust,
+                    on_once=grant_once,
+                )
             except typer.Abort:
                 return "none"
-            if chosen != "none" and not _trusted_for_good(cwd):
-                output.err().print(
-                    "[yellow]note:[/] the daemon needs this folder trusted for good "
-                    f"(`xlr trust {here}`); tools stay {rs.tools}",
-                    highlight=False,
-                )
-                return rs.tools
-            return chosen
 
         def no_factory(_s: ReplState) -> Agent:
             raise AssertionError("the daemon runs the agent")  # pragma: no cover
@@ -711,6 +761,8 @@ def _attached_repl(
             no_agent_stream=no_agent_stream,
             runtime=remote,
         )
+        repl.accept_edits = accept_edits
+        repl.disable_launch_edits = lambda: daemon.update(sid, mode="default")
         repl.startup_notes.insert(0, f"attached to the local daemon ({daemon.base_url})")
         try:
             _run_repl(repl, no_alt_screen=no_alt_screen, cached_models=st.cached_model_ids)
@@ -766,6 +818,15 @@ def _build_repl(
         if cfg.source == "profile" and cfg.profile
         else urlsplit(cfg.base_url).hostname or ""
     )
+
+    def tool_profiles() -> dict[str, tuple[str, ...]]:
+        web = web_settings()
+        return {
+            key: profile_names(key, web=web.in_profiles, search=web.provider is not None)
+            for key in PROFILES
+        }
+
+    repl.tool_profiles = tool_profiles
     repl.select_tools = select_tools
     repl.profile_for = profile_for
     repl.list_models = lambda: st.models_or_empty(client, refresh=True)
@@ -838,7 +899,7 @@ def sessions_show(session_id: str, as_json: JsonOpt = False) -> None:
     except XlrError as exc:
         fail(exc)
     if as_json:
-        output.emit_json({"id": session.id, "model": session.model, "messages": session.messages})
+        output.emit_json({**session.metadata(), "messages": session.messages})
         return
     con = output.out()
     for m in session.messages:
@@ -855,7 +916,12 @@ def sessions_show(session_id: str, as_json: JsonOpt = False) -> None:
 def sessions_rm(session_id: str) -> None:
     """Delete a saved session."""
     try:
-        SessionStore().delete(session_id)
+        daemon = _daemon_for(no_daemon=False, save=True, session_id=session_id)
+        if daemon is None:
+            SessionStore().delete(session_id)
+        else:
+            with closing(daemon):
+                daemon.delete(session_id)
     except XlrError as exc:
         fail(exc)
     output.out().print(f"deleted {session_id}")
@@ -868,8 +934,8 @@ def sessions_resume(
     pick: Annotated[
         bool, typer.Option("--pick", help="Search and select a saved session.")
     ] = False,
-    tools: ToolsOpt = "read",
-    cwd: CwdOpt = Path("."),
+    tools: ReplToolsOpt = None,
+    cwd: SessionCwdOpt = None,
     plain: PlainReplOpt = False,
     no_agent_stream: NoAgentStreamOpt = False,
     no_alt_screen: NoAltScreenOpt = False,
@@ -913,8 +979,8 @@ def sessions_resume(
 def attach_cmd(
     ctx: typer.Context,
     session_id: Annotated[str | None, typer.Argument(help="Default: the latest session.")] = None,
-    tools: ToolsOpt = "read",
-    cwd: CwdOpt = Path("."),
+    tools: ReplToolsOpt = None,
+    cwd: SessionCwdOpt = None,
     plain: PlainReplOpt = False,
     no_agent_stream: NoAgentStreamOpt = False,
     no_alt_screen: NoAltScreenOpt = False,
@@ -938,10 +1004,7 @@ def trust_cmd(
 ) -> None:
     """Let xlr use tools in this folder (and its subfolders) without asking."""
     from xllama_remote.api import config as cfgmod
-    from xllama_remote.harness import trust as trust_mod
 
-    here = path.resolve()
-    if trust_mod.is_home(here):
-        fail(XlrError("Refusing to trust your whole home directory; trust a project folder."))
+    here = path.expanduser().resolve()
     cfgmod.trust_dir(here)
     output.out().print(f"trusted: {here}", markup=False)

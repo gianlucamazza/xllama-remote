@@ -96,6 +96,15 @@ def mcp_servers() -> list[mcp_mod.ServerSpec]:
     return mcp_mod.parse_servers(cfgmod.section("mcp"))
 
 
+def interactive_tools() -> str:
+    from xllama_remote.harness.tools.registry import known_profile
+
+    configured = cfgmod.section("agent").get("interactive_tools", "read")
+    if not isinstance(configured, str) or not known_profile(configured):
+        raise ConfigError("[agent] interactive_tools must be a tool profile (see xlr --help).")
+    return configured
+
+
 def new_mcp_hub(tools: str, cwd: Path) -> mcp_mod.McpHub:
     """The (not yet started) hub for the enabled MCP servers; raises XlrError
     on a bad ``[mcp]`` table. Nothing starts with ``-t none`` or no server."""
@@ -193,8 +202,7 @@ def language_note(model: str | None, profile: ModelProfile, language: str | None
         return None
     _WARNED.add(key)
     name = NAMES.get(language or "", language)
-    langs = ", ".join(profile.languages or ())
-    return f"{model}'s model card doesn't list {name} ({langs}); replies may drift"
+    return f"{model}'s model card doesn't list {name}. Replies may switch languages."
 
 
 def warn_language(model: str | None, profile: ModelProfile, language: str | None) -> None:
@@ -223,11 +231,9 @@ def make_agent(
     """An agent with the ``tools`` profile plus ``extra_tools`` (MCP), if any."""
     web = web_settings()
     try:
-        tool_list = get_tools(tools, web=web.in_profiles)
+        tool_list = get_tools(tools, web=web.in_profiles, search=web.provider is not None)
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc
-    if web.provider is None:  # never offer a tool that cannot work
-        tool_list = [t for t in tool_list if t.name != "web_search"]
     if tools != "none":
         tool_list += extra_tools or []
     if profile and tool_list and not profile.tools and model not in _WARNED:

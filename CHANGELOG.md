@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The CLI and fullscreen folder prompt support persistent trust for the home workspace and its ordinary subfolders. The home's hidden entries (`.bashrc`, `.config`, `.kube`…) stay out of reach of the tools and are not trusted along with the home. Config edits keep the file's permissions.
+
+- Fullscreen `/tools` opens a profile selector. Workspace edits can be approved for a chat and revoked with `/tools ask`. Temporary folder trust works with the local daemon.
+
+- Fullscreen slash commands show their output in a dismissible panel above the editor. The header prioritizes the model and tool profile and flags context usage from 85%. Reply duration sits below the answer. Token counts and cache reuse are available in `/status`.
+
 - Interactive chat now uses a fullscreen transcript, a fixed editor and a live turn status. You can scroll or prepare a draft while the model responds. Completed replies use Markdown, and resuming a session restores its visible conversation. `--no-alt-screen` keeps the line editor.
 
 - The model picker opens on the model used by the chat. It shows which model the backend has active and lets you scroll through every search result.

@@ -97,6 +97,7 @@ def test_deltas_reach_fullscreen_before_one_final_copy(
     assert "first" in screen.previews and "first second[31m" in screen.previews
     assert screen.previews[-1] == ""
     assert screen.roles.count("assistant") == 1
+    assert screen.roles.count("user") == 1
     assert ("thinking" in screen.roles) == thinking
     assert screen.transcript.count("first second[31m") == 1
     assert screen.transcript.count("private thought") == int(thinking)
@@ -105,7 +106,41 @@ def test_deltas_reach_fullscreen_before_one_final_copy(
     assert not (out.getvalue() or err.getvalue())
 
 
-def test_fullscreen_model_selection_commands_and_events_use_transcript(
+@pytest.mark.parametrize(
+    "usage,share",
+    [
+        ({"prompt_tokens": 200, "cached_tokens": 150}, "75%"),
+        ({"prompt_tokens": 200, "cached_tokens": 0}, "0%"),
+        ({"prompt_tokens": 0, "cached_tokens": 0}, None),
+        ({"prompt_tokens": 200}, None),
+    ],
+)
+def test_fullscreen_reply_shows_duration_and_status_reports_reuse(
+    usage: dict[str, int], share: str | None
+) -> None:
+    with XllamaClient(BASE_URL) as client:
+        repl = Repl(
+            client,
+            ReplState(model="m"),
+            out=io.StringIO(),
+            err=io.StringIO(),
+            session=None,
+            agent_factory=lambda _: pytest.fail("unexpected inference"),
+        )
+        screen = Screen()
+        repl.attach_screen(screen)
+        repl.last_seconds = 2.34
+        repl.last_usage = ("m", usage)
+        repl._footer(usage)
+        assert screen.transcript == "2.3 s\n"
+        repl.process_line("/status")
+        if share is None:
+            assert "cache reuse" not in screen.transcript
+        else:
+            assert f"cache reuse {share}" in screen.transcript
+
+
+def test_fullscreen_model_selection_commands_and_events_use_screen(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     with XllamaClient(BASE_URL) as client:
@@ -127,6 +162,7 @@ def test_fullscreen_model_selection_commands_and_events_use_transcript(
     assert repl.state.model == "new" and "Model: new" in screen.transcript
     assert "one" in screen.transcript and "1 more lines" in screen.transcript
     assert "five" not in screen.transcript and "\r" not in screen.transcript
+    assert "user" not in screen.roles
     assert "tool" in screen.roles and "error" in screen.roles
     assert "unknown command" in screen.transcript
     assert not capsys.readouterr().err

@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass
+from pathlib import Path
 from queue import SimpleQueue
 from types import FrameType
 from typing import TypeVar
@@ -39,10 +40,13 @@ from prompt_toolkit.widgets import SearchToolbar
 from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import ApprovalRequest
+from xllama_remote.ui.command_panel import CommandResultPanel
+from xllama_remote.ui.commands import starts_command
 from xllama_remote.ui.dialogs import confirmation_layout
 from xllama_remote.ui.model_picker import ModelDetails, model_picker_layout
 from xllama_remote.ui.output import literal, use_color
-from xllama_remote.ui.prompt import SlashCompleter, bind_editor_keys, starts_command
+from xllama_remote.ui.prompt import SlashCompleter, bind_editor_keys
+from xllama_remote.ui.tool_picker import tools_layout, trust_layout
 from xllama_remote.ui.transcript import Transcript, WriteRole
 
 T = TypeVar("T")
@@ -81,23 +85,32 @@ def _add_fields(line: FormattedText, width: int, fields: Sequence[str]) -> Forma
 class ChatHeader:
     model: str
     backend: str = ""
-    details: tuple[str, ...] = ()
+    profile: str = "chat only"
+    notices: tuple[str, ...] = ()
 
     def render(self, width: int) -> FormattedText:
-        # Keep the selected model and endpoint recognizable even when both are long.
         margin = " " if width >= 4 else ""
         space = width - 2 * len(margin)
         model = _single_line(self.model)
-        backend = _single_line(self.backend)
-        model_room = space
-        if backend and space >= 22:
-            model_room -= 3 + min(get_cwidth(backend), space // 3)
-        model = _clip(model, min(60, model_room))
+        profile = _single_line(self.profile)
+        profile_width = get_cwidth(profile) + 3
+        if space <= profile_width:
+            return FormattedText([("class:header.model", _clip(model, width))])
+
+        model = _clip(model, space - profile_width)
         line = FormattedText([("", margin), ("class:header.model", model)])
-        if backend and space >= 22:
-            endpoint = _clip(backend, min(40, space - get_cwidth(model) - 3))
-            line.extend([("", " · "), ("", endpoint)])
-        return _add_fields(line, width - 1, self.details) if space >= 22 else line
+        backend_room = space - get_cwidth(model) - profile_width - 3
+        backend = _single_line(self.backend)
+        if backend_room >= min(4, get_cwidth(backend)):
+            line = _add_fields(line, width, [_clip(backend, backend_room)])
+        line = _add_fields(line, width, [profile])
+
+        if self.notices:
+            notices = " · ".join(self.notices)
+            if fragment_list_width(line) + 3 + get_cwidth(notices) <= width:
+                return _add_fields(line, width, [notices])
+            line.append(("", "\n" + margin + _clip(notices, space)))
+        return line
 
 
 class FullscreenChat:
@@ -105,6 +118,7 @@ class FullscreenChat:
         self, header: Callable[[], ChatHeader | str], models: Callable[[], Sequence[str]]
     ) -> None:
         self._transcript = Transcript()
+        self._result = CommandResultPanel()
         self._state_lock = threading.Lock()
         self._busy = False
         self._stopping = False
@@ -151,10 +165,20 @@ class FullscreenChat:
                 HSplit(
                     [
                         ConditionalContainer(
-                            Window(FormattedTextControl(heading), height=1, style="class:header"),
+                            Window(
+                                FormattedTextControl(heading),
+                                height=Dimension(min=1, max=2),
+                                dont_extend_height=True,
+                                wrap_lines=False,
+                            ),
                             filter=Condition(lambda: get_app().output.get_size().rows >= 4),
                         ),
                         Window(self._transcript),
+                        ConditionalContainer(
+                            Window(height=1, char="─", style="dim"),
+                            filter=Condition(lambda: get_app().output.get_size().rows >= 12),
+                        ),
+                        self._result.container,
                         Window(
                             editor,
                             height=lambda: Dimension(
@@ -188,14 +212,13 @@ class FullscreenChat:
             color_depth=None if use_color() else ColorDepth.DEPTH_1_BIT,
             style=Style.from_dict(
                 {
-                    "header": "reverse",
-                    "header.model": "bold",
+                    "header.model": "bold fg:ansicyan",
                     "prompt": "bold fg:ansicyan",
                     "activity": "bold fg:ansicyan",
                     "user": "bold fg:ansicyan",
                     "assistant": "bold",
                     "system": "italic",
-                    "metadata": "italic",
+                    "metadata": "dim",
                     "tool": "bold fg:ansiyellow",
                     "error": "bold fg:ansired",
                     "thinking": "italic",
@@ -203,6 +226,9 @@ class FullscreenChat:
                 }
             ),
         )
+
+    def _visible_page(self) -> Transcript:
+        return self._result.page if self._result.visible else self._transcript
 
     def _status(self, width: int) -> FormattedText:
         scrolled = self._transcript.top is not None
@@ -219,9 +245,11 @@ class FullscreenChat:
                 room = width - get_cwidth(timer) - 3
                 if room < 1:
                     return FormattedText([("class:activity", _clip(timer, width))])
-                hints = ["End latest"] if scrolled else []
+                hints = []
                 if not self._command and not self._stopping:
-                    hints.append("Ctrl+C interrupts" if width >= 64 else "^C stop")
+                    hints.append("Ctrl+C stops" if width >= 40 else "^C stop")
+                if scrolled:
+                    hints.append("End latest")
                 # Retain the main action on a phone-sized screen even when the
                 # phase contains a long model name. Leave room for its first word.
                 if hints and room >= get_cwidth(hints[0]) + 12:
@@ -230,10 +258,14 @@ class FullscreenChat:
                     [("class:activity", f"{frame} {_clip(phase, room)}"), ("", f" {timer}")]
                 )
                 return _add_fields(line, width, hints)
-        if scrolled:
+        if self._result.visible:
+            first, hints = "Esc closes result", ["Enter sends"]
+            if self._result.page.overflows:
+                hints.insert(0, "PgUp/PgDn scroll")
+        elif scrolled:
             first, hints = "End latest", ["PgUp/PgDn scroll"]
         else:
-            first, hints = "Enter sends", ["Alt+Enter new line", "PgUp scrolls", "/help"]
+            first, hints = "Enter sends", ["/help", "Alt+Enter new line", "PgUp scrolls"]
         return _add_fields(FormattedText([("", _clip(first, width))]), width, hints)
 
     def _keys(self) -> KeyBindings:
@@ -254,22 +286,38 @@ class FullscreenChat:
                 self._phase = "Working"
                 self._started = time.monotonic()
             self._draft.reset(append_to_history=True)
-            self._transcript.top = None
+            self._result.dismiss()
+            if not self._command:
+                self._transcript.top = None
             self._submit(line)
 
         bind_editor_keys(keys, self._completer, editing)
 
+        @keys.add(
+            "escape", filter=editing & Condition(lambda: self._result.visible and not self._busy)
+        )
+        def close_result(_event: KeyPressEvent) -> None:
+            self._result.dismiss()
+
         @keys.add("pageup", filter=editing)
         def previous(_event: KeyPressEvent) -> None:
-            self._transcript.scroll(-self._transcript.page_size)
+            page = self._visible_page()
+            page.scroll(-page.page_size)
 
         @keys.add("pagedown", filter=editing)
         def following(_event: KeyPressEvent) -> None:
-            self._transcript.scroll(self._transcript.page_size)
+            page = self._visible_page()
+            page.scroll(page.page_size)
 
-        @keys.add("end", filter=editing & Condition(lambda: self._transcript.top is not None))
+        @keys.add(
+            "end",
+            filter=editing
+            & Condition(
+                lambda: self._visible_page().top is not None and self._visible_page().overflows
+            ),
+        )
         def latest(_event: KeyPressEvent) -> None:
-            self._transcript.top = None
+            self._visible_page().top = None
 
         @keys.add("c-c", filter=editing, eager=True)
         @keys.add("<sigint>", filter=editing, eager=True)
@@ -353,7 +401,11 @@ class FullscreenChat:
             raise SystemExit(128 + termination_signal)
 
     def write(self, text: str, *, role: WriteRole = "system") -> None:
-        self._transcript.write(text, role=role)
+        with self._state_lock:
+            if self._command:
+                self._result.write(text, role)
+            else:
+                self._transcript.write(text, role=role)
         self._redraw()
 
     def clear_transcript(self) -> None:
@@ -381,6 +433,7 @@ class FullscreenChat:
         self._transcript.preview("")
         with self._state_lock:
             self._busy = False
+            self._command = ""
             self._phase = ""
         self._redraw()
 
@@ -458,6 +511,31 @@ class FullscreenChat:
             return model_picker_layout(rows, current, details.summary, close)
 
         return self._modal(picker, None, details.jobs)
+
+    def choose_tools(
+        self, current: str, writes_allowed: bool, profiles: dict[str, tuple[str, ...]]
+    ) -> str | None:
+        def picker(close: Callable[[str | None], None]) -> Layout:
+            return tools_layout(current, writes_allowed, profiles, close)
+
+        return self._modal(picker, None)
+
+    def choose_trust(self, cwd: Path, profile: str) -> str | None:
+        def picker(close: Callable[[str | None], None]) -> Layout:
+            return trust_layout(cwd, profile, close)
+
+        return self._modal(picker, None)
+
+    def approve_write(self, request: ApprovalRequest) -> str:
+        def build(close: Callable[[str], None]) -> Layout:
+            return confirmation_layout(
+                request,
+                lambda yes: close("once" if yes else "deny"),
+                self._cancel_turn,
+                lambda: close("session"),
+            )
+
+        return self._modal(build, "deny")
 
     def confirm(self, prompt: str | ApprovalRequest) -> bool:
         def approval(close: Callable[[bool], None]) -> Layout:

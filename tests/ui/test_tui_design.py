@@ -6,7 +6,8 @@ import io
 
 from xllama_remote.api.wire import StreamEvent
 from xllama_remote.ui import render
-from xllama_remote.ui.repl import COMMANDS, Repl, ReplState, help_text
+from xllama_remote.ui.commands import COMMANDS, help_text
+from xllama_remote.ui.repl import Repl, ReplState
 
 
 class _Tty(io.StringIO):

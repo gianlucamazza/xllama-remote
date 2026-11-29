@@ -9,7 +9,7 @@ import pytest
 
 from xllama_remote.harness.agent import AgentEvent
 from xllama_remote.ui import render
-from xllama_remote.ui.prompt import starts_command
+from xllama_remote.ui.commands import starts_command
 from xllama_remote.ui.repl import Repl, ReplState
 
 
@@ -62,6 +62,31 @@ def test_status_line_before_and_after_a_turn() -> None:
     assert "ctx 1842/8192" in line and "cache 46%" in line
 
 
+@pytest.mark.parametrize("profile", ["none", "read", "edit", "shell", "web", "all", "auto"])
+def test_fullscreen_header_names_the_active_profile(profile: str) -> None:
+    from xllama_remote.ui.fullscreen_session import chat_header
+
+    repl = _repl(ReplState(model="m", tools=profile), io.StringIO())
+    expected = "all" if profile == "auto" else profile
+    header = chat_header(repl)
+    assert header.profile == ("chat only" if profile == "none" else f"tools: {expected}")
+    assert header.notices == ("not saved",)
+
+
+@pytest.mark.parametrize("used", [849, 850])
+@pytest.mark.parametrize("reported", [False, True])
+def test_fullscreen_context_threshold(
+    used: int, reported: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xllama_remote.ui.fullscreen_session import chat_header
+
+    repl = _repl(ReplState(model="m", tools="none", n_ctx=1000), io.StringIO())
+    monkeypatch.setattr(repl, "context_tokens", lambda: (used, reported))
+    notices = chat_header(repl).notices
+    context = "ctx 85%" if reported else "ctx ~85%"
+    assert notices == ((context, "not saved") if used == 850 else ("not saved",))
+
+
 def test_footer_after_a_reply() -> None:
     err = io.StringIO()
     repl = _repl(ReplState(model="m"), err)
@@ -77,7 +102,8 @@ def test_footer_after_a_reply() -> None:
 
 def test_slash_menu_opens_only_for_commands() -> None:
     assert starts_command("/st") and starts_command("  /model ")
-    assert not starts_command("leggi /etc/hosts") and not starts_command("/x\nmore")
+    assert not starts_command("leggi /etc/hosts")
+    assert not starts_command("/x\nmore") and not starts_command("/x\rmore")
 
 
 def test_menu_opens_while_typing_a_command_and_history_search_otherwise() -> None:
@@ -179,3 +205,27 @@ def test_footer_after_a_model_switch_says_why_nothing_was_reused() -> None:
     first, second = err.getvalue().splitlines()
     assert first.endswith("new model, nothing cached yet")
     assert second.endswith("0% of the prompt reused")  # only the first reply after it
+
+
+def test_session_write_consent_is_scoped_revocable_and_keeps_policy_checks(tmp_path: Path) -> None:
+    from unittest.mock import Mock
+
+    from xllama_remote.harness.permissions import Permissions
+
+    repl = _repl(ReplState(model="m", cwd=tmp_path, tools="edit"), io.StringIO())
+    choose = Mock(side_effect=["session", "deny"])
+    repl.ask_write = choose
+    repl.modal_approve = lambda _: False
+    perms = Permissions(tmp_path, approve=repl._approve_tool, deny=["write_file:blocked.txt"])
+    for name in ("a", "b", "c"):
+        assert perms.check("write_file", "write", {"path": name}).allowed
+    assert choose.call_count == 1
+    for denied in (".git/config", "../outside", "blocked.txt"):
+        assert not perms.check("write_file", "write", {"path": denied}).allowed
+    assert not perms.check("run_shell", "exec", {"command": "pwd"}).allowed
+    assert not perms.check("server.write_file", "mcp", {}).allowed
+    other = _repl(ReplState(model="m", cwd=tmp_path, tools="edit"), io.StringIO())
+    assert not other.writes_allowed
+    assert repl.process_line("/tools ask") and not repl.writes_allowed
+    assert not perms.check("write_file", "write", {"path": "d"}).allowed
+    assert choose.call_count == 2

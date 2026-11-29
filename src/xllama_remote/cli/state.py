@@ -206,26 +206,23 @@ def read_prompt(parts: list[str] | str | None) -> str:
     return text
 
 
-def open_session(
-    store: SessionStore, *, cont: bool, cid: str | None, save: bool, model: str | None
-) -> Session | None:
+def resume_session(store: SessionStore, *, cont: bool, cid: str | None) -> Session | None:
+    """Resolve a continuation exactly once, before choosing the execution backend."""
     try:
-        if cid:
+        if cid is not None:
             return store.load(cid)
         if cont:
             latest = store.latest()
             if latest is None:
                 fail(XlrError("No saved session to continue. Use --save to start one."))
             return latest
-        if save:
-            return store.create(model)
     except XlrError as exc:
         fail(exc)
     return None
 
 
 ToolsOpt = Annotated[
-    str,
+    str | None,
     typer.Option(
         "--tools",
         "-t",
