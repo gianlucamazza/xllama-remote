@@ -33,7 +33,7 @@ from typing import Any
 
 from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import StreamEvent
-from xllama_remote.daemon import folder_grant
+from xllama_remote.daemon import folder_grant, turn_end
 from xllama_remote.daemon.gate import ConsoleGate
 from xllama_remote.harness.agent import AgentEvent, TurnLimits
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
@@ -1088,28 +1088,10 @@ class Service:
                     check_workspace=check_workspace,
                     limits=limits,
                 )
-                end = {
-                    "type": "done",
-                    "final": result.final,
-                    "stopped": result.stopped,
-                    "steps": result.steps,
-                    "model": result.model or runtime.state.model,
-                    "usage": result.usage,
-                    "last_usage": result.last_usage,
-                    "finish_reason": result.finish_reason,
-                    "trace": [step.as_dict() for step in result.trace],
-                }
+                end = turn_end.agent_done(result, runtime.state.model)
             else:
                 reply = runtime.chat_turn(content, on_event=on_delta, cancel=cancel)
-                end = {
-                    "type": "done",
-                    "final": reply.text,
-                    "stopped": "truncated" if reply.finish_reason == "length" else "done",
-                    "finish_reason": reply.finish_reason,
-                    "model": reply.model,
-                    "usage": reply.usage,
-                    "budget": reply.budget,
-                }
+                end = turn_end.chat_done(reply)
             context, reported = runtime.context_tokens()
             end.update(
                 context=context,

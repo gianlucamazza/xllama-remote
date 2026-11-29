@@ -17,34 +17,24 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Generic, TypeVar
+from typing import Any, TypeVar
 
 from xllama_remote.api.client import RequestProgress, XllamaClient
 from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import ModelInfo, StreamEvent
+from xllama_remote.daemon import turn_end
 from xllama_remote.daemon.client import DaemonClient, DaemonError, StreamLost
-from xllama_remote.harness import model_choice
-from xllama_remote.harness.agent import (
-    REPLIED,
-    STOPS,
-    AgentEvent,
-    AgentResult,
-    StepTrace,
-    Stopped,
-    TurnLimits,
-)
+from xllama_remote.harness.agent import REPLIED, AgentEvent, AgentResult, TurnLimits
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
-from xllama_remote.harness.context import estimate_tokens, reply_reserve
-from xllama_remote.harness.model_choice import ModelChoice
-from xllama_remote.harness.models import ModelProfile, reply_budget
+from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import ApprovalRequest, Decision
 from xllama_remote.harness.runtime import (
-    REPLY_TOKENS,
     ChatReply,
     Compacted,
     ConversationState,
     ModelSwitch,
     NotCompacted,
+    RuntimeBase,
 )
 
 S = TypeVar("S", bound=ConversationState)
@@ -60,7 +50,7 @@ class RemoteSession:
     title: str = ""
 
 
-class RemoteRuntime(Generic[S]):
+class RemoteRuntime(RuntimeBase[S]):
     def __init__(
         self,
         daemon: DaemonClient,
@@ -126,17 +116,6 @@ class RemoteRuntime(Generic[S]):
         except XlrError:
             pass
 
-    def apply_profile(self, prof: ModelProfile) -> None:
-        st = self.state
-        st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
-        st.max_tokens = reply_budget(REPLY_TOKENS, prof)
-        st.reasoning = prof.reasoning
-        st.sampling = prof.sampling
-
-    def model_choices(self) -> list[ModelChoice]:
-        listed = list(self.list_models()) if self.list_models is not None else []
-        return model_choice.choices(listed, self.backend_kind)
-
     def switch_model(self, requested: str) -> ModelSwitch:
         previous = self.state.model
         try:
@@ -188,28 +167,14 @@ class RemoteRuntime(Generic[S]):
         self.context_reported = None
         return Compacted(done["before"], done["after"], done.get("summary"))
 
-    def context_tokens(self) -> tuple[int, bool]:
-        if self.context_reported is not None:
-            return self.context_reported, True
-        st = self.state
-        return (estimate_tokens(st.history) if st.history else 0), False
-
-    def note_context(self, usage: dict[str, int] | None) -> None:
-        prompt = (usage or {}).get("prompt_tokens")
-        self.context_reported = (
-            prompt + usage.get("completion_tokens", 0) if prompt and usage else None
-        )
-
     def newly_full(self) -> bool:
+        """The daemon's word from the last ``done`` first, else the same rule
+        as in-process."""
         if self._full:
             self._full = False
             self.state.full_noted = True  # said once, as in-process
             return True
-        st = self.state
-        if st.full_noted or estimate_tokens(st.history) <= st.n_ctx - reply_reserve(st.max_tokens):
-            return False
-        st.full_noted = True
-        return True
+        return super().newly_full()
 
     # -- turns ----------------------------------------------------------------
 
@@ -378,29 +343,14 @@ class RemoteRuntime(Generic[S]):
         limits: TurnLimits | None = None,
     ) -> AgentResult:
         end = self._run(line, on_delta, on_event, approve, cancel, limits)
-        final = str(end.get("final") or "")
+        result = turn_end.agent_result(end, model=self.state.model, history=self.state.history)
         if on_answer is not None:
-            on_answer(final)
-        usage = dict(end.get("usage") or {})
-        model = end.get("model") or self.state.model
-        raw_stop = end.get("stopped")
-        stopped: Stopped = raw_stop if raw_stop in STOPS else "error"
-        answered = stopped in REPLIED  # as SessionRuntime.agent_turn
+            on_answer(result.final)
+        answered = result.stopped in REPLIED  # as SessionRuntime.agent_turn
         if answered:
-            self.last_usage = model, usage
-        self.note_context(end.get("last_usage") if answered else None)
-        return AgentResult(
-            final,
-            int(end.get("steps") or 0),
-            stopped,
-            self.state.history,
-            [],
-            usage,
-            model,
-            dict(end.get("last_usage") or {}),
-            finish if isinstance(finish := end.get("finish_reason"), str) else None,
-            [step for raw in end.get("trace") or [] if (step := StepTrace.from_dict(raw))],
-        )
+            self.last_usage = result.model, result.usage
+        self.note_context(result.last_usage if answered else None)
+        return result
 
     def chat_turn(
         self,
@@ -418,14 +368,7 @@ class RemoteRuntime(Generic[S]):
         finally:
             if on_end is not None:
                 on_end(complete)
-        usage = dict(end.get("usage") or {})
-        model = end.get("model") or self.state.model
-        self.last_usage = model, usage
-        self.note_context(usage)
-        return ChatReply(
-            str(end.get("final") or ""),
-            model,
-            usage,
-            end.get("finish_reason"),
-            int(end.get("budget") or self.state.max_tokens),
-        )
+        reply = turn_end.chat_reply(end, model=self.state.model, budget=self.state.max_tokens)
+        self.last_usage = reply.model, reply.usage
+        self.note_context(reply.usage)
+        return reply
