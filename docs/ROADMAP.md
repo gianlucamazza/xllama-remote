@@ -18,7 +18,7 @@
 - **Scalable structure** ([ADR 0002](adr/0002-scalable-structure.md)): tested layering (`tests/test_layers.py`), `cli/common.py` split into `state`/`agent`/`trust`, wire types in `api/wire.py` (#56); the eval suite as a package with a check registry (#59).
 - **Any OpenAI-compatible backend** (Ollama, llama.cpp, LM Studio, vLLM, OpenRouter): `backend`, `api_key_env`; `ModelProfile` resolves each model fact from overrides, the backend, models.dev, the xllama catalogue and defaults (`xlr model show`).
 - **Reply language** as an explicit setting (`language`, `--lang`, `/lang`, `"system"`), measured by `language_match`.
-- **Workspace trust** (`xlr trust`, first-run question; never the whole home directory).
+- **Workspace trust** (`xlr trust`, first-run question, including the home directory).
 - **OS sandbox** for `run_shell` on Linux (bubblewrap: system dirs read-only, no home, no sockets, no network, writes only in `--cwd`).
 - **Summarising `/compact`** (the model summarizes older turns; `/compact trim` keeps the mechanical ladder).
 - **MCP client** (official SDK; stdio and Streamable HTTP; risk `mcp`, `allow`/`deny` per tool).

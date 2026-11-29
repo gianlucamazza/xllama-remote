@@ -33,6 +33,7 @@ class DaemonState:
     token_path: str
     version: str
     sessions: list[str] = field(default_factory=list)
+    session_folder_grants: bool = False
 
     @property
     def url(self) -> str:

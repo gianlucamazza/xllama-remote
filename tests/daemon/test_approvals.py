@@ -263,3 +263,26 @@ def test_the_approval_settings_must_be_positive(tmp_path: Path) -> None:
             trusted=lambda p: True,
             reconnect_grace_s=0,
         )  # type: ignore[arg-type,return-value]
+
+
+def test_temporary_folder_grant_expires_during_approval(tmp_path: Path) -> None:
+    from xllama_remote.daemon import folder_grant
+
+    work = tmp_path / "project"
+    work.mkdir()
+    http, service, _, _ = _setup(tmp_path, _write_then_answer(), trusted=False)
+    http.headers["x-xlr-client"] = "controller"
+    sid = http.post("/v1/sessions", json={"tools": "none", "cwd": str(work)}).json()["id"]
+    url = f"/v1/sessions/{sid}"
+    with folder_grant.hold("controller", sid, work):
+        assert not folder_grant.active("other", sid, work)
+        assert not folder_grant.active("controller", sid + "2", work)
+        assert not folder_grant.active("controller", sid, tmp_path)
+        assert http.patch(url, json={"tools": "edit"}).status_code == 200
+        assert http.post(url + "/messages", json={"content": "write x"}).status_code == 202
+        pending = _wait_pending(service, sid)
+    assert http.post(url + "/approvals/" + pending, json={"allow": True}).status_code == 204
+    events = [e for _, e in _events(http, sid)]
+    assert events[-1]["type"] == "error" and "trusted folder" in events[-1]["message"]
+    assert not (work / "x.txt").exists()
+    assert http.get(url + "/state").json()["error"]["code"] == "untrusted_cwd"

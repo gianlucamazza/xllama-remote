@@ -44,13 +44,16 @@ from __future__ import annotations
 import math
 import os
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any, Literal
 from urllib.parse import urlparse
 
 import tomli_w
+from filelock import FileLock, Timeout
 from platformdirs import user_config_dir
 
 from xllama_remote.api.errors import ConfigError
@@ -121,10 +124,37 @@ def load_file(path: Path | None = None) -> dict[str, Any]:
         raise ConfigError(f"Could not read config file {path}: {exc}") from exc
 
 
+@contextmanager
+def _edit_file(path: Path | None, *, replace: bool = False) -> Iterator[dict[str, Any]]:
+    """Serialize read/modify/write and publish a complete TOML file to lock-free readers."""
+    target = (path if path is not None else config_file_path()).resolve()
+    temp: Path | None = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(
+            target.with_suffix(target.suffix + ".lock"), timeout=2, preserve_lock_file=True
+        ):
+            data = {} if replace else load_file(target)
+            yield data
+            with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
+                temp = Path(stream.name)
+                tomli_w.dump(data, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temp, target)
+    except Timeout as exc:
+        raise ConfigError("Configuration is busy. Try again.") from exc
+    except OSError as exc:
+        raise ConfigError(f"Cannot write configuration {target}: {exc}") from exc
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
 def save_file(data: Mapping[str, Any], path: Path | None = None) -> Path:
     path = path if path is not None else config_file_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(tomli_w.dumps(dict(data)), encoding="utf-8")
+    with _edit_file(path, replace=True) as target:
+        target.update(data)
     return path
 
 
@@ -233,9 +263,10 @@ def resolve_base_url(
 
 def write_base_url(url: str, *, config_path: Path | None = None) -> Path:
     """Persist a normalized top-level base URL, keeping every other key."""
-    data = load_file(config_path)
-    data["base_url"] = normalize_base_url(url)
-    return save_file(data, config_path)
+    path = config_path if config_path is not None else config_file_path()
+    with _edit_file(path) as data:
+        data["base_url"] = normalize_base_url(url)
+    return path
 
 
 def save_profile(
@@ -251,22 +282,23 @@ def save_profile(
     """Create or replace ``[profiles.<name>]``."""
     if not name.strip():
         raise ConfigError("Profile name is empty.")
-    data = load_file(config_path)
-    profiles = _profiles(data)
-    entry: dict[str, Any] = {"base_url": normalize_base_url(base_url)}
-    if model:
-        entry["model"] = model
-    if backend:
-        if backend not in BACKENDS:
-            raise ConfigError(f"backend must be one of {', '.join(BACKENDS)}.")
-        entry["backend"] = backend
-    if api_key_env:
-        entry["api_key_env"] = api_key_env
-    profiles[name] = entry
-    data["profiles"] = profiles
-    if make_default:
-        data["default_profile"] = name
-    return save_file(data, config_path)
+    path = config_path if config_path is not None else config_file_path()
+    with _edit_file(path) as data:
+        profiles = _profiles(data)
+        entry: dict[str, Any] = {"base_url": normalize_base_url(base_url)}
+        if model:
+            entry["model"] = model
+        if backend:
+            if backend not in BACKENDS:
+                raise ConfigError(f"backend must be one of {', '.join(BACKENDS)}.")
+            entry["backend"] = backend
+        if api_key_env:
+            entry["api_key_env"] = api_key_env
+        profiles[name] = entry
+        data["profiles"] = profiles
+        if make_default:
+            data["default_profile"] = name
+    return path
 
 
 def table(name: str, *, config_path: Path | None = None) -> dict[str, Any] | None:
@@ -291,24 +323,26 @@ def profiles(*, config_path: Path | None = None) -> dict[str, dict[str, Any]]:
 
 def use_profile(name: str, *, config_path: Path | None = None) -> Path:
     """Make ``name`` the default profile."""
-    data = load_file(config_path)
-    if name not in _profiles(data):
-        known = ", ".join(sorted(_profiles(data))) or "none"
-        raise ConfigError(f"Unknown profile {name!r} (known: {known}).")
-    data["default_profile"] = name
-    return save_file(data, config_path)
+    path = config_path if config_path is not None else config_file_path()
+    with _edit_file(path) as data:
+        if name not in _profiles(data):
+            known = ", ".join(sorted(_profiles(data))) or "none"
+            raise ConfigError(f"Unknown profile {name!r} (known: {known}).")
+        data["default_profile"] = name
+    return path
 
 
 def remove_profile(name: str, *, config_path: Path | None = None) -> Path:
-    data = load_file(config_path)
-    found = _profiles(data)
-    if name not in found:
-        raise ConfigError(f"Unknown profile {name!r}.")
-    del found[name]
-    data["profiles"] = found
-    if data.get("default_profile") == name:
-        data.pop("default_profile")
-    return save_file(data, config_path)
+    path = config_path if config_path is not None else config_file_path()
+    with _edit_file(path) as data:
+        found = _profiles(data)
+        if name not in found:
+            raise ConfigError(f"Unknown profile {name!r}.")
+        del found[name]
+        data["profiles"] = found
+        if data.get("default_profile") == name:
+            data.pop("default_profile")
+    return path
 
 
 def model_overrides(model_id: str | None, *, config_path: Path | None = None) -> dict[str, Any]:
@@ -329,12 +363,22 @@ def trusted_dirs(*, config_path: Path | None = None) -> list[Path]:
 
 
 def trust_dir(path: Path, *, config_path: Path | None = None) -> Path:
-    data = load_file(config_path)
-    raw = data.get("trust")
-    trust: dict[str, Any] = raw if isinstance(raw, dict) else {}
-    dirs = [d for d in trust.get("dirs", []) if isinstance(d, str)]
-    if str(path) not in dirs:
-        dirs.append(str(path))
-    trust["dirs"] = dirs
-    data["trust"] = trust
-    return save_file(data, config_path)
+    target = config_path if config_path is not None else config_file_path()
+    with _edit_file(target) as data:
+        raw = data.get("trust")
+        trust: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        dirs = [d for d in trust.get("dirs", []) if isinstance(d, str)]
+        if str(path) not in dirs:
+            dirs.append(str(path))
+        trust["dirs"] = dirs
+        data["trust"] = trust
+    return target
+
+
+def set_interactive_tools(profile: str, *, config_path: Path | None = None) -> None:
+    """Persist the CLI-validated default without replacing other agent preferences."""
+    with _edit_file(config_path) as data:
+        agent = data.setdefault("agent", {})
+        if not isinstance(agent, dict):
+            raise ConfigError("[agent] must be a table.")
+        agent["interactive_tools"] = profile

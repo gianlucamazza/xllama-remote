@@ -333,3 +333,45 @@ def test_fullscreen_restores_the_terminal(env: Env, terminate: bool) -> None:
             proc.wait()
         os.close(master)
         os.close(slave)
+
+
+def test_saved_session_moves_between_cli_and_daemon(env: Env) -> None:
+    workspace = env.work / "project"
+    workspace.mkdir()
+    (workspace / "notes.txt").write_text("session-workspace-873")
+    assert env.xlr("trust", str(workspace)).returncode == 0
+    assert env.xlr("config", "tools", "auto").returncode == 0
+    created = env.xlr(
+        "--no-daemon", "--cwd", str(workspace), stdin="/tools read\n/lang it\n/thinking on\n/exit\n"
+    )
+    assert created.returncode == 0, created.stderr
+    [info] = json.loads(env.xlr("sessions", "ls", "--json").stdout)
+    sid = info["id"]
+    daemon = Daemon(env)
+    try:
+        attached = env.xlr(
+            "attach",
+            sid,
+            "--plain-repl",
+            stdin="/status\n[read notes.txt]\n/lang auto\n/tools none\n/exit\n",
+        )
+        assert attached.returncode == 0, attached.stderr
+        assert (
+            str(workspace) in attached.stdout
+            and "Tools: read · Language: Italian" in attached.stdout
+        )
+        assert "Show thinking: on" in attached.stdout and "session-workspace-873" in attached.stdout
+        again = env.xlr("attach", sid, "--plain-repl", stdin="/status\n/exit\n")
+        assert again.returncode == 0, again.stderr
+        assert "Tools: none · Language: auto" in again.stdout
+    finally:
+        daemon.stop()
+    resumed = env.xlr("run", "--cid", sid, "--lang", "de", "hello")
+    assert resumed.returncode == 0, resumed.stderr
+    saved = json.loads(env.xlr("sessions", "show", sid, "--json").stdout)
+    assert (saved["tools"], saved["cwd"], saved["language"], saved["show_thinking"]) == (
+        "none",
+        str(workspace),
+        "de",
+        True,
+    )

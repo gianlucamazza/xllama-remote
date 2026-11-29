@@ -143,3 +143,44 @@ def test_catalog_context_sizes() -> None:
     assert catalog.n_ctx(None) == 2048
     assert catalog.tools_validated("lfm25-350m")
     assert not catalog.tools_validated("phi4-mini")
+
+
+def test_config_tools_updates_only_the_preference(runner: CliRunner, isolated_config: Path) -> None:
+    isolated_config.write_text('[agent]\nsandbox = "bwrap"\n')
+    assert runner.invoke(app, ["config", "tools"]).stdout.strip() == "read"
+    result = runner.invoke(app, ["config", "tools", "auto"])
+    assert result.exit_code == 0 and result.stdout.strip() == "auto"
+    original = isolated_config.read_bytes()
+    assert b'sandbox = "bwrap"' in original
+    assert runner.invoke(app, ["config", "tools", "unknown"]).exit_code == 2
+    assert isolated_config.read_bytes() == original
+
+
+def test_simultaneous_trust_updates_keep_each_folder(isolated_config: Path) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from xllama_remote.api.config import trust_dir, trusted_dirs
+
+    folders = [isolated_config.parent / str(i) for i in range(10)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda folder: trust_dir(folder, config_path=isolated_config), folders))
+    assert set(trusted_dirs(config_path=isolated_config)) == set(folders)
+
+
+def test_failed_config_replace_keeps_previous_preferences(
+    isolated_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    from xllama_remote.api.config import set_interactive_tools
+
+    old = b'[agent]\ninteractive_tools = "read"\n'
+    isolated_config.write_bytes(old)
+
+    def disk_full(*args: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", disk_full)
+    with pytest.raises(ConfigError, match="disk full"):
+        set_interactive_tools("auto", config_path=isolated_config)
+    assert isolated_config.read_bytes() == old

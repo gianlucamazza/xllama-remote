@@ -7,24 +7,37 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 
 from xllama_remote.harness.cancel import CancelToken
+from xllama_remote.harness.tools.registry import ALIASES as TOOL_ALIASES
 from xllama_remote.ui import output
 from xllama_remote.ui.fullscreen import ChatHeader, FullscreenChat
 from xllama_remote.ui.repl import Repl
 
 
-def run_fullscreen(repl: Repl, model_ids: Callable[[], Sequence[str]]) -> None:
-    def status() -> ChatHeader:
-        return ChatHeader(
-            model=repl.state.model or "console default",
-            backend=repl.where or repl.backend_kind,
-            details=repl.status_details(),
-        )
+def chat_header(repl: Repl) -> ChatHeader:
+    tools = TOOL_ALIASES.get(repl.state.tools, repl.state.tools)
+    used, reported = repl.context_tokens()
+    capacity = repl.state.n_ctx
+    notices = []
+    if capacity > 0 and used * 100 >= capacity * 85:
+        notices.append(f"ctx {'' if reported else '~'}{used * 100 // capacity}%")
+    if repl.session is None:
+        notices.append("not saved")
+    return ChatHeader(
+        model=repl.state.model or "console default",
+        backend=repl.where or repl.backend_kind,
+        profile="chat only" if tools == "none" else f"tools: {tools}",
+        notices=tuple(notices),
+    )
 
-    title = status()
+
+def run_fullscreen(repl: Repl, model_ids: Callable[[], Sequence[str]]) -> None:
+    title = chat_header(repl)
 
     screen = FullscreenChat(header=lambda: title, models=model_ids)
     repl.attach_screen(screen)
-    repl.confirm = screen.confirm
+    repl.choose_trust = screen.choose_trust
+    repl.pick_tools = screen.choose_tools
+    repl.ask_write = screen.approve_write
     repl.modal_approve = screen.confirm
     repl.startup()
 
@@ -33,7 +46,7 @@ def run_fullscreen(repl: Repl, model_ids: Callable[[], Sequence[str]]) -> None:
         try:
             with output.diagnostics_to(repl.err):
                 keep_open = repl.process_line(line)
-                title = status()
+                title = chat_header(repl)
                 if not keep_open:
                     screen.stop()
         except Exception as exc:
@@ -49,7 +62,6 @@ def run_fullscreen(repl: Repl, model_ids: Callable[[], Sequence[str]]) -> None:
 
         def submit(line: str) -> None:
             repl.cancel = CancelToken()
-            screen.write_user(line)
             executor.submit(turn, line)
 
         try:

@@ -127,13 +127,14 @@ class Session:
     created: float = field(default_factory=time.time)
     messages: list[Message] = field(default_factory=list)
     # Where the conversation's tools run and with which profile (ADR 0001).
-    # Written by the daemon; None in sessions the REPL created.
     cwd: str | None = None
     tools: str | None = None
     mode: str | None = None  # "accept-edits" lets writes in cwd run without asking
     # Header keys this version does not use, kept on rewrite so a newer
     # version's fields (e.g. a session's working directory) survive.
     extra: dict[str, Any] = field(default_factory=dict)
+    language: str | None = None  # absent inherits config; "auto" mirrors the user
+    show_thinking: bool = False
     _revision: Revision | None = field(default=None, init=False, repr=False)
     _truncate_at: int | None = field(default=None, init=False, repr=False)
 
@@ -186,48 +187,61 @@ class Session:
     def set_model(self, model: str) -> None:
         """Record a /model switch now (an atomic header rewrite), so /clear,
         /compact and resume before the next turn keep the new model."""
-        if model != self.model:
-            previous, self.model = self.model, model  # rewrite() writes self.model
-            try:
-                self.rewrite(list(self.messages))
-            except BaseException:
-                self.model = previous
-                raise
+        self.set_header(model=model)
 
     def set_header(
-        self, *, cwd: str | None = None, tools: str | None = None, mode: str | None = None
+        self,
+        *,
+        model: str | None = None,
+        cwd: str | None = None,
+        tools: str | None = None,
+        mode: str | None = None,
+        language: str | None = None,
+        show_thinking: bool | None = None,
     ) -> bool:
-        """Record the folder, tool profile or mode (an atomic header rewrite);
-        ``None`` leaves a field as it is. True when something changed."""
-        previous = (self.cwd, self.tools, self.mode)
-        self.cwd = cwd if cwd is not None else self.cwd
-        self.tools = tools if tools is not None else self.tools
-        self.mode = mode if mode is not None else self.mode
-        if (self.cwd, self.tools, self.mode) == previous:
+        """Commit changed settings together. An omitted field retains its current value."""
+        changes = {
+            key: value
+            for key, value in {
+                "model": model,
+                "cwd": cwd,
+                "tools": tools,
+                "mode": mode,
+                "language": language,
+                "show_thinking": show_thinking,
+            }.items()
+            if value is not None and value != getattr(self, key)
+        }
+        if not changes:
             return False
+        previous = {key: getattr(self, key) for key in changes}
+        for key, value in changes.items():
+            setattr(self, key, value)
         try:
-            self.rewrite(list(self.messages))
+            self.rewrite(self.messages)
         except BaseException:
-            self.cwd, self.tools, self.mode = previous
+            for key, value in previous.items():
+                setattr(self, key, value)
             raise
         return True
+
+    def metadata(self) -> dict[str, Any]:
+        """Known durable fields shared by the file header, CLI and daemon."""
+        return {
+            "id": self.id,
+            "model": self.model,
+            "created": self.created,
+            "cwd": self.cwd,
+            "tools": self.tools,
+            "mode": self.mode,
+            "language": self.language,
+            "show_thinking": self.show_thinking,
+        }
 
     def rewrite(self, messages: list[Message]) -> None:
         """Replace the stored history (`/compact`, `/clear`)."""
         expected = self._revision
-        header = {
-            **self.extra,
-            "type": "session",
-            "id": self.id,
-            "model": self.model,
-            "created": self.created,
-        }
-        if self.cwd is not None:
-            header["cwd"] = self.cwd
-        if self.tools is not None:
-            header["tools"] = self.tools
-        if self.mode is not None:
-            header["mode"] = self.mode
+        header = {**self.extra, "type": "session", **self.metadata()}
         records: list[dict[str, Any]] = [header]
         records.extend({"type": "message", "message": message} for message in messages)
         data = (
@@ -327,7 +341,10 @@ class SessionStore:
                 session.cwd = cwd if isinstance(cwd, str) else None
                 session.tools = tools if isinstance(tools, str) else None
                 session.mode = mode if isinstance(mode, str) else None
-                known = ("type", "id", "model", "created", "cwd", "tools", "mode")
+                language = record.get("language")
+                session.language = language if isinstance(language, str) else None
+                session.show_thinking = record.get("show_thinking") is True
+                known = {"type", *session.metadata()}
                 session.extra = {k: v for k, v in record.items() if k not in known}
             elif record.get("type") == "message" and isinstance(record.get("message"), dict):
                 session.messages.append(record["message"])

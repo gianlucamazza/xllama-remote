@@ -703,3 +703,72 @@ def test_run_temperature_reaches_the_agent_request(
     )
     assert result.exit_code == 0, cli_output(result)
     assert sent and sent[0]["temperature"] == 0.3 and sent[0].get("tools")
+
+
+@pytest.mark.parametrize(
+    ("args", "profile"),
+    [([], "auto"), (["-t", "none"], "none")],
+)
+@respx.mock(assert_all_called=False)
+def test_repl_starts_with_configured_tools(
+    runner: CliRunner, configured_env: str, isolated_config: Path, args: list[str], profile: str
+) -> None:
+    isolated_config.write_text('[agent]\ninteractive_tools = "auto"\n')
+    respx.get(f"{BASE_URL}/models").respond(json={"data": [{"id": "lfm25-350m"}]})
+    respx.get(f"{ORIGIN}/health").respond(json={"service": "xllama", "status": "ok"})
+    result = runner.invoke(app, ["--plain-repl", "--no-save", *args], input="/tools\n/exit\n")
+    assert result.exit_code == 0, cli_output(result)
+    assert f"tools: {profile} · profiles:" in cli_output(result)
+
+
+def test_invalid_interactive_tools_reports_config_key(
+    runner: CliRunner, configured_env: str, isolated_config: Path
+) -> None:
+    isolated_config.write_text("[agent]\ninteractive_tools = false\n")
+    result = runner.invoke(app, ["--plain-repl", "--no-save"])
+    assert result.exit_code == 2 and "interactive_tools" in cli_output(result)
+
+
+@respx.mock(assert_all_called=False)
+def test_resume_preserves_workspace_and_explicit_preferences(
+    runner: CliRunner, isolated_config: Path, configured_env: str, tmp_path: Path
+) -> None:
+    from xllama_remote.harness.sessions import SessionStore
+
+    work = tmp_path / "workspace"
+    work.mkdir()
+    isolated_config.write_text('language = "it"\n[agent]\ninteractive_tools = "auto"\n')
+    respx.get(f"{BASE_URL}/models").respond(json={"data": [{"id": "lfm25-350m"}]})
+    respx.get(f"{ORIGIN}/health").respond(json={"service": "xllama", "status": "ok"})
+    first = runner.invoke(
+        app, ["--cwd", str(work)], input="/tools none\n/lang auto\n/thinking on\n/exit\n"
+    )
+    assert first.exit_code == 0, cli_output(first)
+    session = SessionStore().latest()
+    assert session is not None
+    assert (session.cwd, session.tools, session.language, session.show_thinking) == (
+        str(work),
+        "none",
+        "auto",
+        True,
+    )
+    original = session.path.read_bytes()
+    resumed = runner.invoke(
+        app, ["-c", "--no-save"], input="/status\n/lang en\n/thinking off\n/exit\n"
+    )
+    assert resumed.exit_code == 0, cli_output(resumed)
+    assert "Tools: none · Language: auto" in resumed.stdout
+    assert session.path.read_bytes() == original
+    changed = runner.invoke(
+        app,
+        ["sessions", "resume", session.id, "-t", "edit", "--cwd", str(tmp_path)],
+        input="/lang de\n/clear\n/exit\n",
+    )
+    assert changed.exit_code == 0, cli_output(changed)
+    updated = SessionStore().load(session.id)
+    assert (updated.cwd, updated.tools, updated.language, updated.show_thinking) == (
+        str(tmp_path),
+        "edit",
+        "de",
+        True,
+    )

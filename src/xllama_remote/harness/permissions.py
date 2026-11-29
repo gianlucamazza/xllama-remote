@@ -106,6 +106,7 @@ class ApprovalRequest:
     tool: str
     target: str
     summary: str
+    write_workspace: str | None = None
 
 
 @dataclass(frozen=True)
@@ -227,7 +228,14 @@ class Permissions:
             ):
                 return Decision(True, "matches allow_shell")
 
-        return self._ask(ApprovalRequest(tool, target, summary or f"{tool} {raw}"))
+        return self._ask(
+            ApprovalRequest(
+                tool,
+                target,
+                summary or f"{tool} {raw}",
+                write_workspace=str(self.cwd) if risk == "write" else None,
+            )
+        )
 
     def _check_mcp(self, tool: str, summary: str) -> Decision:
         denied = self._denied_by_pattern(tool, tool)

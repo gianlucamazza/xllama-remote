@@ -252,6 +252,7 @@ class Agent:
         # Checked between steps, before each tool call and on every streamed
         # line; set by a caller that may stop the turn from another thread.
         self.cancel: CancelToken | None = None
+        self.check_workspace: Callable[[], None] | None = None
 
     def system_message(self, language: str | None, env: str) -> Message:
         text = self.system_prompt
@@ -517,6 +518,8 @@ class Agent:
             tool=tool.name,
             args=args,
         )
+        if self.check_workspace is not None:
+            self.check_workspace()
         summary = tool.summarize(args) if tool.summarize else ""
         urls = self.web.urls if self.web is not None else None
         decision = self.permissions.check(tool.qualified, tool.risk, args, summary, urls=urls)
@@ -528,6 +531,8 @@ class Agent:
             # act (nothing of it is saved, so nothing of it may happen).
             self.cancel.check()
 
+        if self.check_workspace is not None:
+            self.check_workspace()  # approval may have waited for the controller
         payload = {"tool": tool.name, "arguments": args, "cwd": str(self.permissions.cwd)}
         pre = run_hooks("pre_tool", payload, self.hooks)
         for warning in pre.warnings:
@@ -536,6 +541,8 @@ class Agent:
             self._emit("denied", f"{tool.name}: {pre.message}", tool=tool.name)
             return f"denied by hook: {pre.message}", True
 
+        if self.check_workspace is not None and self.hooks:
+            self.check_workspace()  # a pre-tool hook may also take time
         try:
             ctx = ToolContext(Path(self.permissions.cwd), self.permissions, self.web)
             result = tool.run(args, ctx)
