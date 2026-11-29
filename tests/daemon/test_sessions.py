@@ -61,6 +61,7 @@ def _setup(
     trusted: bool | Callable[[Path], bool] = True,
     on_open_runtime: Callable[[Session], None] | None = None,
     hooks: list[HookSpec] | None = None,
+    backend_kind: str = "openai",
 ) -> tuple[TestClient, Service, SessionStore, list[list[str]]]:
     store = SessionStore(tmp_path / "sessions")
     client = XllamaClient(BASE_URL, transport=httpx.MockTransport(console))
@@ -84,6 +85,7 @@ def _setup(
 
         state = ConversationState(model="m", tools=session.tools or "none", cwd=cwd)
         runtime = SessionRuntime(client, state, session=session, agent_factory=factory)
+        runtime.backend_kind = backend_kind
         return runtime, lambda: closed.append(session.id)
 
     published: list[list[str]] = []
@@ -193,6 +195,36 @@ def test_events_before_any_turn_end_at_once(tmp_path: Path) -> None:
     sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
     assert _events(http, sid) == []
     assert http.get("/v1/sessions/nope/events").status_code == 404
+
+
+def test_a_turn_waits_for_its_own_warm_up_and_others_are_told_busy(tmp_path: Path) -> None:
+    console = Console()
+    console.gate = threading.Event()
+    http, service, _, _ = _setup(tmp_path, console, backend_kind="xllama")
+    first = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    second = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    assert http.post(f"/v1/sessions/{first}/warm").status_code == 202
+    assert console.entered.wait(5) and service.busy == first  # the warm-up holds the slot
+    other = http.post(f"/v1/sessions/{second}/messages", json={"content": "c"})
+    assert other.status_code == 503 and other.json()["error"]["busy_session"] == first
+    own = http.post(f"/v1/sessions/{first}/messages", json={"content": "a"})
+    assert own.status_code == 202  # queued behind its warm-up, not refused
+    console.gate.set()
+    _wait_idle(service, first)
+    warm, turn = console.requests
+    assert warm["max_tokens"] == 1 and warm["stream"] is False
+    assert warm["messages"] == turn["messages"][:-1]
+    assert turn["messages"][-1] == {"role": "user", "content": "a"}
+    # Skipped while another request holds the console: nothing is queued for it.
+    console.gate = threading.Event()
+    console.entered.clear()
+    assert http.post(f"/v1/sessions/{second}/messages", json={"content": "b"}).status_code == 202
+    assert console.entered.wait(5)
+    assert http.post(f"/v1/sessions/{first}/warm").status_code == 202
+    service.sessions[first].runtime._await_warm(None)  # it has decided before the slot frees
+    console.gate.set()
+    _wait_idle(service, second)
+    assert [r["max_tokens"] == 1 for r in console.requests] == [True, False, False]
 
 
 def test_one_turn_at_a_time_per_session_and_in_the_process(tmp_path: Path) -> None:
