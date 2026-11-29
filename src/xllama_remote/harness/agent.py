@@ -649,7 +649,7 @@ class Agent:
         if self.check_workspace is not None:
             self.check_workspace()  # approval may have waited for the controller
         payload = {"tool": tool.name, "arguments": args, "cwd": str(self.permissions.cwd)}
-        pre = run_hooks("pre_tool", payload, self.hooks)
+        pre = run_hooks("pre_tool", payload, self.hooks, cwd=self.permissions.cwd)
         for warning in pre.warnings:
             self._emit("warning", warning)
         if pre.block:
@@ -670,7 +670,9 @@ class Agent:
             # Search results and pages may be followed; other tools echo the
             # model's own arguments, so their text never vouches for a URL.
             self.web.urls.note(result, "tool")
-        post = run_hooks("post_tool", {**payload, "result": result}, self.hooks)
+        post = run_hooks(
+            "post_tool", {**payload, "result": result}, self.hooks, cwd=self.permissions.cwd
+        )
         for warning in post.warnings:
             self._emit("warning", warning)
         self._emit("tool_result", result, tool=tool.name)

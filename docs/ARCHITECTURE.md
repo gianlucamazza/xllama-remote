@@ -49,7 +49,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `harness/bm25` | The BM25 scorer shared by tool retrieval and web passages |
 | `harness/trust` | Workspace trust: which folders tools may act in |
 | `harness/sandbox` | bubblewrap confinement for `run_shell` (Linux): system dirs read-only, no sockets, no network, writes only in cwd |
-| `harness/hooks` | User shell commands around tool calls; exit 2 blocks |
+| `harness/hooks` | User shell commands around tool calls, run in the agent's working folder; exit 2 blocks |
 | `harness/web/` | `web_search` (SearXNG / Brave providers) and `web_fetch`: pinned public-only GET, trafilatura extraction, BM25 passages, URL provenance |
 | `harness/mcp` | MCP client (official SDK, optional extra): servers from `[mcp.servers.*]`, tools in the same registry |
 | `harness/agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |

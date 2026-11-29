@@ -35,6 +35,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A reply cut off at `max_tokens` is `stopped: truncated`.** It used to be `done`. Tool calls in it may be partial and never run; a streamed proposal cut off this way used to fail with "reply ended before completing tool calls". `xlr run` exits 1 for it on the agent and chat paths. The daemon's `done` event carries it, and the context count is kept. In `--suite task` a truncated run scores as unfinished.
 - **On xllama, `complete()` streams** (`/health` `tools_stream`). This covers the eval, `-o json`, compaction and `doctor`. A long JSON reply used to time out on the client while the console kept generating, and the next request got `503 busy`. A stream keeps the connection alive, and leaving it frees the console.
 
+### Fixed
+
+- `[[hooks]]` commands run in the agent's working folder: the session's folder in the daemon, no longer the folder `xlr daemon start` ran in (#67). A `pre_tool` hook that cannot start (its folder is gone) blocks the call, as exit 2 does; a `post_tool` one is a warning.
+
 ## [0.2.0] - 2026-11-27
 
 Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behaviour at release; intermediate steps are in the git history.
