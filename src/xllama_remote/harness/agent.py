@@ -31,7 +31,7 @@ from xllama_remote.api.errors import ApiError, ContextLengthError
 from xllama_remote.api.sampling import Sampling
 from xllama_remote.api.wire import Completion, StreamEvent, ToolCall
 from xllama_remote.harness import environment
-from xllama_remote.harness.cancel import CancelToken
+from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.context import (
     estimate_tokens,
     fit,
@@ -755,7 +755,9 @@ class Agent:
         if self.check_workspace is not None:
             self.check_workspace()  # approval may have waited for the controller
         payload = {"tool": tool.name, "arguments": args, "cwd": str(self.permissions.cwd)}
-        pre = run_hooks("pre_tool", payload, self.hooks, cwd=self.permissions.cwd)
+        pre = run_hooks(
+            "pre_tool", payload, self.hooks, cwd=self.permissions.cwd, cancel=self.cancel
+        )
         for warning in pre.warnings:
             self._emit("warning", warning)
         if pre.block:
@@ -765,8 +767,12 @@ class Agent:
         if self.check_workspace is not None and self.hooks:
             self.check_workspace()  # a pre-tool hook may also take time
         try:
-            ctx = ToolContext(Path(self.permissions.cwd), self.permissions, self.web)
+            ctx = ToolContext(
+                Path(self.permissions.cwd), self.permissions, self.web, cancel=self.cancel
+            )
             result = tool.run(args, ctx)
+        except TurnCancelled:
+            raise  # the command was stopped for the cancel: the turn ends, as before a call
         except ToolError as exc:
             result = f"error: {exc}"
         except Exception as exc:  # a tool bug must not kill the session
@@ -777,7 +783,11 @@ class Agent:
             # model's own arguments, so their text never vouches for a URL.
             self.web.urls.note(result, "tool")
         post = run_hooks(
-            "post_tool", {**payload, "result": result}, self.hooks, cwd=self.permissions.cwd
+            "post_tool",
+            {**payload, "result": result},
+            self.hooks,
+            cwd=self.permissions.cwd,
+            cancel=self.cancel,
         )
         for warning in post.warnings:
             self._emit("warning", warning)
