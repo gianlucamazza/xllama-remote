@@ -17,13 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - MCP tools named `finish` or `ask_user` are exposed as `<server>_finish`/`<server>_ask_user`. Tool arguments with a JSON-schema `minLength` are checked against it.
 
 - **Prompt warm-up on xllama.** The interactive REPL has the console evaluate the opening of the next turn while you type: the system message, the tool schemas and the history.
-  - **When:** at start and after `/model`, as one single-token request.
+  - **When:** at start and after `/model`, `/tools` and `/lang`, as one single-token request.
   - **Effect:** the first reply reuses that prefix instead of prefilling it. On Series S with qwen3-4b and `-t all`, starting with another model resident and 30 s of typing, the first turn went from 32.1 s to 2.0–4.0 s. It took 8.7 s when the first message made tool retrieval pick a different set.
   - **Never in the way:** a busy console is skipped, never retried, and the conversation's own turn waits for its warm-up instead of getting `503 busy`.
   - **Where it does not run:** never for `xlr run`, evals or other backends.
   - **Daemon:** `POST /v1/sessions/{id}/warm`.
 
 ### Changed
+
+- `xlr run --max-steps`, `--max-tokens` and `--temperature` go through a running daemon. They used to keep the run in this process, so it could not use a session the daemon had open (#69). `POST …/messages` takes them as that turn's own limits, not saved with the session.
 
 - The CLI and fullscreen folder prompt support persistent trust for the home workspace and its ordinary subfolders. The home's hidden entries (`.bashrc`, `.config`, `.kube`…) stay out of reach of the tools and are not trusted along with the home. Config edits keep the file's permissions.
 

@@ -295,6 +295,7 @@ class Repl:
             self._say(f"reply language: {shown}", to_err=True)
             if self.on_language is not None:
                 self.on_language(st.language)
+            self.runtime.warm()  # the system message names the reply language
         elif cmd == "/thinking" and arg in ("on", "off"):
             self.runtime.set_show_thinking(arg == "on")
             self._say(f"thinking: {'shown' if st.show_thinking else 'hidden'}", to_err=True)
@@ -338,6 +339,7 @@ class Repl:
         chosen = self.select_tools(profile) if self.select_tools is not None else profile
         self.runtime.set_tools(chosen)
         self._say(f"tools: {self.state.tools}", to_err=True)
+        self.runtime.warm()  # other tool schemas, so another prompt opening
 
     def _approve_tool(self, request: ApprovalRequest) -> bool:
         # Only the executing permission engine marks eligible workspace writes.

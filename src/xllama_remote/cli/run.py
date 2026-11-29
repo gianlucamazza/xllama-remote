@@ -36,7 +36,15 @@ from xllama_remote.cli.state import (
 )
 from xllama_remote.cli.trust import ensure_trust
 from xllama_remote.harness import environment
-from xllama_remote.harness.agent import SUCCEEDED, Agent, StepTrace, is_blank
+from xllama_remote.harness.agent import (
+    DEFAULT_MAX_STEPS,
+    MAX_STEPS_LIMIT,
+    SUCCEEDED,
+    Agent,
+    StepTrace,
+    TurnLimits,
+    is_blank,
+)
 from xllama_remote.harness.language import normalize
 from xllama_remote.harness.models import (
     ModelProfile,
@@ -44,7 +52,12 @@ from xllama_remote.harness.models import (
     reply_budget,
 )
 from xllama_remote.harness.permissions import ApprovalRequest
-from xllama_remote.harness.runtime import ConversationState, Runtime, SessionRuntime
+from xllama_remote.harness.runtime import (
+    REPLY_TOKENS,
+    ConversationState,
+    Runtime,
+    SessionRuntime,
+)
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.tools.registry import PROFILES, known_profile, profile_names
 from xllama_remote.harness.turn import chat_turn, fit_chat
@@ -154,9 +167,18 @@ def run(
         bool | None,
         typer.Option("--stream/--no-stream", help="Stream tokens (-t none; default on a TTY)."),
     ] = None,
-    temperature: Annotated[float | None, typer.Option(help="0–2.")] = None,
-    max_steps: Annotated[int, typer.Option("--max-steps", min=1, max=50)] = 8,
-    max_tokens: Annotated[int, typer.Option("--max-tokens", min=1)] = 512,
+    temperature: Annotated[
+        float | None, typer.Option(min=0.0, max=2.0, help="0–2 (also through the daemon).")
+    ] = None,
+    max_steps: Annotated[
+        int | None,
+        typer.Option(
+            "--max-steps", min=1, max=MAX_STEPS_LIMIT, help=f"Default {DEFAULT_MAX_STEPS}."
+        ),
+    ] = None,
+    max_tokens: Annotated[
+        int | None, typer.Option("--max-tokens", min=1, help=f"Default {REPLY_TOKENS}.")
+    ] = None,
     cont: Annotated[bool, typer.Option("--continue", "-c", help="Continue the last session.")] = (
         False
     ),
@@ -183,18 +205,11 @@ def run(
     language_choice = lang if lang is not None else (session.language if session else None)
     language = normalize(language_choice if language_choice is not None else st.cfg().language)
     # Through the daemon only what it can run as asked: tools in a folder
-    # trusted for good, no --yolo (over HTTP everything asks), and the
-    # daemon's own step and token limits and the model's own sampling (a turn
-    # over HTTP carries no per-request --temperature). Everything else stays here, and
-    # then a session the daemon has open is refused (two writers).
-    remote = (
-        tools != "none"
-        and not yolo
-        and _trusted_for_good(cwd)
-        and max_steps == 8
-        and max_tokens == 512
-        and temperature is None
-    )
+    # trusted for good and no --yolo (over HTTP everything asks). The limits
+    # go with the turn (#69). Everything else stays here, and then a session
+    # the daemon has open is refused (two writers).
+    remote = tools != "none" and not yolo and _trusted_for_good(cwd)
+    limits = TurnLimits(max_steps=max_steps, max_tokens=max_tokens, temperature=temperature)
     try:
         daemon = _daemon_for(no_daemon=no_daemon or not remote, save=True, session_id=target)
     except XlrError as exc:
@@ -213,8 +228,11 @@ def run(
             language=language,
             explicit_language=lang is not None,
             fmt=fmt,
+            limits=limits,
         )
         return
+    max_steps = DEFAULT_MAX_STEPS if max_steps is None else max_steps
+    max_tokens = REPLY_TOKENS if max_tokens is None else max_tokens
     try:
         with st.client() as probe:
             model = st.pick_model(probe, model, session_model=session.model if session else None)
@@ -324,9 +342,11 @@ def _attached_run(
     language: str | None,
     explicit_language: bool,
     fmt: OutputFormat,
+    limits: TurnLimits,
 ) -> None:
     """``xlr run`` with tools through the running daemon (#43). A run that
-    keeps nothing (no --save, -c or --cid) uses a session deleted afterwards."""
+    keeps nothing (no --save, -c or --cid) uses a session deleted afterwards.
+    ``limits`` (--max-steps, --max-tokens, --temperature) go with the turn."""
     from xllama_remote.daemon.remote import RemoteRuntime
 
     here = str(cwd.resolve())
@@ -357,7 +377,9 @@ def _attached_run(
                     remote.set_language(language)
                 before = len(conversation.history)
                 result = remote.agent_turn(
-                    text, on_event=render.event_printer(fmt, cwd=cwd, warnings=warnings)
+                    text,
+                    on_event=render.event_printer(fmt, cwd=cwd, warnings=warnings),
+                    limits=limits,
                 )
             finally:
                 # The turn has ended on the daemon (Ctrl+C waits for that), so
