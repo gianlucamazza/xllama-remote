@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Measured first:** `xlr model eval --variant protocol-auto|protocol-required|protocol-after-call|protocol-after-call-env-off`. The default stays `auto` (today's loop). On lfm25-8b-a1b the protocol removes plans written as text, but the failures move to the reasoning ceiling, so it is measured again once the server's reasoning budget ships (ADR 0003, amendment of 2026-11-29). In `task` rows, an `asked` run keeps its question as the reply (its language is judged too), and only a `done` run can pass `answer`.
   - MCP tools named `finish` or `ask_user` are exposed as `<server>_finish`/`<server>_ask_user`. Tool arguments with a JSON-schema `minLength` are checked against it.
 
+- **Prompt warm-up on xllama.** The interactive REPL has the console evaluate the opening of the next turn while you type: the system message, the tool schemas and the history.
+  - **When:** at start and after `/model`, as one single-token request.
+  - **Effect:** the first reply reuses that prefix instead of prefilling it. On Series S with qwen3-4b and `-t all`, starting with another model resident and 30 s of typing, the first turn went from 32.1 s to 2.0–4.0 s. It took 8.7 s when the first message made tool retrieval pick a different set.
+  - **Never in the way:** a busy console is skipped, never retried, and the conversation's own turn waits for its warm-up instead of getting `503 busy`.
+  - **Where it does not run:** never for `xlr run`, evals or other backends.
+  - **Daemon:** `POST /v1/sessions/{id}/warm`.
+
 ### Changed
 
 - The CLI and fullscreen folder prompt support persistent trust for the home workspace and its ordinary subfolders. The home's hidden entries (`.bashrc`, `.config`, `.kube`…) stay out of reach of the tools and are not trusted along with the home. Config edits keep the file's permissions.

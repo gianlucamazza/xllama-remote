@@ -9,6 +9,8 @@ problems come back as values (:class:`ModelSwitch`) or exceptions.
 
 from __future__ import annotations
 
+import logging
+import threading
 from collections.abc import Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -32,6 +34,7 @@ from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.sessions import Session
 from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
 
+log = logging.getLogger(__name__)
 Message = dict[str, Any]
 REPLY_TOKENS = 512  # the reply budget before reply_budget() adjusts it per model
 
@@ -132,6 +135,16 @@ class SessionRuntime(Generic[S]):
         # reply. None until a turn completes, and after clear, compaction or a
         # turn that stopped early (the history changed without a count).
         self.context_reported: int | None = None
+        # Prompt warm-up (:meth:`warm`): off unless the caller has idle time to
+        # spend, i.e. an interactive conversation. ``warm_setup`` runs on the
+        # warm-up's thread first and returns False to skip it (the daemon binds
+        # the thread to the session in its gate, or skips when the gate is held).
+        self.warm_enabled = False
+        self.warm_setup: Callable[[], bool] | None = None
+        self._warming: threading.Thread | None = None
+        self._warm_lock = threading.Lock()
+        self._warm_running = False  # under _warm_lock, like _warm_again
+        self._warm_again = False  # asked for while one ran: the state has changed since
         if session:
             state.history = list(session.messages)
             if session.language is not None:
@@ -213,6 +226,71 @@ class SessionRuntime(Generic[S]):
             self.session.set_header(show_thinking=show)
         self.state.show_thinking = show
 
+    # -- prompt warm-up ----------------------------------------------------
+
+    def warm(self) -> None:
+        """Start evaluating the opening of the next turn on the console, in the
+        background: the system message, tool schemas and history that turn will
+        send, so it reuses them as a cached prefix instead of prefilling them.
+
+        On the console that prefill is most of a first reply's wait. Only for
+        xllama, never a paid backend; one at a time. The next console request
+        of this conversation waits for it (:meth:`_await_warm`), so the two
+        never compete for the single compute slot. Failures are dropped: a
+        warm-up only saves time, and the turn still sends everything.
+
+        Asked for while one runs (a ``/model`` right after start), it runs again
+        once that one ends, with the state as it is then."""
+        if not self.warm_enabled or self.backend_kind != "xllama":
+            return
+        with self._warm_lock:
+            if self._warm_running:
+                self._warm_again = True
+                return
+            self._warm_running = True
+
+        def work() -> None:
+            while True:
+                self._warm_once()
+                with self._warm_lock:
+                    if not self._warm_again:
+                        self._warm_running = False
+                        return
+                    self._warm_again = False
+
+        self._warming = threading.Thread(target=work, name="xlr-warm", daemon=True)
+        self._warming.start()
+
+    def _warm_once(self) -> None:
+        if self.warm_setup is not None and not self.warm_setup():
+            return
+        st = self.state
+        history = list(st.history)
+        try:
+            if st.agent:
+                agent = self.agent_factory(st)
+                agent.tools = offered_tools(
+                    agent.tools, "", max_tools=st.max_tools, history=history
+                )
+                agent.warm(history, language=st.language)
+            else:
+                built, _ = chat_turn(history, "", language=st.language, cwd=st.cwd)
+                messages, _ = fit_chat(
+                    built, n_ctx=st.n_ctx, max_tokens=st.max_tokens, reasoning=st.reasoning
+                )
+                self.client.warm(messages[:-1], model=st.model, sampling=st.sampling)
+        except Exception:  # never the user's problem: the turn sends it all anyway
+            log.debug("prompt warm-up failed", exc_info=True)
+
+    def _await_warm(self, cancel: CancelToken | None) -> None:
+        """Wait for a warm-up still running: it is evaluating this request's
+        own prefix, and the console serves one request at a time."""
+        warming = self._warming
+        while warming is not None and warming.is_alive():
+            if cancel is not None:
+                cancel.check()
+            warming.join(0.25)
+
     # -- history -----------------------------------------------------------
 
     def check_current(self) -> None:
@@ -235,6 +313,7 @@ class SessionRuntime(Generic[S]):
         st = self.state
         before = describe(st.history)
         self.check_current()
+        self._await_warm(None)
         summary = None
         if trim:
             history = fit(st.history, n_ctx=st.n_ctx // 2, reserve=0, keep_tool_results=1)
@@ -327,6 +406,7 @@ class SessionRuntime(Generic[S]):
         if on_stream_rejected is not None:
             agent.on_stream_rejected = on_stream_rejected
         agent.tools = offered_tools(agent.tools, line, max_tools=st.max_tools, history=st.history)
+        self._await_warm(cancel)
         result = agent.run(line, history=st.history, language=st.language)
         if cancel is not None:
             cancel.check()  # the answer arrived, but the caller no longer wants it
@@ -358,6 +438,7 @@ class SessionRuntime(Generic[S]):
         error, before anything is saved. Nothing is saved when the stream fails."""
         st = self.state
         self.check_current()
+        self._await_warm(cancel)
         built, added = chat_turn(st.history, line, language=st.language, cwd=st.cwd)
         messages, budget = fit_chat(
             built, n_ctx=st.n_ctx, max_tokens=st.max_tokens, reasoning=st.reasoning
@@ -438,6 +519,7 @@ class Runtime(Protocol[S]):
     def context_tokens(self) -> tuple[int, bool]: ...
     def note_context(self, usage: dict[str, int] | None) -> None: ...
     def newly_full(self) -> bool: ...
+    def warm(self) -> None: ...
 
     def agent_turn(
         self,
