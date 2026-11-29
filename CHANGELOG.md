@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A `/health` that failed is read again after 30 s** instead of being kept as "nothing reported" for the life of the client. In the daemon, which keeps one client, a single timeout at the first request had turned off streamed replies, the server's sampling fields and the per-model sampling until it restarted. Concurrent first requests share one read.
+
+### Fixed
+
 - **`read_file` and `grep` read a file a line at a time** (#98): a huge file or a one-line dump in the working folder can no longer use up the memory of xlr or the daemon (20 MiB had peaked at 42–212 MB). At most 2000 characters of a line are kept, and a longer line is marked `[line cut at 2000 characters]`. `edit_file` on a binary file says it edits text only.
 
 ## [0.3.0] - 2026-11-29
