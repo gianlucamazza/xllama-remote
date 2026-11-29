@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `xlr run --max-steps`, `--max-tokens` and `--temperature` go through a running daemon. They used to keep the run in this process, so it could not use a session the daemon had open (#69). `POST …/messages` takes them as that turn's own limits, not saved with the session.
+
 - The CLI and fullscreen folder prompt support persistent trust for the home workspace and its ordinary subfolders. The home's hidden entries (`.bashrc`, `.config`, `.kube`…) stay out of reach of the tools and are not trusted along with the home. Config edits keep the file's permissions.
 
 - Fullscreen `/tools` opens a profile selector. Workspace edits can be approved for a chat and revoked with `/tools ask`. Temporary folder trust works with the local daemon.

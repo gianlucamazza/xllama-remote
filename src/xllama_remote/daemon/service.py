@@ -35,7 +35,7 @@ from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import StreamEvent
 from xllama_remote.daemon import folder_grant
 from xllama_remote.daemon.gate import ConsoleGate
-from xllama_remote.harness.agent import AgentEvent
+from xllama_remote.harness.agent import AgentEvent, TurnLimits
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.permissions import ApprovalRequest, Decision
 from xllama_remote.harness.runtime import ConversationState, NotCompacted, SessionRuntime
@@ -616,12 +616,24 @@ class Service:
 
     # -- turns -------------------------------------------------------------
 
-    def post(self, session_id: str, content: object, client: str = ANONYMOUS) -> int:
-        """Start a turn; returns its number. Its events go to :meth:`log_of`."""
+    def post(
+        self,
+        session_id: str,
+        content: object,
+        client: str = ANONYMOUS,
+        limits: dict[str, Any] | None = None,
+    ) -> int:
+        """Start a turn; returns its number. Its events go to :meth:`log_of`.
+        ``limits`` (``max_steps``, ``max_tokens``, ``temperature``) apply to
+        this turn only (#69)."""
         if not isinstance(content, str) or not content.strip():
             raise BadRequest('Send {"content": "<text>"} with some text.')
         if len(content) > MAX_MESSAGE_CHARS:
             raise BadRequest(f"A message is limited to {MAX_MESSAGE_CHARS} characters.")
+        try:
+            turn_limits = TurnLimits.parse(limits or {})
+        except ValueError as exc:
+            raise BadRequest(str(exc)) from exc
         created = self.claim(session_id, client)  # the poster controls the turn
         try:
             current = self._open(session_id, client)
@@ -640,6 +652,8 @@ class Service:
                     # the console in order, a new one is told to retry.
                     raise Busy(holder)
                 state = current.runtime.state
+                if turn_limits.fields() and not state.agent:
+                    raise BadRequest("Turn limits apply to sessions with tools.")
                 if state.agent and state.cwd is not None:
                     self._check_folder(str(state.cwd), session_id, client)
                 self.turns += 1
@@ -648,7 +662,7 @@ class Service:
                 cancel = CancelToken()
                 worker = threading.Thread(
                     target=self._run,
-                    args=(current, content, turn_log, cancel, client),
+                    args=(current, content, turn_log, cancel, client, turn_limits),
                     name=f"xlr-turn-{session_id}",
                     daemon=True,
                 )
@@ -905,7 +919,13 @@ class Service:
         return decision
 
     def _run(
-        self, current: OpenSession, content: str, turn: TurnLog, cancel: CancelToken, client: str
+        self,
+        current: OpenSession,
+        content: str,
+        turn: TurnLog,
+        cancel: CancelToken,
+        client: str,
+        limits: TurnLimits,
     ) -> None:
         runtime = current.runtime
 
@@ -955,6 +975,7 @@ class Service:
                     cancel=cancel,
                     approve=approve,
                     check_workspace=check_workspace,
+                    limits=limits,
                 )
                 end = {
                     "type": "done",
