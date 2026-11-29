@@ -180,11 +180,50 @@ The measurements for C2 follow from this:
   - `llama32-3b` and `lfm2-2.6b`: larger instruct models from other families, for comparison with the 8B.
 - **Reasoning budget (#680):** when `/v1/models` reports it, the 1536 ceiling becomes a reasoning budget plus room for the call: `max_tokens` = budget + the answer's share. A thinking model then always has tokens left to emit the call. This is the fix for `truncated`; a larger ceiling is not, because it only makes each request slower (see the amendment above).
 
+## Amendment, 2026-11-29: the C2 measurements keep `auto` as the default (point 7)
+
+The protocol of points 1–8 ran behind the eval variants (`protocol-after-call`, `protocol-required`) on xllama 1.11.1.2552: lfm25-8b-a1b, n_ctx 8192, `--suite task --repeat 3`, with the console reserved and the package logged at the start and end of the run. Base runs `auto`, the default.
+
+| | Base (`auto`) | `protocol-after-call` | `protocol-required` |
+| --- | --- | --- | --- |
+| task cases passed | 7/21 | 5/21 | 6/21 |
+| fix | 1/9 | 3/9 | 3/9 |
+| change | 1/6 | 0/6 | 0/6 |
+| inspect | 5/6 | 2/6 | 3/6 |
+| `task_verified` (fix and change) | 2/15 | 5/15 | 3/15 |
+| `task_finished` | 14/21 | 8/21 | 8/21 |
+| runs ending on a plan written as text | 5 | 1 | 0 |
+| runs ending `truncated` | 4 | 7 | 9 |
+| runs ending `asked` (on step 1) | 0 | 2 (2) | 4 (3) |
+| runs ending `max_steps` or `doom_loop` | 0 | 4 | 0 |
+| completion tokens, all runs | 30.5k | 34.2k | 41.8k |
+| median seconds per case | 88 | 139 | 161 |
+
+On `v1`, base against `protocol-after-call` (`--repeat 3`): irrelevance 78/78 in both, so `auto` on step 1 keeps direct answers (the spike's `required` had dropped them, 26 → 20). missing_param 18/18 against 16/18: in one trial, `missing-2` and `missing-3` got a call (`read_file`, `grep`) where base asked for the argument or listed the folder.
+
+- **What is measured.** The protocol does what point 1 designed it for: plans written as text go from 5 to 1 under `protocol-after-call` (the one came on step 1, where it is still allowed; p ≈ 0.18) and to 0 under `protocol-required`. Over runs taken as independent that is p ≈ 0.048, but the 5 come from 3 of the 7 cases; per case, 3/7 against 0/7 is p ≈ 0.19. Every truncated run, in all three arms, stopped at the 1536 ceiling with the reply all or nearly all reasoning. Under a forced choice the model calls and reasons more: 104 (`protocol-after-call`) and 99 (`protocol-required`) tool calls against 79, control calls included, over about the same number of requests (101 and 100 against 94); 30.2k and 38.1k reasoning tokens against 25.3k.
+- **What is not settled.** `task_verified` 5/15 against 2/15 is within noise (p ≈ 0.39), as are the drop in `task_finished` (p ≈ 0.12) and the rise in `truncated` (4 to 9, p ≈ 0.18). One case moves cleanly: `task-fix-crash-en` passes 3/3 under both protocols, 1/3 on base.
+- **New failures.** Two kinds appear only under the protocol:
+  - Asking before acting: `ask_user` on step 1, before reading anything (5 runs), and one `protocol-after-call` run that ended `done` on step 1 with the same question in prose. The rows did not keep the question. #87 fixes that: an `asked` row records it, and only a `done` run can pass `answer`.
+  - Under `protocol-after-call`, runs that keep calling tools and never `finish`: 2 at `max_steps` on an inspect case, 2 at `doom_loop` on `task-addtest-it`.
+
+**Decision.** By the criterion of point 7 (`task_verified` up beyond the noise, `v1` not worse), neither protocol wins, so the default stays `auto`. The protocol stays in the code behind the eval variants, measured and not exposed as a user setting.
+
+The plans are gone, but the runs that ended on them mostly fail elsewhere now. Paired by case and trial, 4 of base's 5 plan runs end `truncated` under `protocol-required` (the fifth ends `asked`). Under `protocol-after-call`, 3 end `truncated`, 1 at `doom_loop` and 1 is still a plan. A forced choice makes the model reason more, so the protocol brings it to the ceiling sooner. The reasoning budget (#680) is the fix for that ceiling, so it comes next. The protocol is measured again when `/v1/models` reports `reasoning_budget: true`:
+
+- the same three arms, plus `protocol-after-call-env-off`, which this slot did not reach;
+- the instruct models of the amendment above, where reasoning cannot eat the budget.
+
+Then the new failures can be told apart:
+
+- if `ask_user` on step 1 and the runs that never `finish` remain once the budget leaves room, they come from the tool descriptions and the model;
+- otherwise they come from the ceiling.
+
 ## Consequences
 
 - **Order of the work:**
   1. budget and outcomes (points 9–10), which change no successful run;
-  2. the protocol (points 1–8), behind the variants first, then the default chosen in a final commit of that PR with the numbers here.
+  2. the protocol (points 1–8), behind the variants first, then the default chosen with the numbers here: `auto` stays, until the reasoning budget (#680) is measured (see the last amendment).
 
   The per-request trace in eval rows (`empty_steps`) shipped with #78.
 - **Tests:**
