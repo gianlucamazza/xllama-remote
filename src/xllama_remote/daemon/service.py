@@ -246,6 +246,9 @@ class OpenSession:
     running: bool = False  # set and cleared under Service._lock
     exclusive: bool = False  # running a PATCH, clear or compact, not a turn
     pending: Pending | None = None  # the approval this turn waits for
+    # Monotonic time of the last open, turn or operation end (``_lock``); the
+    # idle close counts from it, or from the end of the controller's grace.
+    last_active: float = field(default_factory=time.monotonic)
 
 
 # open_runtime(session) -> (runtime, close): built by the CLI layer, which knows
@@ -289,6 +292,9 @@ class Service:
     # when none is reading the turn (ADR 0001); both end in a deny.
     approval_timeout_s: float = 300.0
     reconnect_grace_s: float = 30.0
+    # Close an open session nobody has used for this long (#68); 0 never does.
+    # The file stays, and the next message opens it again.
+    idle_close_s: float = 0.0
 
     @property
     def busy(self) -> str | None:
@@ -361,6 +367,8 @@ class Service:
     def __post_init__(self) -> None:
         if self.approval_timeout_s <= 0 or self.reconnect_grace_s <= 0:
             raise ValueError("approval_timeout_s and reconnect_grace_s must be positive")
+        if self.idle_close_s < 0:
+            raise ValueError("idle_close_s must be 0 (never) or positive")
 
     # Turn numbers count across the whole daemon, so a session closed and
     # opened again never reuses an event id.
@@ -464,6 +472,7 @@ class Service:
             self._turn_ended(session_id)
             with self._lock:
                 current.running, current.exclusive = False, False
+                current.last_active = time.monotonic()
 
     def update(self, session_id: str, client: str, changes: dict[str, Any]) -> dict[str, Any]:
         """``PATCH /v1/sessions/{id}``: model, tools, cwd, mode, language."""
@@ -755,6 +764,49 @@ class Service:
         for current in idle:
             current.close()
 
+    @property
+    def idle_check_s(self) -> float:
+        """How often the daemon looks for idle sessions: a quarter of the
+        limit, and at least once a minute (0: it does not). A session closes
+        within the limit plus one interval."""
+        return min(60.0, self.idle_close_s / 4) if self.idle_close_s > 0 else 0.0
+
+    def close_idle(self) -> list[str]:
+        """Close the open sessions idle for ``idle_close_s``: no turn or
+        operation running, no approval waiting, and no controller (no event
+        stream open, the reconnect grace over). Their MCP servers stop and
+        they leave the state file's list; the files stay. Returns their ids."""
+        if self.idle_close_s <= 0:
+            return []
+        now = time.monotonic()
+        idle: list[OpenSession] = []
+        with self._lock:
+            if self.closing:
+                return []
+            for current in list(self.sessions.values()):
+                if current.running or current.pending is not None or current.id in self._updating:
+                    continue
+                with self._leases_lock:
+                    lease = self.leases.get(current.id)
+                    if lease is not None and self._lease_active(current.id, lease):
+                        continue
+                    since = max(current.last_active, lease.held_until if lease else 0.0)
+                    if now - since < self.idle_close_s:
+                        continue
+                    self.leases.pop(current.id, None)  # expired: nobody controls it
+                self._forget(current, publish=False)
+                idle.append(current)
+            if idle:
+                self._opened()  # one state-file write for the whole check
+        for current in idle:
+            try:
+                current.close()
+            except Exception:  # one session's MCP server must not stop the others closing
+                log.exception("could not close idle session %s", current.id)
+        if idle:
+            log.info("closed idle sessions: %s", ", ".join(c.id for c in idle))
+        return [c.id for c in idle]
+
     # -- internals ---------------------------------------------------------
 
     def _check_folder(
@@ -789,6 +841,8 @@ class Service:
     def _open(self, session_id: str, client: str = ANONYMOUS) -> OpenSession:
         with self._lock:
             current = self.sessions.get(session_id)
+            if current is not None:  # in use again: not idle, whatever the caller does next
+                current.last_active = time.monotonic()
         if current is not None:
             state = current.runtime.state
             if state.agent and state.cwd is not None:
@@ -822,12 +876,13 @@ class Service:
             raise ShuttingDown()
         raise NotFound(f"No session {session_id!r}.")
 
-    def _forget(self, current: OpenSession) -> None:
+    def _forget(self, current: OpenSession, *, publish: bool = True) -> None:
         """Drop an open session from the table (``_lock`` held); keep its last turn."""
         del self.sessions[current.id]
         if current.log is not None:
             self.last_logs[current.id] = current.log
-        self._opened()
+        if publish:
+            self._opened()
 
     def _opened(self) -> None:
         """Publish the open ids (called with ``_lock`` held)."""
@@ -998,6 +1053,7 @@ class Service:
         self._turn_ended(current.id)  # first: the controller keeps it for the grace
         with self._lock:  # free the session before saying so: a post right after works
             current.running = False
+            current.last_active = time.monotonic()
             if changed and self.sessions.get(current.id) is current:
                 self._forget(current)
                 drop = True

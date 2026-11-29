@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Measured first:** `xlr model eval --variant protocol-auto|protocol-required|protocol-after-call|protocol-after-call-env-off`. The default stays `auto` (today's loop). On lfm25-8b-a1b the protocol removes plans written as text, but the failures move to the reasoning ceiling, so it is measured again once the server's reasoning budget ships (ADR 0003, amendment of 2026-11-29). In `task` rows, an `asked` run keeps its question as the reply (its language is judged too), and only a `done` run can pass `answer`.
   - MCP tools named `finish` or `ask_user` are exposed as `<server>_finish`/`<server>_ask_user`. Tool arguments with a JSON-schema `minLength` are checked against it.
 
+- **The daemon closes idle sessions** (#68): an open session with no turn, no waiting approval and no controller for `[daemon] idle_close_s` (default 1800 s, `0` never, otherwise at least 60 s) is closed, and its MCP servers stop. The file stays, and the next message reopens it.
+
 ### Changed
 
 - The CLI and fullscreen folder prompt support persistent trust for the home workspace and its ordinary subfolders. The home's hidden entries (`.bashrc`, `.config`, `.kube`…) stay out of reach of the tools and are not trusted along with the home. Config edits keep the file's permissions.
