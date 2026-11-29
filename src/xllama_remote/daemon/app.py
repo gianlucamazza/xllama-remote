@@ -19,7 +19,9 @@ Errors are ``{"error": {"code": ..., "message": ...}}`` (ADR 0001).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import logging
 import re
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
@@ -37,6 +39,8 @@ from xllama_remote import __version__
 from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.daemon import auth
 from xllama_remote.daemon.service import ANONYMOUS, BadRequest, Busy, Service, ServiceError
+
+log = logging.getLogger(__name__)
 
 LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
 # The web client (#46): static files, served without the token (a browser
@@ -220,8 +224,11 @@ def _service_routes(service: Service) -> list[Route]:
     async def messages(request: Request) -> Response:
         session_id = request.path_params["session_id"]
         body = await _json_body(request)
+        limits: dict[str, Any] = {
+            k: body[k] for k in ("max_steps", "max_tokens", "temperature") if k in body
+        }
         turn = await asyncio.to_thread(
-            service.post, session_id, body.get("content"), _client(request)
+            service.post, session_id, body.get("content"), _client(request), limits
         )
         events = f"/v1/sessions/{session_id}/events"
         return JSONResponse({"turn": turn, "events": events}, status_code=202)
@@ -379,11 +386,25 @@ def build(
     if service is not None:
         routes += _service_routes(service)
 
+        async def close_idle(every: float) -> None:
+            while True:
+                await asyncio.sleep(every)
+                try:
+                    await asyncio.to_thread(service.close_idle)
+                except Exception:  # keep looking; one failure must not end the task
+                    log.exception("idle session check failed")
+
         @asynccontextmanager
         async def lifespan(_app: Starlette) -> AsyncIterator[None]:
+            every = service.idle_check_s
+            reaper = asyncio.create_task(close_idle(every)) if every > 0 else None
             try:
                 yield
             finally:  # stop turn workers, close every session's MCP hub
+                if reaper is not None:
+                    reaper.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await reaper
                 await asyncio.to_thread(service.shutdown)
 
     inner = Starlette(

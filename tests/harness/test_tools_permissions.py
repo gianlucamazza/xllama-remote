@@ -104,16 +104,41 @@ def test_validate_rejects_bad_arguments() -> None:
         get_tools("everything")
 
 
-def test_pre_tool_hook_exit_2_blocks() -> None:
+def test_a_hook_runs_in_the_folder_it_is_given(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #67: the agent's folder, not the process's (the daemon's start folder).
+    py = sys.executable
+    work, elsewhere = tmp_path / "work", tmp_path / "elsewhere"
+    work.mkdir()
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)  # a regression writes here, never in the repo
+    hook = HookSpec("post_tool", f"{py} -c \"import os; open('seen', 'w').write(os.getcwd())\"")
+    res = run_hooks("post_tool", {"tool": "read_file"}, [hook], cwd=work)
+    assert not res.warnings and (work / "seen").read_text() == str(work.resolve())
+    assert not (elsewhere / "seen").exists()
+
+
+def test_a_hook_that_cannot_start_blocks_before_and_warns_after(tmp_path: Path) -> None:
+    gone = tmp_path / "gone"
+    pre = run_hooks("pre_tool", {"tool": "read_file"}, [HookSpec("pre_tool", "true")], cwd=gone)
+    assert pre.block and "could not start" in pre.message
+    post = run_hooks("post_tool", {"tool": "read_file"}, [HookSpec("post_tool", "true")], cwd=gone)
+    assert not post.block and len(post.warnings) == 1 and "could not start" in post.warnings[0]
+
+
+def test_pre_tool_hook_exit_2_blocks(tmp_path: Path) -> None:
     py = sys.executable
     block = HookSpec(
         "pre_tool", f"{py} -c \"import sys; sys.stderr.write('nope'); sys.exit(2)\"", "run_*"
     )
     other = HookSpec("pre_tool", f'{py} -c "import sys; sys.exit(1)"')
-    res = run_hooks("pre_tool", {"tool": "run_shell", "arguments": {}}, [other, block])
+    res = run_hooks(
+        "pre_tool", {"tool": "run_shell", "arguments": {}}, [other, block], cwd=tmp_path
+    )
     assert res.block and res.message == "nope"
     assert res.warnings
-    assert not run_hooks("pre_tool", {"tool": "read_file"}, [block]).block
+    assert not run_hooks("pre_tool", {"tool": "read_file"}, [block], cwd=tmp_path).block
     assert HookSpec.parse({"event": "bad", "command": "x"}) is None
 
 

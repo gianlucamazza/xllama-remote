@@ -22,7 +22,7 @@ from xllama_remote.api.errors import XlrError
 from xllama_remote.api.sampling import Sampling
 from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.harness import model_choice
-from xllama_remote.harness.agent import REPLIED, Agent, AgentEvent, AgentResult
+from xllama_remote.harness.agent import REPLIED, Agent, AgentEvent, AgentResult, TurnLimits
 from xllama_remote.harness.cancel import CancelToken
 from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
 from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
@@ -386,13 +386,16 @@ class SessionRuntime(Generic[S]):
         on_event: Callable[[AgentEvent], None] | None = None,
         cancel: CancelToken | None = None,
         approve: Callable[[ApprovalRequest], bool | Decision] | None = None,
+        limits: TurnLimits | None = None,
     ) -> AgentResult:
         """One agent turn. ``on_answer`` sees the final text before it is saved,
         so it is shown even if saving fails. A ``cancel`` raises TurnCancelled
-        and saves nothing."""
+        and saves nothing. ``limits`` apply to this turn only."""
         st = self.state
         self.check_current()
         agent = self.agent_factory(st)
+        if limits is not None:
+            agent.limit(limits)
         agent.cancel = cancel
         agent.check_workspace = check_workspace
         if on_event is not None:
@@ -532,6 +535,7 @@ class Runtime(Protocol[S]):
         on_event: Callable[[AgentEvent], None] | None = None,
         cancel: CancelToken | None = None,
         approve: Callable[[ApprovalRequest], bool | Decision] | None = None,
+        limits: TurnLimits | None = None,
     ) -> AgentResult: ...
 
     def chat_turn(

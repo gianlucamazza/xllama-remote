@@ -24,6 +24,7 @@ from xllama_remote.daemon import app as app_mod  # noqa: E402
 from xllama_remote.daemon.service import Service  # noqa: E402
 from xllama_remote.harness import model_choice  # noqa: E402
 from xllama_remote.harness.agent import Agent  # noqa: E402
+from xllama_remote.harness.hooks import HookSpec  # noqa: E402
 from xllama_remote.harness.permissions import Permissions  # noqa: E402
 from xllama_remote.harness.runtime import ConversationState, SessionRuntime  # noqa: E402
 from xllama_remote.harness.sessions import Session, SessionStore  # noqa: E402
@@ -62,6 +63,7 @@ def _setup(
     trusted: bool | Callable[[Path], bool] = True,
     on_open_runtime: Callable[[Session], None] | None = None,
     models: Sequence[ModelInfo] | None = None,
+    hooks: list[HookSpec] | None = None,
     backend_kind: str = "openai",
 ) -> tuple[TestClient, Service, SessionStore, list[list[str]]]:
     """``models``: what the backend lists, wired as ``xlr daemon start`` does
@@ -83,6 +85,7 @@ def _setup(
                 tools=get_tools(s.tools),
                 permissions=Permissions(cwd or tmp_path),
                 model=s.model,
+                hooks=hooks,
             )
 
         state = ConversationState(model="m", tools=session.tools or "none", cwd=cwd)

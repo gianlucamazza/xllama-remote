@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 import time
 from pathlib import Path
@@ -17,6 +18,7 @@ pytest.importorskip("starlette", reason="the [daemon] extra")
 from tests.api.test_client_contract import _chunk, _sse  # noqa: E402
 from tests.daemon.test_sessions import Console, _events, _reply, _setup, _wait_idle  # noqa: E402
 from xllama_remote.daemon.service import Service  # noqa: E402
+from xllama_remote.harness.hooks import HookSpec  # noqa: E402
 
 
 def _propose(name: str, args: dict[str, Any]) -> httpx.Response:
@@ -181,6 +183,25 @@ def test_a_read_only_tool_needs_no_approval(tmp_path: Path) -> None:
     kinds = [e["type"] for _, e in _events(http, sid)]
     assert "approval" not in kinds and "tool_result" in kinds and kinds[-1] == "done"
     _wait_idle(service, sid)
+
+
+def test_a_hook_runs_in_the_session_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # #67: not in the folder the daemon was started in.
+    work, started = tmp_path / "work", tmp_path / "started"
+    work.mkdir()
+    started.mkdir()
+    monkeypatch.chdir(started)  # where `xlr daemon start` ran
+    (work / "notes.txt").write_text("42\n")
+    py = sys.executable
+    hook = HookSpec("pre_tool", f"{py} -c \"import os; open('seen', 'w').write(os.getcwd())\"")
+    replies = iter([_propose("read_file", {"path": "notes.txt"}), _reply("it says 42")])
+    http, service, _, _ = _setup(tmp_path, Console(lambda _r: next(replies)), hooks=[hook])
+    sid = _session(http, work)
+    http.post(f"/v1/sessions/{sid}/messages", json={"content": "read notes.txt"})
+    assert [e["type"] for _, e in _events(http, sid)][-1] == "done"
+    _wait_idle(service, sid)
+    assert (work / "seen").read_text() == str(work.resolve())
+    assert not (started / "seen").exists()
 
 
 def _writes(*names: str) -> Console:

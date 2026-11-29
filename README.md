@@ -162,7 +162,9 @@ deny = ["*rm -rf*", "write_file:*.lock"]
 dirs = ["~/Work/my-project"]         # folders where tools run without the first-run question (xlr trust)
 
 [[hooks]]
-event = "pre_tool"                   # or "post_tool"; JSON payload on stdin; exit 2 blocks
+event = "pre_tool"                   # or "post_tool"; JSON payload on stdin; exit 2 blocks;
+                                     # runs in the run's or session's folder; a pre_tool hook
+                                     # that cannot start blocks too
 matcher = "run_shell"
 command = "~/bin/xlr-audit"
 ```
@@ -220,6 +222,7 @@ max_bytes = 2000000                        # largest page read
 [daemon]                                # xlr daemon start (optional [daemon] extra)
 # port = 8434
 # approval_timeout_s = 300              # an unanswered tool approval is denied after this
+# idle_close_s = 1800                   # close a session unused this long (stops its MCP servers); 0 never, else ≥ 60
 # allowed_hosts = ["pc.local"]          # names clients use with --allow-lan (needed for 0.0.0.0)
 ```
 

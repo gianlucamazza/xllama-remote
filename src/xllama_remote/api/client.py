@@ -26,6 +26,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from xllama_remote import __version__
+from xllama_remote.api import network
 from xllama_remote.api.config import DEFAULT_TIMEOUT_S
 from xllama_remote.api.errors import (
     REDIRECT_REFUSED,
@@ -159,6 +160,8 @@ class XllamaClient:
             # Never follow redirects: a prompt must not be re-sent to another host.
             follow_redirects=False,
             transport=transport,
+            # A console on the LAN is never reached through HTTP(S)_PROXY (#70).
+            **network.options(self.base_url),
         )
         # Entered around every request that uses the console's compute slot
         # (chat, embeddings, images). The local daemon sets it to serve one
