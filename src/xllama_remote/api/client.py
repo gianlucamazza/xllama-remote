@@ -199,11 +199,13 @@ class XllamaClient:
         *,
         on_progress: ProgressCallback | None = None,
         check: Callable[[], None] | None = None,
+        retry: bool = True,
     ) -> httpx.Response:
         """Send with busy-retry; the response is opened in streaming mode.
         ``check`` runs during retry waits too, so a cancelled turn stops
-        waiting for a busy console (and gives the daemon's gate back)."""
-        delays = self.retry.delays()
+        waiting for a busy console (and gives the daemon's gate back).
+        ``retry=False`` sends once: a busy answer raises at once."""
+        delays = self.retry.delays() if retry else iter(())
         while True:
             request = self._build(method, url, body)
             if on_progress:
@@ -250,8 +252,9 @@ class XllamaClient:
         *,
         on_progress: ProgressCallback | None = None,
         check: Callable[[], None] | None = None,
+        retry: bool = True,
     ) -> dict[str, Any]:
-        response = self._send(method, url, body, on_progress=on_progress, check=check)
+        response = self._send(method, url, body, on_progress=on_progress, check=check, retry=retry)
         try:
             if on_progress:
                 on_progress(RequestProgress("waiting"))
@@ -372,6 +375,18 @@ class XllamaClient:
                 "POST", self._url("chat/completions"), body, on_progress=on_progress, check=check
             )
         return parse_completion(payload)
+
+    def warm(self, messages: Sequence[Message], **options: Any) -> None:
+        """Have the server evaluate ``messages`` now, so the next request that
+        starts with them reuses its cached prompt prefix (xllama
+        ``docs/api-endpoint.md``, «Prefix reuse for clients»).
+
+        One request asking for a single token, not streamed, sent once: a busy
+        console is serving someone else, and a warm-up is never worth a retry.
+        ``options`` are :meth:`chat_body`'s, as the request it prepares sends them."""
+        body = self.chat_body(messages, stream=False, **{**options, "max_tokens": 1})
+        with self._gated():
+            self._json("POST", self._url("chat/completions"), body, retry=False)
 
     def stream(
         self,
