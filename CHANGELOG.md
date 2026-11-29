@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Daemon:** a `PATCH /v1/sessions/{id}` refused as `session_busy` or `turn_running` gives back the controller lease it took, instead of keeping other clients out (`controller_attached`) for the reconnect grace. `GET /v1/sessions` reads the session files off the event loop, so a large session folder no longer stalls the event streams.
+
+### Fixed
+
 - **`read_file` and `grep` read a file a line at a time** (#98): a huge file or a one-line dump in the working folder can no longer use up the memory of xlr or the daemon (20 MiB had peaked at 42–212 MB). At most 2000 characters of a line are kept, and a longer line is marked `[line cut at 2000 characters]`. `edit_file` on a binary file says it edits text only.
 
 ## [0.3.0] - 2026-11-29
