@@ -15,6 +15,7 @@ import pytest
 pytest.importorskip("starlette", reason="the [daemon] extra")
 from starlette.testclient import TestClient  # noqa: E402
 
+from tests.conftest import needs  # noqa: E402
 from xllama_remote.api import catalog  # noqa: E402
 from xllama_remote.api.wire import ModelInfo  # noqa: E402
 from xllama_remote.daemon import app as app_mod  # noqa: E402
@@ -110,7 +111,7 @@ def test_the_script_keeps_the_rules_of_the_page() -> None:
     assert not re.search(r"\b(alert|confirm|prompt)\s*\(", js)
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@needs(shutil.which("node") is not None, "needs node", required_by="XLR_REQUIRE_NODE")
 def test_the_script_behaves_under_a_fake_dom() -> None:
     """Session switches abort the old stream, reconnects resume after the last
     event, a failed open is never a blank page, 401 returns to the login,

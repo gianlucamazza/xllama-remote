@@ -14,7 +14,7 @@ import httpx
 import pytest
 import respx
 
-from tests.conftest import BASE_URL
+from tests.conftest import BASE_URL, needs
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness import evals, sandbox
 from xllama_remote.harness.evals import runner
@@ -77,7 +77,7 @@ def unconfined(commands: tuple[tuple[str, ...], ...], cwd: Path) -> bool:
     return True
 
 
-live = pytest.mark.skipif(not sandbox.probe().available, reason=sandbox.probe().reason)
+live = needs(sandbox.probe().available, sandbox.probe().reason, required_by="XLR_REQUIRE_SANDBOX")
 
 
 def _copy(case: evals.Case, tmp_path: Path) -> Path:
