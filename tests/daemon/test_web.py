@@ -176,7 +176,7 @@ def test_models_lists_the_chat_models_like_the_repl(tmp_path: Path) -> None:
 def test_models_on_xllama_also_shows_what_is_not_downloaded(tmp_path: Path) -> None:
     from tests.daemon.test_sessions import Console, _setup
 
-    http, _, _, _ = _setup(tmp_path, Console(), models=_models(), backend="xllama")
+    http, _, _, _ = _setup(tmp_path, Console(), models=_models(), backend_kind="xllama")
     rows = http.get("/v1/models").json()["models"]
     assert [r["id"] for r in rows[:2]] == ["m", "other"]
     later = [r for r in rows if not r["on_backend"]]
@@ -196,7 +196,7 @@ def test_models_is_empty_when_the_backend_lists_nothing(tmp_path: Path) -> None:
 def test_a_refused_model_keeps_the_old_one_and_says_why(tmp_path: Path) -> None:
     from tests.daemon.test_sessions import Console, _setup
 
-    http, _, store, _ = _setup(tmp_path, Console(), models=_models(), backend="xllama")
+    http, _, store, _ = _setup(tmp_path, Console(), models=_models(), backend_kind="xllama")
     sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
     url = f"/v1/sessions/{sid}"
     switched = http.patch(url, json={"model": "other"})

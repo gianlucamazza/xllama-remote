@@ -35,6 +35,12 @@ def _convo(messages: list[dict[str, Any]]) -> list[Any]:
     ]
 
 
+def _is_warm(request: httpx.Request) -> bool:
+    """A prompt warm-up (SessionRuntime.warm): one token, not streamed."""
+    body = json.loads(request.content)
+    return body.get("max_tokens") == 1 and not body.get("stream")
+
+
 def _completion(text: str, finish: str = "stop") -> dict[str, Any]:
     return {
         "model": "lfm25-350m",
@@ -482,9 +488,11 @@ def test_repl_saves_effective_model_and_resume_can_override_it(
     reply = _completion("answer kept private at startup")
     reply["model"] = "resolved-model"
     received = []
+    warmed = []
 
     def answer(request: httpx.Request) -> httpx.Response:
-        received.append(json.loads(request.content)["model"])
+        model = json.loads(request.content)["model"]
+        (warmed if _is_warm(request) else received).append(model)
         return httpx.Response(200, json=reply)
 
     respx.post(CHAT_URL).mock(side_effect=answer)
@@ -493,6 +501,7 @@ def test_repl_saves_effective_model_and_resume_can_override_it(
     session = SessionStore(tmp_path / "sessions").latest()
     assert session is not None and session.model == "resolved-model"
     assert received == ["alias"]
+    assert warmed == ["lfm25-350m", "alias"]  # at start, and after /model
 
     resume_args = ["sessions", "resume", session.id, "-t", "none"]
     resumed = runner.invoke(app, resume_args, input="/status\n/exit\n")
@@ -574,7 +583,8 @@ def test_repl_cancel_confirmation_stops_turn_and_returns_to_prompt(
     assert result.exit_code == 0, cli_output(result)
     assert "? Allow write_file on 0.txt" in result.stderr  # path relative to --cwd
     assert "  interrupted" in result.stderr and "No completed turn" in result.stdout
-    assert route.call_count == 1 and not list(tmp_path.glob("*.txt"))
+    turns = [call for call in route.calls if not _is_warm(call.request)]
+    assert len(turns) == 1 and not list(tmp_path.glob("*.txt"))
 
 
 def test_doctor_health_line_names_version_and_capabilities() -> None:

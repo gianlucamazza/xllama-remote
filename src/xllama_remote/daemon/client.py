@@ -126,6 +126,9 @@ class DaemonClient:
             body["reason"] = reason
         self._call("POST", f"/v1/sessions/{session_id}/approvals/{approval_id}", body)
 
+    def warm(self, session_id: str) -> None:
+        self._call("POST", f"/v1/sessions/{session_id}/warm")
+
     def cancel(self, session_id: str) -> None:
         self._call("POST", f"/v1/sessions/{session_id}/cancel")
 

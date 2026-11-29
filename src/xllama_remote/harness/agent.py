@@ -317,6 +317,51 @@ class Agent:
         line = instruction(language, self.language_style, mirror=self.language_mirror)
         return {"role": "system", "content": text + line}
 
+    def _opening(
+        self, history: list[Message] | None, language: str | None
+    ) -> tuple[list[Message], list[Message]]:
+        """What a run sends before its task: the system message and the saved
+        history, then the environment block's user message when the block is
+        placed there (else ``[]``: in the system message it is already in).
+        Shared by :meth:`run` and :meth:`warm`, so both send the same bytes."""
+        # The system message is rebuilt each run (cwd, language and tools may
+        # change) and never persisted: one saved mid-history by an older
+        # version, or after plain-chat turns, would sit between user turns.
+        base = [m for m in history or [] if m.get("role") != "system"]
+        # One block per task, stored with it (see harness/environment.py).
+        env = environment.block(self.permissions.cwd)
+        block = [{"role": "user", "content": env}] if self.environment == "user" else []
+        return [self.system_message(language, env), *base], block
+
+    def _controls(self, tools: list[Tool]) -> list[Tool]:
+        """Offered beside the profile's tools, outside retrieval, never dropped
+        by the context recovery; none on the plain path."""
+        return list(control.TOOLS) if self.protocol != "auto" and tools else []
+
+    def _choice(self, controls: list[Tool], acted: bool) -> str:
+        required = bool(controls) and (self.protocol == "required" or acted)
+        return "required" if required else "auto"
+
+    def warm(self, history: list[Message] | None = None, *, language: str | None = None) -> None:
+        """Send the opening of the next :meth:`run` (its first request without
+        the task) for the server to evaluate ahead of time: the same messages,
+        tool schemas and ``tool_choice``, fitted the same way. Nothing is
+        recorded: no usage, trace or prompt count for the budget."""
+        messages, block = self._opening(history, language)
+        messages += block
+        tools = list(self.tools)
+        controls = self._controls(tools)
+        offered = [*tools, *controls]
+        schemas = [t.schema() for t in offered]
+        self.client.warm(
+            self._fitted(messages, offered, self.n_ctx),
+            model=self.model,
+            sampling=self.sampling,
+            seed=self.seed,
+            tools=schemas or None,
+            tool_choice=self._choice(controls, False) if schemas else None,
+        )
+
     def _emit(self, kind: EventKind, message: str, **data: Any) -> None:
         self.on_event(AgentEvent(kind, message, data))
 
@@ -391,14 +436,9 @@ class Agent:
         """Run one task. ``history`` is not modified; ``result.messages`` is the
         full transcript and ``result.new_messages`` what this run added (to
         persist), so a failure mid-run leaves the caller's history intact."""
-        # The system message is rebuilt each run (cwd, language and tools may
-        # change) and never persisted: one saved mid-history by an older
-        # version, or after plain-chat turns, would sit between user turns.
-        base = [m for m in history or [] if m.get("role") != "system"]
+        messages, block = self._opening(history, language)
+        base = messages[1:]
         added: list[Message] = []
-        # One block per task, stored with it (see harness/environment.py).
-        env = environment.block(self.permissions.cwd)
-        messages = [self.system_message(language, env), *base]
 
         def push(message: Message) -> None:
             messages.append(message)
@@ -424,13 +464,11 @@ class Agent:
 
         if self.web is not None:
             self.web.begin(task, base)
-        if self.environment == "user":
-            push({"role": "user", "content": env})
+        for message in block:
+            push(message)
         push({"role": "user", "content": task})
         tools = list(self.tools)
-        # Offered beside the profile's tools, outside retrieval, never dropped
-        # by the context recovery; none on the plain path.
-        controls = list(control.TOOLS) if self.protocol != "auto" and tools else []
+        controls = self._controls(tools)
         acted = False  # the task has made a call other than a control call
         n_ctx = self.n_ctx
         last_key: tuple[str, str] | None = None
@@ -442,8 +480,8 @@ class Agent:
             step += 1
             if self.cancel is not None:
                 self.cancel.check()
-            required = bool(controls) and (self.protocol == "required" or acted)
-            choice = "required" if required else "auto"
+            choice = self._choice(controls, acted)
+            required = choice == "required"
             try:
                 done = self._turn(messages, [*tools, *controls], n_ctx, tool_choice=choice)
             except ContextLengthError as exc:

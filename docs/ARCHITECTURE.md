@@ -138,6 +138,15 @@ llama.cpp and xllama keep the KV cache of the previous request and evaluate only
 - when retrieval trims a profile, the chosen tools keep profile order, so the same set gives the same bytes. A different set still changes the prompt near its start: per-turn retrieval trades prompt reuse for fewer tools, and runs only when the profile exceeds `max_tools` (the default `read`, with or without the web tools, never does);
 - `[agent]`-level changes (`/tools`, `/model`, `fit()` dropping old turns, `/compact`) rewrite the prefix by design.
 
+**Prompt warm-up.** A reused prefix helps only once the backend holds it. After a model load, or after another client used the console, the first turn would prefill the system message, the tool schemas and the history itself. On xllama, the interactive REPL sends that opening ahead, while the user types: at start and after `/model` (`SessionRuntime.warm`, through the daemon's `POST /v1/sessions/{id}/warm`).
+- **Same bytes:** `Agent.warm` and `Agent.run` build the opening the same way (`Agent._opening`, the offered tools and `tool_choice` of the first step); plain chat sends the chat turn without its message.
+- **One request:** it asks for one token, not streamed, and is sent once. A busy console is skipped, never retried.
+- **Never in the way:** the conversation's next console request waits for it, and in the daemon its own turn is not refused for it (`Busy` is for other sessions). It records no usage, so the prompt budget's calibration is untouched.
+- **Where it does not run:** never for `xlr run`, evals or another backend.
+
+Measured on Series S, qwen3-4b, `-t all` (2026-11-29): with another model resident and 30 s of typing, the first turn took 32.1 s without the warm-up (918 prompt tokens, none cached) and 2.0–4.0 s with it (857–905 cached).
+- **When retrieval picks other tools:** the warm-up has no message yet, so retrieval runs on the history alone, and a first message can make it pick a different set. Offered `get_current_time` instead of `run_shell`, the first turn took 8.7 s (629 of 901 tokens cached): everything before the first differing schema is still reused.
+
 The client reads the backend's `usage.prompt_tokens_details.cached_tokens` (and `completion_tokens_details.reasoning_tokens`) into flat `usage` keys, and `xlr model eval` sums them as `prompt_tokens_cached`, so the reuse is visible on any backend that reports it.
 
 Measured on the local LFM2.5-1.2B (llama.cpp `timings.prompt_n`, 8 turns, `read` + web tools, 2026-11-26): the first request of each later turn evaluated 592–912 tokens when the block was re-inserted before the latest message, about 113 with it stored; 6148 → 1835 tokens over the conversation.
@@ -208,6 +217,7 @@ What a fetch can reach is enforced in `harness/web/fetch.py` in every mode: publ
 | `POST /v1/sessions/{id}/approvals/{approval}` | `{"allow": true\|false}` answers an `approval` event (204; 400 not a boolean; 404 unknown; 409 `approval_resolved`) |
 | `PATCH /v1/sessions/{id}` | `{"model"?, "tools"?, "cwd"?, "mode"?, "language"?, "show_thinking"?}`: a model switch (the same rules as `/model`; the answer has `switch` with `ok`, `error`, `notes`, `warnings`), the tool profile, folder and mode (`default` or `accept-edits`; never `yolo`) written to the header and the session reopened with them, the reply language and reasoning visibility |
 | `GET …/state` · `POST …/clear` · `POST …/compact {"trim"}` | what a client shows (model, tools, context, limits) · `/clear` · `/compact` (502 `not_compacted` when the summary fails) |
+| `POST /v1/sessions/{id}/warm` | start the session's prompt warm-up in the background (202); skipped while another request holds the console |
 | `POST /v1/sessions/{id}/cancel` · `…/close` | cooperative cancel (202; 409 `no_turn`) · forget the open session and stop its MCP servers; the file stays (204) |
 
 - **One console request at a time** (#44). The console has one compute slot (xllama `docs/api-endpoint.md`, «Concurrency»), so every compute request (chat, embeddings, images) passes `daemon/gate.ConsoleGate` (the client's `compute_gate`). The gate is held per request, not per turn: a turn waiting on an approval or running a tool holds nothing, and another session's turn can run meanwhile. A running turn that needs the console while it is held waits in arrival order (a cancel stops the wait, and also a busy-retry wait for the console's own 503); only a new turn arriving while it is held gets `503` `busy` with `busy_session` and `Retry-After`. A second turn on the same session is `409` `turn_running`. The daemon talks to the console only while a turn runs.
