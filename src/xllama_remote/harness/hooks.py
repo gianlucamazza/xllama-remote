@@ -2,10 +2,12 @@
 """User hooks around tool calls.
 
 A hook is a shell command from ``[[hooks]]`` in config.toml. It receives a
-JSON payload on stdin (``event``, ``tool``, ``arguments`` and, for
-``post_tool``, ``result``). Exit code 2 from a ``pre_tool`` hook blocks the
-call, and its stderr is shown to the model; other non-zero exits are logged
-and ignored.
+JSON payload on stdin (``event``, ``tool``, ``arguments``, ``cwd`` and, for
+``post_tool``, ``result``) and runs in the agent's working folder: the
+session's folder in the daemon, not the folder the daemon started in. Exit
+code 2 from a ``pre_tool`` hook blocks the call, and its stderr is shown to the
+model, as does a ``pre_tool`` hook that cannot start (a guard that cannot run
+lets nothing through); other non-zero exits are logged and ignored.
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ import fnmatch
 import json
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 Event = Literal["pre_tool", "post_tool"]
@@ -43,7 +46,7 @@ class HookResult:
     warnings: tuple[str, ...] = ()
 
 
-def run(event: Event, payload: dict[str, Any], hooks: list[HookSpec]) -> HookResult:
+def run(event: Event, payload: dict[str, Any], hooks: list[HookSpec], *, cwd: Path) -> HookResult:
     tool = str(payload.get("tool", ""))
     data = json.dumps({"event": event, **payload})
     warnings: list[str] = []
@@ -55,12 +58,19 @@ def run(event: Event, payload: dict[str, Any], hooks: list[HookSpec]) -> HookRes
                 hook.command,
                 shell=True,
                 input=data,
+                cwd=cwd,
                 capture_output=True,
                 text=True,
                 timeout=HOOK_TIMEOUT_S,
             )
         except subprocess.TimeoutExpired:
             warnings.append(f"hook {hook.command!r} timed out")
+            continue
+        except OSError as exc:  # the folder is gone, or no shell to start
+            reason = f"hook {hook.command!r} could not start: {exc}"
+            if event == "pre_tool":  # a guard that cannot run does not let the call through
+                return HookResult(True, reason, tuple(warnings))
+            warnings.append(reason)
             continue
         if proc.returncode == BLOCK_EXIT and event == "pre_tool":
             reason = proc.stderr.strip() or f"blocked by hook {hook.command!r}"

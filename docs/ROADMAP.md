@@ -45,7 +45,7 @@
 
 - **Download catalogue from the server** ([ADR 0002](adr/0002-scalable-structure.md), amendment 2026-11-27): once xllama v1.11 serves `GET /api/catalog` (`/health` lists `catalog`), take download suggestions from it and retire the hand-written manifest copy in `api/catalog.py`; servers without it get no suggestions, with the reason shown. The LFM2.5 model-card sampling was measured (`scripts/console/card_sampling_eval.py`: no regression, no gain) and lives in the xllama manifest (xllama #643).
 
-- **Follow-ups of the daemon**: hooks in the session's folder (#67), closing idle sessions (#68), environment proxies and the LAN console (#70), model/tools/delete in the web client (#71), the owner's phone acceptance (#72).
+- **Follow-ups of the daemon**: closing idle sessions (#68), environment proxies and the LAN console (#70), model/tools/delete in the web client (#71), the owner's phone acceptance (#72).
 
 - **Web tools on the console models**: run the `web` cases and `--variant web` (now the default profile when `[web]` is set) on lfm25-8b-a1b and the other console models, and tune from there. Browsers and JavaScript pages stay with MCP (Playwright).
 
