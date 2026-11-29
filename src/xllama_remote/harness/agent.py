@@ -257,7 +257,10 @@ MAX_STEPS_LIMIT = 50  # the most steps one turn may ask for (xlr run --max-steps
 class TurnLimits:
     """One turn's own limits over the session's (#69): ``xlr run``'s
     ``--max-steps``, ``--max-tokens`` and ``--temperature``. None keeps the
-    session's value; nothing here is saved with the session."""
+    session's value; nothing here is saved with the session. None of them
+    changes the prompt prefix (system, offered tools, tool_choice), so a
+    warm-up built without them stays valid; a field that did would have to
+    reach the warm-up too."""
 
     max_steps: int | None = None
     max_tokens: int | None = None
