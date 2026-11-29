@@ -25,6 +25,8 @@ uv run pytest
 
 CI runs them on Ubuntu with `uv sync --frozen --group dev --all-extras`: ruff and mypy on Python 3.12, pytest on 3.11, 3.12 and 3.13.
 
+The tests that need bubblewrap (the `run_shell` sandbox, the eval's confined `verify`) or node (the web client under a fake DOM) are skipped on a machine without them. CI installs both and sets `XLR_REQUIRE_SANDBOX=1` and `XLR_REQUIRE_NODE=1`, which turn those skips into failures; set them yourself to check that your machine really runs them. Mark a new test of this kind with `needs(...)` from `tests/conftest.py`.
+
 ## Testing without a console
 
 `tests/fakes/xllama.py` is a fake xllama LAN API with no model: `/health`, `/v1/models`, and chat completions as JSON or SSE in the v1.10 shapes (role delta, `content` and `reasoning_content` deltas, a final chunk with `finish_reason` and usage including `cached_tokens` and `reasoning_tokens`, `[DONE]`, keepalives, a tool proposal in one delta). It is as strict as the console where xlr could otherwise get away with something: one compute slot (a second request at the same time gets `503 busy`), `Connection: close` on every response, an exact `Content-Length` required, 404s for an unknown model or path, and `cached_tokens` only when the new request repeats the previous prompt and reply. Keepalives come after `keepalive_s` of silence (the console's is 5 s). Markers in the last user message pick the path: `[read PATH]`, `[write PATH]`, `[shell CMD]`, `[think]`, `[length]`, `[slow]`, `[error]`; anything else answers `ok: <message>`, and a tool result answers `done: …`.

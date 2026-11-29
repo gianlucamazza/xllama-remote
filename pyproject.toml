@@ -79,7 +79,10 @@ src = ["src", "tests"]
 extend-exclude = ["src/xllama_remote/harness/evals/fixtures"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+select = ["E", "F", "I", "UP", "B", "TID"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
 
 [tool.ruff.format]
 quote-style = "double"

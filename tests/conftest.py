@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -9,6 +10,28 @@ import pytest
 from typer.testing import CliRunner, Result
 
 BASE_URL = "http://xbox.invalid:11434/v1"
+
+
+def needs(available: bool, reason: str, *, required_by: str) -> pytest.MarkDecorator:
+    """Mark a test that needs a host tool (bwrap, node).
+
+    Without it the test is skipped, unless the environment variable
+    ``required_by`` is ``1``: then it fails, so CI cannot pass by skipping."""
+    return pytest.mark.needs(available=available, reason=reason, required_by=required_by)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line("markers", "needs(available, reason, required_by): see needs()")
+
+
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    for mark in item.iter_markers("needs"):
+        if mark.kwargs["available"]:
+            continue
+        reason, env = mark.kwargs["reason"], mark.kwargs["required_by"]
+        if os.environ.get(env) == "1":
+            pytest.fail(f"{reason} (required by {env}=1)", pytrace=False)
+        pytest.skip(reason)
 
 
 def cli_output(result: Result) -> str:

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import needs
 from xllama_remote.harness import sandbox
 from xllama_remote.harness.permissions import NO_READ_NAMES, NO_WRITE_NAMES, Permissions
 from xllama_remote.harness.tools import ToolContext, ToolError
@@ -174,7 +175,7 @@ def test_required_sandbox_refuses_to_run_unconfined(
     assert run_shell({"command": "echo hi"}, off) == "exit 0\nhi"
 
 
-live = pytest.mark.skipif(not sandbox.probe().available, reason=sandbox.probe().reason)
+live = needs(sandbox.probe().available, sandbox.probe().reason, required_by="XLR_REQUIRE_SANDBOX")
 
 
 @live

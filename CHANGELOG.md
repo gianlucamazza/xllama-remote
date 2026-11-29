@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **CI runs the bubblewrap sandbox and web-client tests instead of skipping them.** The test job installs bubblewrap (and lets it create user namespaces under Ubuntu's AppArmor policy) and node, pinned with `actions/setup-node`; with `XLR_REQUIRE_SANDBOX=1` and `XLR_REQUIRE_NODE=1` a missing tool fails the test. Dependabot updates `uv.lock` (the `uv` ecosystem), and ruff bans relative imports (`TID`).
+
 ### Fixed
 
 - **Daemon (#102):** a `PATCH /v1/sessions/{id}` refused as `session_busy` or `turn_running` gives back the controller lease it took, instead of keeping other clients out (`controller_attached`) for the reconnect grace. `GET /v1/sessions` reads the session files off the event loop, so a large session folder no longer stalls the event streams.
