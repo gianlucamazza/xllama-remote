@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`read_file` and `grep` read a file a line at a time** (#98): a huge file or a one-line dump in the working folder can no longer use up the memory of xlr or the daemon (20 MiB had peaked at 42–212 MB). At most 2000 characters of a line are kept, and a longer line is marked `[line cut at 2000 characters]`. `edit_file` on a binary file says it edits text only.
+
 ## [0.3.0] - 2026-11-29
 
 Everything since v0.2.0, tagged `v0.3.0`. Entries describe the behaviour at release; intermediate steps are in the git history.
