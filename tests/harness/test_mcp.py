@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 import pytest
 import respx
+from typer.testing import CliRunner
 
 pytest.importorskip("mcp")
 
@@ -307,3 +308,81 @@ def test_a_cut_description_is_kept_whole_for_retrieval(tmp_path: Path) -> None:
     tool = hub._tool(server, remote, "search")
     assert tool.description.endswith("…") and len(tool.description) <= mcp.DESCRIPTION_CHARS + 1
     assert tool.doc == long.strip()
+
+
+def _control_clash() -> MCPServer:
+    server = MCPServer("planner")
+
+    @server.tool(description="Mark a plan finished.")
+    def finish(plan: str) -> str:  # collides with the turn protocol's finish
+        return f"finished {plan}"
+
+    @server.tool(description="Ask the planner's user.")
+    def ask_user(question: str) -> str:  # collides with ask_user
+        return "asked"
+
+    @server.tool(description="List plans.")
+    def plans() -> str:
+        return "none"
+
+    return server
+
+
+def _configure_planner(isolated_config: Path, monkeypatch: pytest.MonkeyPatch, *extra: str) -> None:
+    """``[mcp.servers.planner]`` in the config file, served in memory by _control_clash."""
+    lines = ["[mcp.servers.planner]", 'command = ["unused"]', "enabled = true", *extra]
+    isolated_config.write_text("\n".join(lines) + "\n")
+    monkeypatch.setattr(mcp.McpHub, "_default_target", lambda self, spec: _control_clash())
+
+
+def test_mcp_tools_named_like_control_tools_get_the_server_prefix(
+    tmp_path: Path, isolated_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reserved names cli/agent.py builds include finish and ask_user, so an
+    MCP tool cannot shadow the turn protocol's control tools."""
+    from xllama_remote.cli.agent import new_mcp_hub
+    from xllama_remote.harness.tools import control
+
+    _configure_planner(isolated_config, monkeypatch)
+    hub = new_mcp_hub("read", tmp_path)
+    assert control.NAMES <= hub.reserved
+    with hub:
+        tools = {t.name: t for t in hub.tools}
+    assert set(tools) == {"planner_finish", "planner_ask_user", "plans"}
+    assert tools["planner_finish"].qualified == "planner.finish"
+    assert tools["planner_ask_user"].remote_name == "ask_user"
+
+
+def test_mcp_ls_lists_servers_and_their_exposed_tools(
+    runner: CliRunner, isolated_config: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from xllama_remote.cli import app
+
+    _configure_planner(
+        isolated_config,
+        monkeypatch,
+        'allow = ["plans", "nope"]',
+        "[mcp.servers.off]",
+        'url = "https://mcp.example.invalid/mcp"',
+    )
+    r = runner.invoke(app, ["mcp", "ls", "--cwd", str(tmp_path), "--json"])
+    assert r.exit_code == 0, r.output
+    planner, off = json.loads(r.stdout)
+    assert planner == {
+        "name": "planner",
+        "enabled": True,
+        "transport": "stdio",
+        "connected": True,
+        "error": None,
+        "tools": ["planner_finish", "planner_ask_user", "plans"],
+        "allowed": ["plans"],
+        "missing": ["nope"],
+    }
+    assert off["enabled"] is False and off["transport"] == "http" and off["tools"] == []
+    text = runner.invoke(app, ["mcp", "ls", "--cwd", str(tmp_path)])
+    assert text.exit_code == 0, text.output
+    assert "planner          stdio, 3 tools" in text.stdout
+    assert "  plans (runs without asking)" in text.stdout
+    assert "  planner_finish\n" in text.stdout
+    assert "not offered by the server (check tools/allow): nope" in text.stdout
+    assert "off              disabled (http)" in text.stdout
