@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **An empty answer is reported.** When a reply has neither text nor a tool call and was not cut off at `max_tokens`, the agent warns `no answer: the model returned an empty reply (finish_reason …, N completion tokens)` instead of ending the turn in silence. The fullscreen chat had shown an empty "Assistant" block after a tool result on gemma4-e2b. The REPL, the web client and `xlr run` all show the same warning.
+
 ## [0.3.1] - 2026-11-29
 
 Fixes since v0.3.0, tagged `v0.3.1`; no new features.
