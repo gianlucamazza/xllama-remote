@@ -28,7 +28,7 @@ from typing import Any
 from xllama_remote import __version__
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness import environment, sandbox
-from xllama_remote.harness.agent import DEFAULT_N_CTX, Agent
+from xllama_remote.harness.agent import DEFAULT_N_CTX, SUCCEEDED, Agent
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT
 from xllama_remote.harness.evals.cases import PYTHON, SUITE, Case, fixture_folder, load_cases
 from xllama_remote.harness.evals.checks import Outcome, score
@@ -378,7 +378,9 @@ def _run_task(s: _Setup) -> _Run:
     return _Run(
         got=calls[0]["name"] if calls else None,
         read=tuple(_read_paths(calls)),
-        reply=result.final if result.stopped == "done" else "",
+        # The answer, or the question an "asked" run ends on (scored by "answer"
+        # only when done); a run stopped at a limit has no reply.
+        reply=result.final if result.stopped in SUCCEEDED else "",
         usage=result.usage,
         finish=result.finish_reason,
         stopped=result.stopped,
