@@ -18,13 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The daemon closes idle sessions** (#68): an open session with no turn, no waiting approval and no controller for `[daemon] idle_close_s` (default 1800 s, `0` never, otherwise at least 60 s) is closed, and its MCP servers stop. The file stays, and the next message reopens it.
 - **Prompt warm-up on xllama.** The interactive REPL has the console evaluate the opening of the next turn while you type: the system message, the tool schemas and the history.
-  - **When:** at start and after `/model`, as one single-token request.
+  - **When:** at start and after `/model`, `/tools` and `/lang`, as one single-token request.
   - **Effect:** the first reply reuses that prefix instead of prefilling it. On Series S with qwen3-4b and `-t all`, starting with another model resident and 30 s of typing, the first turn went from 32.1 s to 2.0–4.0 s. It took 8.7 s when the first message made tool retrieval pick a different set.
   - **Never in the way:** a busy console is skipped, never retried, and the conversation's own turn waits for its warm-up instead of getting `503 busy`.
   - **Where it does not run:** never for `xlr run`, evals or other backends.
   - **Daemon:** `POST /v1/sessions/{id}/warm`.
 
 ### Changed
+
+- `xlr run --max-steps`, `--max-tokens` and `--temperature` go through a running daemon. They used to keep the run in this process, so it could not use a session the daemon had open (#69). `POST …/messages` takes them as that turn's own limits, not saved with the session.
 
 - The CLI and fullscreen folder prompt support persistent trust for the home workspace and its ordinary subfolders. The home's hidden entries (`.bashrc`, `.config`, `.kube`…) stay out of reach of the tools and are not trusted along with the home. Config edits keep the file's permissions.
 
@@ -42,6 +44,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **No room left:** with a calibrated count that leaves less than the server's reserve, `ContextBudgetError` drops tools or compacts, or stops, before sending. An estimate never refuses: the server decides.
 - **A reply cut off at `max_tokens` is `stopped: truncated`.** It used to be `done`. Tool calls in it may be partial and never run; a streamed proposal cut off this way used to fail with "reply ended before completing tool calls". `xlr run` exits 1 for it on the agent and chat paths. The daemon's `done` event carries it, and the context count is kept. In `--suite task` a truncated run scores as unfinished.
 - **On xllama, `complete()` streams** (`/health` `tools_stream`). This covers the eval, `-o json`, compaction and `doctor`. A long JSON reply used to time out on the client while the console kept generating, and the next request got `503 busy`. A stream keeps the connection alive, and leaving it frees the console.
+
+### Fixed
+
+- `[[hooks]]` commands run in the agent's working folder: the session's folder in the daemon, no longer the folder `xlr daemon start` ran in (#67). A `pre_tool` hook that cannot start (its folder is gone) blocks the call, as exit 2 does; a `post_tool` one is a warning.
+- A console on the LAN, or a self-hosted `web_search` engine on it, is no longer reached through `HTTP_PROXY`/`HTTPS_PROXY` from the environment. A corporate proxy broke the connection, or received the prompts (#70). This covers loopback, private, link-local, CGNAT, ULA and `0.0.0.0` addresses, and local names (`localhost`, single-label names, `.localhost`, `.local`, `.lan`, `.home.arpa`, `.internal`). `SSL_CERT_FILE`/`SSL_CERT_DIR` still apply to them. Backends on the internet keep the proxy ([SECURITY.md](SECURITY.md#api-keys-and-network)).
 
 ## [0.2.0] - 2026-11-27
 

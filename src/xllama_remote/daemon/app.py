@@ -220,8 +220,11 @@ def _service_routes(service: Service) -> list[Route]:
     async def messages(request: Request) -> Response:
         session_id = request.path_params["session_id"]
         body = await _json_body(request)
+        limits: dict[str, Any] = {
+            k: body[k] for k in ("max_steps", "max_tokens", "temperature") if k in body
+        }
         turn = await asyncio.to_thread(
-            service.post, session_id, body.get("content"), _client(request)
+            service.post, session_id, body.get("content"), _client(request), limits
         )
         events = f"/v1/sessions/{session_id}/events"
         return JSONResponse({"turn": turn, "events": events}, status_code=202)
