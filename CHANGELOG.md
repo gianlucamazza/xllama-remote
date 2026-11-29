@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **CI runs the bubblewrap sandbox and web-client tests instead of skipping them.** The test job installs bubblewrap (and lets it create user namespaces under Ubuntu's AppArmor policy) and node, pinned with `actions/setup-node`; with `XLR_REQUIRE_SANDBOX=1` and `XLR_REQUIRE_NODE=1` a missing tool fails the test. Dependabot updates `uv.lock` (the `uv` ecosystem), and ruff bans relative imports (`TID`).
+
 ### Fixed
 
 - **`read_file` and `grep` read a file a line at a time** (#98): a huge file or a one-line dump in the working folder can no longer use up the memory of xlr or the daemon (20 MiB had peaked at 42–212 MB). At most 2000 characters of a line are kept, and a longer line is marked `[line cut at 2000 characters]`. `edit_file` on a binary file says it edits text only.
