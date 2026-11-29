@@ -182,6 +182,16 @@ def _count(value: Any) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def empty_answer_note(done: Completion) -> str:
+    """Why a turn ended with no text, with what the server reported about it."""
+    details = [f"finish_reason {done.finish_reason or 'none'}"]
+    if (tokens := done.usage.get("completion_tokens")) is not None:
+        details.append(f"{tokens} completion token{'' if tokens == 1 else 's'}")
+    if reasoning := done.usage.get("reasoning_tokens"):
+        details.append(f"{reasoning} of them reasoning")
+    return f"no answer: the model returned an empty reply ({', '.join(details)})"
+
+
 def is_blank(content: str | None) -> bool:
     """No answer text once inline reasoning is set aside (``StepTrace.empty``)."""
     return not strip_reasoning(content or "").strip()
@@ -608,6 +618,9 @@ class Agent:
                     )
                     self._emit("final", final)
                     return run.result(final, step, "truncated")
+                if is_blank(final):
+                    # Neither text nor a call: the turn ends, but never in silence.
+                    self._emit("warning", empty_answer_note(done))
                 self._emit("final", final)
                 return run.result(final, step, "done")
 
