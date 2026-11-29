@@ -498,3 +498,38 @@ def test_a_cut_off_tool_call_is_not_run(tmp_path: Path) -> None:
     result = _agent(tmp_path).run("read notes")
     assert result.stopped == "truncated" and route.call_count == 1
     assert "tool_calls" not in result.new_messages[-1]
+
+
+@respx.mock
+def test_an_empty_answer_says_so(tmp_path: Path) -> None:
+    """A reply with neither text nor a call ends the turn, but never in silence:
+    the REPL, the web client and `xlr run` all show the warning."""
+    respx.post(CHAT_URL).mock(
+        side_effect=[
+            _call("list_dir", {"path": "."}),
+            httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {"message": {"role": "assistant", "content": ""}, "finish_reason": "stop"}
+                    ],
+                    "usage": {"prompt_tokens": 900, "completion_tokens": 1},
+                },
+            ),
+        ]
+    )
+    events: list[AgentEvent] = []
+    result = _agent(tmp_path, events).run("che file ci sono?")
+    assert (result.stopped, result.final) == ("done", "")
+    warnings = [e.message for e in events if e.kind == "warning"]
+    assert warnings == [
+        "no answer: the model returned an empty reply (finish_reason stop, 1 completion token)"
+    ]
+
+
+@respx.mock
+def test_an_answer_with_text_has_no_warning(tmp_path: Path) -> None:
+    respx.post(CHAT_URL).mock(return_value=_text("Ci sono due file."))
+    events: list[AgentEvent] = []
+    _agent(tmp_path, events).run("che file ci sono?")
+    assert [e for e in events if e.kind == "warning"] == []

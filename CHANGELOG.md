@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **An empty answer is reported.** When a reply has neither text nor a tool call and was not cut off at `max_tokens`, the agent warns `no answer: the model returned an empty reply (finish_reason …, N completion tokens)` instead of ending the turn in silence. The fullscreen chat had shown an empty "Assistant" block after a tool result on gemma4-e2b. The REPL, the web client and `xlr run` all show the same warning.
 - **`list_dir` in a home workspace reports dotfiles as hidden.** `/home/me` listed `61 protected entries withheld`: every dotfile there is off-limits, and each was counted as protected. Without `all=true` they are now `55 hidden entries not shown (all=true to include)`, and only secret stores (`.ssh`, `.gnupg`…) are counted as protected, as in any other folder. With `all=true` nothing changes: no off-limits name is shown.
 
 ## [0.3.1] - 2026-11-29
