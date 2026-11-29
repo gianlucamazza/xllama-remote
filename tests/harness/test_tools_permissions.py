@@ -202,3 +202,25 @@ def test_read_file_errors_say_what_to_do(tmp_path: Path) -> None:
         tools["read_file"].run({"path": "nope.txt"}, ctx)  # type: ignore[attr-defined]
     with pytest.raises(ToolError, match="does not exist"):
         tools["edit_file"].run({"path": "nope.txt", "old": "a", "new": "b"}, ctx)  # type: ignore[attr-defined]
+
+
+def test_home_dotfiles_are_hidden_entries_not_protected_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In a home workspace the dotfiles are protected, but list_dir without
+    all=true reports them as what they are first: hidden."""
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    (home / ".ssh").mkdir(parents=True)
+    (home / ".config").mkdir()
+    (home / ".bashrc").write_text("export X=1\n")
+    (home / "Documents").mkdir()
+    list_dir = {t.name: t for t in get_tools("read")}["list_dir"]
+    ctx = ToolContext(home, _perm(home))
+    shown = list_dir.run({}, ctx)  # type: ignore[attr-defined]
+    assert shown == (
+        f"Directory: {home.resolve()} (2 hidden entries not shown (all=true to include); "
+        "1 protected entries withheld)\nDocuments/"
+    )  # .ssh holds secrets wherever it is: still counted as protected
+    everything = list_dir.run({"all": True}, ctx)  # type: ignore[attr-defined]
+    assert everything == f"Directory: {home.resolve()} (3 protected entries withheld)\nDocuments/"
