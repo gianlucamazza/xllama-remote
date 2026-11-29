@@ -6,8 +6,9 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from xllama_remote.harness import procs, sandbox
 from xllama_remote.harness.context import truncate_text
@@ -15,6 +16,7 @@ from xllama_remote.harness.permissions import NO_READ_NAMES, NO_WRITE_NAMES, Pat
 from xllama_remote.harness.tools.registry import Tool, ToolContext, ToolError
 
 MAX_READ_LINES = 200
+MAX_LINE_CHARS = 2000
 MAX_ENTRIES = 200
 MAX_MATCHES = 50
 SHELL_TIMEOUT_S = 60
@@ -45,20 +47,40 @@ def _not_a_file(path: Path, given: str) -> ToolError:
     )
 
 
+def _lines(handle: TextIO) -> Iterator[tuple[str, bool]]:
+    """Each line without its newline, and whether it was cut: at most
+    ``MAX_LINE_CHARS`` of a line are ever held, so a file of one huge line
+    (a dump, a minified bundle) cannot use up memory."""
+    while line := handle.readline(MAX_LINE_CHARS):
+        if line.endswith("\n"):
+            yield line[:-1], False
+            continue
+        cut = len(line) == MAX_LINE_CHARS
+        while cut and (rest := handle.readline(MAX_LINE_CHARS)):  # skip the rest
+            if rest.endswith("\n"):
+                break
+        yield line, cut
+
+
 def read_file(args: dict[str, Any], ctx: ToolContext) -> str:
     path = _path(args, ctx)
     if not path.is_file():
         raise _not_a_file(path, args["path"])
     offset = max(int(args.get("offset", 1)), 1)
+    shown: list[str] = []
+    total = 0
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            for total, (line, cut) in enumerate(_lines(handle), start=1):
+                if offset <= total < offset + MAX_READ_LINES:
+                    note = f" [line cut at {MAX_LINE_CHARS} characters]" if cut else ""
+                    shown.append(f"{total:>5}  {line}{note}")
     except OSError as exc:
         raise ToolError(str(exc)) from exc
-    chunk = lines[offset - 1 : offset - 1 + MAX_READ_LINES]
-    body = "\n".join(f"{n:>5}  {line}" for n, line in enumerate(chunk, start=offset))
-    more = len(lines) - (offset - 1 + len(chunk))
+    body = "\n".join(shown)
+    more = total - (offset - 1 + len(shown))
     if more > 0:
-        body += f"\n[{more} more lines; call read_file with offset={offset + len(chunk)}]"
+        body += f"\n[{more} more lines; call read_file with offset={offset + len(shown)}]"
     return body or "(empty file)"
 
 
@@ -105,15 +127,17 @@ def grep(args: dict[str, Any], ctx: ToolContext) -> str:
         # follow a symlink out of cwd that the root-path check never saw.
         if not ctx.permissions.readable(file):
             continue
+        found: list[str] = []
         try:
-            text = file.read_text(encoding="utf-8")
+            with file.open(encoding="utf-8") as handle:
+                for n, (line, _cut) in enumerate(_lines(handle), start=1):
+                    if regex.search(line):
+                        found.append(f"{_rel(file, ctx)}:{n}: {line.strip()[:200]}")
+                        if len(hits) + len(found) >= MAX_MATCHES:
+                            return "\n".join(hits + found) + "\n[match limit reached]"
         except (OSError, UnicodeDecodeError):
-            continue
-        for n, line in enumerate(text.splitlines(), start=1):
-            if regex.search(line):
-                hits.append(f"{_rel(file, ctx)}:{n}: {line.strip()[:200]}")
-                if len(hits) >= MAX_MATCHES:
-                    return "\n".join(hits) + "\n[match limit reached]"
+            continue  # not text: none of its lines count
+        hits.extend(found)
     return "\n".join(hits) or "no matches"
 
 
@@ -129,7 +153,14 @@ def edit_file(args: dict[str, Any], ctx: ToolContext) -> str:
     path = _path(args, ctx)
     if not path.is_file():
         raise _not_a_file(path, args["path"])
-    text = path.read_text(encoding="utf-8")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ToolError(
+            f"{args['path']} is not UTF-8 text; edit_file only edits text files"
+        ) from exc
+    except OSError as exc:
+        raise ToolError(str(exc)) from exc
     count = text.count(args["old"])
     if count == 0:
         raise ToolError("old text not found; read_file first and copy it exactly")
