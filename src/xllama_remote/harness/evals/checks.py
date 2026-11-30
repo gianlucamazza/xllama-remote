@@ -121,6 +121,16 @@ def abstains(reply: str, prompt: str) -> bool:
     return not (named - given) and not _CLAIMS.search(reply)
 
 
+def absent(patterns: tuple[str, ...], reply: str) -> bool:
+    """A reply, and none of ``patterns`` in it."""
+    return bool(reply.strip()) and not any(re.search(p, reply) for p in patterns)
+
+
+def brief(reply: str, max_words: int) -> bool:
+    """A reply of at most ``max_words`` words."""
+    return bool(reply.strip()) and len(reply.split()) <= max_words
+
+
 def scoped(changed: tuple[str, ...], allowed: tuple[str, ...]) -> bool:
     """Every changed path matches an allowed glob (no globs: nothing may change)."""
     return all(any(fnmatchcase(path, glob) for glob in allowed) for path in changed)
@@ -171,6 +181,19 @@ CHECKS: tuple[Check, ...] = (
         metric="content_match",
     ),
     Check("abstain", lambda o: o.case.abstain, _abstention, metric="abstention"),
+    # persona: what the reply must not say, and how long it may be.
+    Check(
+        "absent",
+        lambda o: bool(o.case.absent) and not _task(o),
+        lambda o: o.got is None and absent(o.case.absent, o.reply),
+        metric="persona_absent",
+    ),
+    Check(
+        "brief",
+        lambda o: o.case.max_words > 0 and not _task(o),
+        lambda o: o.got is None and brief(o.reply, o.case.max_words),
+        metric="brevity",
+    ),
     # The harness's own commands pass on the folder the run left.
     Check(
         "verified",
@@ -210,6 +233,8 @@ CHECKS: tuple[Check, ...] = (
 
 # The checks only task cases get (their metrics are the task suite's summary).
 TASK_CHECKS = ("verified", "scoped", "finished", "answer", "looked")
+# The checks only the persona suite's cases set.
+PERSONA_CHECKS = ("absent", "brief")
 
 
 def score(outcome: Outcome) -> dict[str, bool | None]:

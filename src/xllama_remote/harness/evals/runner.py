@@ -28,7 +28,13 @@ from typing import Any
 from xllama_remote import __version__
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness import compaction, environment, sandbox
-from xllama_remote.harness.agent import DEFAULT_N_CTX, Agent
+from xllama_remote.harness.agent import (
+    CHAT_PROMPT,
+    DEFAULT_N_CTX,
+    PERSONA_CHAT,
+    PERSONA_SYSTEM,
+    Agent,
+)
 from xllama_remote.harness.agent_types import SUCCEEDED
 from xllama_remote.harness.context import estimate_tokens, reply_reserve
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT
@@ -83,6 +89,8 @@ VARIANTS: dict[str, dict[str, Any]] = {
     # Recall suite: summarize the history each time it passes AUTO_COMPACT of
     # its budget (an auto-compaction), instead of letting the ladder drop turns.
     "compact": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "compact": True},
+    # The candidate system prompts (harness/agent.py PERSONA), suite "persona".
+    "persona": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "persona": True},
     "protocol-after-call-env-off": {
         "environment": "off",
         "explicit_language": False,
@@ -223,6 +231,14 @@ def _check_protocol(agent: Agent, variant: dict[str, Any]) -> None:
         )
 
 
+def _options(s: _Setup) -> dict[str, Any]:
+    """The run's agent options, with the variant's system prompt."""
+    options = dict(s.options)
+    if s.variant.get("persona"):
+        options["system_prompt"] = PERSONA_SYSTEM
+    return options
+
+
 def _run_agent(s: _Setup) -> _Run:
     agent = Agent(
         s.client,
@@ -238,7 +254,7 @@ def _run_agent(s: _Setup) -> _Run:
         language_mirror=s.variant.get("mirror"),
         protocol=s.variant.get("protocol"),
         stable_fit=not s.variant.get("minimal"),
-        **s.options,
+        **_options(s),
     )
     _check_protocol(agent, s.variant)
     result = agent.run(s.case.prompt, history=s.history, language=s.language)
@@ -379,7 +395,7 @@ def _run_task(s: _Setup) -> _Run:
         language_mirror=s.variant.get("mirror"),
         protocol=s.variant.get("protocol"),
         stable_fit=not s.variant.get("minimal"),
-        **s.options,
+        **_options(s),
     )
     _check_protocol(agent, s.variant)
     result = agent.run(s.case.prompt, language=s.language)
@@ -487,6 +503,7 @@ def _run_chat(s: _Setup) -> _Run:
         placement=s.variant["environment"],
         style=s.variant.get("style"),
         mirror=s.variant.get("mirror"),
+        prompt=PERSONA_CHAT if s.variant.get("persona") else CHAT_PROMPT,
     )
     prof = s.profile
     messages, budget = fit_chat(

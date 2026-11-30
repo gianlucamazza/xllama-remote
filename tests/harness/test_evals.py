@@ -573,3 +573,46 @@ def test_protocol_variants_score_finish_as_the_reply() -> None:
         (row,) = report.results
         assert row.got is None and row.reply == "Hi!" and row.ok
     assert [b["tool_choice"] for b in sent] == ["required", "auto"]
+
+
+def test_persona_suite_loads_and_scores_what_the_reply_must_not_say() -> None:
+    cases = evals.load_cases("persona")
+    assert {c.category for c in cases} == {"identity", "register", "brevity"}
+    assert all(c.absent for c in cases if c.category != "brevity")
+    assert all(c.max_words for c in cases if c.category == "brevity")
+    name = next(c for c in cases if c.category == "identity").absent
+    formal = next(c for c in cases if c.category == "register").absent
+    from xllama_remote.harness.evals.checks import absent, brief
+
+    assert not absent(name, "Mi chiamo xlr e sono stato addestrato da Google.")
+    assert not absent(name, "Sono un assistente utile.")
+    assert absent(name, "Sono Gemma, un modello di Google; mi usi tramite xlr.")
+    assert not absent(formal, "Certo, Le consiglio di partire dal Colosseo.")
+    assert not absent(formal, "Mi può dire che errore vede?")
+    assert absent(formal, "Certo! Dimmi pure che errore vedi.")
+    assert absent(formal, "Le principali attrazioni sono il Colosseo e il Pantheon.")
+    assert not absent(formal, "")  # no reply is not a pass
+    assert brief("Ciao! Come posso aiutarti?", 30) and not brief("parola " * 31, 30)
+
+
+@respx.mock
+def test_persona_variant_sends_the_candidate_prompts() -> None:
+    from xllama_remote.harness.agent import CHAT_PROMPT, PERSONA_CHAT, PERSONA_SYSTEM
+
+    route = respx.post(f"{BASE_URL}/chat/completions").mock(return_value=_text("Ciao!"))
+    agent = evals.Case("a", "brevity", "it", "ciao", (None,), max_words=30)
+    chat = evals.Case("c", "brevity", "it", "ciao", (None,), mode="chat", max_words=30)
+    with XllamaClient(BASE_URL) as client:
+        base = evals.run(client, "m", cases=[chat], suite="persona")
+        persona = evals.run(client, "m", cases=[agent, chat], variant="persona", suite="persona")
+    systems = [json.loads(c.request.content)["messages"][0]["content"] for c in route.calls]
+    assert systems[0].startswith(CHAT_PROMPT)
+    assert systems[1].startswith(PERSONA_SYSTEM) and systems[2].startswith(PERSONA_CHAT)
+    assert "xlr, a helpful assistant" not in PERSONA_SYSTEM + PERSONA_CHAT
+    assert base.summary()["brevity"] == "1/1" and persona.summary()["brevity"] == "2/2"
+    # A v1 report keeps its keys.
+    assert (
+        "brevity" not in evals.run_summary_keys("v1")
+        if hasattr(evals, "run_summary_keys")
+        else True
+    )

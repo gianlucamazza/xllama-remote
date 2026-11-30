@@ -38,10 +38,14 @@ TASK_CATEGORIES = ("fix", "change", "inspect")
 # Long conversations (mode "chat"): facts early, then filler past the context
 # window, then a question about a fact: what fitting or compaction keeps.
 RECALL_CATEGORIES = ("recall",)
+# How the model presents itself: what it says it is, how it addresses the
+# user (Italian "tu"), how long a reply to a small request is.
+PERSONA_CATEGORIES = ("identity", "register", "brevity")
 SUITES: dict[str, tuple[str, ...]] = {
     SUITE: CATEGORIES,
     "task": TASK_CATEGORIES,
     "recall": RECALL_CATEGORIES,
+    "persona": PERSONA_CATEGORIES,
 }
 # "{python}" in a verify command: python3 inside the sandbox verify runs in.
 PYTHON = "{python}"
@@ -76,6 +80,10 @@ class Case:
     # recall only: filler turns are added after ``history`` until it is this
     # many times the model's context window, before ``prompt`` is asked.
     pad_ctx: float = 0.0
+    # persona: patterns (Python regex) the reply must not match, and the most
+    # words a reply may have.
+    absent: tuple[str, ...] = ()
+    max_words: int = 0
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Case:
@@ -101,6 +109,8 @@ class Case:
             max_steps=int(raw.get("max_steps", 12)),
             read_any=tuple(raw.get("read_any") or ()),
             pad_ctx=float(raw.get("pad_ctx", 0.0)),
+            absent=tuple(raw.get("absent") or ()),
+            max_words=int(raw.get("max_words", 0)),
         )
 
     def __post_init__(self) -> None:

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from xllama_remote.harness import environment
-from xllama_remote.harness.agent import chat_system
+from xllama_remote.harness.agent import CHAT_PROMPT, chat_system
 from xllama_remote.harness.context import estimate_tokens, fit, plain_messages, reply_reserve
 from xllama_remote.harness.environment import Placement
 from xllama_remote.harness.language import Style
@@ -62,12 +62,18 @@ def chat_turn(
     placement: Placement = environment.DEFAULT_PLACEMENT,
     style: Style | None = None,
     mirror: bool | None = None,
+    prompt: str = CHAT_PROMPT,
 ) -> tuple[list[Message], list[Message]]:
     """A plain-chat request (fresh system message, no tool turns) and the
     messages it adds to the history (the environment block, then ``text``)."""
     prior = [m for m in plain_messages(history) if m["role"] != "system"]
     system = chat_system(
-        language, cwd if placement == "system" else None, placement, style=style, mirror=mirror
+        language,
+        cwd if placement == "system" else None,
+        placement,
+        style=style,
+        mirror=mirror,
+        prompt=prompt,
     )
     added = [environment.message(cwd)] if placement == "user" else []
     added.append({"role": "user", "content": text})

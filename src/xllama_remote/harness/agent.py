@@ -86,6 +86,17 @@ CHAT_PROMPT = (
     "are off here and never invent their output."
 )
 
+# Candidate under measurement (eval variant "persona", suite "persona"): no
+# product name as the model's identity (gemma4-e2b answered "Mi chiamo xlr"
+# and "trained by Google" in one reply), no "helpful assistant" (echoed back
+# as "assistente utile"), short answers, informal address.
+PERSONA = (
+    "You are the AI model behind xlr, the terminal app the user talks to you through. "
+    "Answer briefly and directly, and address the user informally (tu, du, tú)."
+)
+PERSONA_SYSTEM = PERSONA + SYSTEM_PROMPT.removeprefix("You are xlr, a helpful assistant.")
+PERSONA_CHAT = PERSONA + CHAT_PROMPT.removeprefix("You are xlr, a helpful assistant.")
+
 
 def chat_system(
     language: str | None,
@@ -94,9 +105,10 @@ def chat_system(
     *,
     style: Style | None = None,
     mirror: bool | None = None,
+    prompt: str = CHAT_PROMPT,
 ) -> Message:
     """System message for the plain chat path (no tools offered)."""
-    text = CHAT_PROMPT
+    text = prompt
     if placement == "system":
         text += "\n\n" + environment.block(cwd)
     return {"role": "system", "content": text + instruction(language, style, mirror=mirror)}
