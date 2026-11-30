@@ -944,6 +944,7 @@ def _build_repl(
             repl.note(note)  # same look as the startup note
 
     repl.on_language = on_language
+    repl.on_model = st.remember_model
     return repl
 
 

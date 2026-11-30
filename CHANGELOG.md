@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **The model chosen with `/model` is the default at the next start.** A switch in the REPL, the fullscreen chat or the picker is saved in the active profile (`[profiles.<name>] model`), else as a top-level `model` beside `base_url` (now read when no profile is selected), with a note `default model for profile xbox: gemma4-e2b`. `-m` and `XLR_MODEL` stay one-run choices; a URL from `--base-url` or `XLR_BASE_URL` has no profile to save in, so there `/model` changes the session only.
+- **`xlr model use [ID]`** shows or sets the default model from the command line, with the `/model` checks (case-insensitive match, non-chat and missing ids refused with suggestions); `--unset` clears it. `xlr model ls` marks the default.
+
+### Changed
+
+- **A saved default model that is gone no longer stops xlr.** Like a resumed session's model, a default deleted or renamed on the backend falls back to the backend's default with a note. A refused `-m` or `XLR_MODEL` is still an error.
+
 ## [0.3.2] - 2026-11-30
 
 Fixes since v0.3.1, tagged `v0.3.2`; no new features.
