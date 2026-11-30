@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.9.0 (released 2026-11-30)
+
+Pickers in the fullscreen chat fill the screen, scroll from their real height and take the mouse (#143); ARCHITECTURE and the README match xllama's LAN API again (#142).
+
 ## v0.8.1 (released 2026-11-30)
 
 `xlr train status` says why the last job failed and shows the retention gate's readings (xllama #896) (#140).

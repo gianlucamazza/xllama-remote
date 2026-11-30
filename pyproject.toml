@@ -1,6 +1,6 @@
 [project]
 name = "xllama-remote"
-version = "0.8.1"
+version = "0.9.0"
 license = "MIT"
 description = "Thin remote CLI (xlr) for the xllama LAN API on Xbox Series X|S"
 readme = "README.md"
