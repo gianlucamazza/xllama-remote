@@ -964,10 +964,23 @@ def _run_repl(
             run_fullscreen(repl, model_ids)
             return
 
+        from xllama_remote.ui.clipboard import osc52
+        from xllama_remote.ui.history import draft_history
         from xllama_remote.ui.prompt import prompt_session
 
+        def copy(text: str) -> bool:
+            if not sys.stdout.isatty():
+                return False
+            sys.stdout.write(osc52(text))
+            sys.stdout.flush()
+            return True
+
+        repl.clipboard = copy
         repl.input_fn = prompt_session(
-            models=model_ids, color=output.use_color(sys.stdout), toolbar=repl.status_line
+            models=model_ids,
+            color=output.use_color(sys.stdout),
+            toolbar=repl.status_line,
+            history=draft_history(saved=repl.session is not None),
         ).prompt
     repl.run()
 

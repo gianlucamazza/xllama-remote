@@ -21,7 +21,7 @@ from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.filters import Condition, has_focus
 from prompt_toolkit.formatted_text import FormattedText, fragment_list_width
-from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.history import History, InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.layout import (
     ConditionalContainer,
@@ -34,6 +34,7 @@ from prompt_toolkit.layout import (
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.menus import CompletionsMenu
+from prompt_toolkit.layout.processors import BeforeInput
 from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.styles import Style
 from prompt_toolkit.utils import get_cwidth
@@ -42,6 +43,7 @@ from prompt_toolkit.widgets import SearchToolbar
 from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import ApprovalRequest
+from xllama_remote.ui.clipboard import osc52
 from xllama_remote.ui.command_panel import CommandResultPanel
 from xllama_remote.ui.commands import starts_command
 from xllama_remote.ui.dialogs import confirmation_layout, output_viewer_layout
@@ -119,8 +121,14 @@ class ChatHeader:
 
 class FullscreenChat:
     def __init__(
-        self, header: Callable[[], ChatHeader | str], models: Callable[[], Sequence[str]]
+        self,
+        header: Callable[[], ChatHeader | str],
+        models: Callable[[], Sequence[str]],
+        *,
+        history: History | None = None,
+        info: Callable[[], Sequence[str]] = tuple,
     ) -> None:
+        self._info = info  # context and cache, shown in the idle status line
         self._transcript = Transcript()
         self._result = CommandResultPanel()
         self._state_lock = threading.Lock()
@@ -142,11 +150,24 @@ class FullscreenChat:
         self._completer = SlashCompleter(models)
         self._draft = Buffer(
             multiline=True,
-            history=InMemoryHistory(),
+            history=history if history is not None else InMemoryHistory(),
             completer=self._completer,
             complete_while_typing=Condition(lambda: starts_command(self._draft.text)),
             enable_history_search=Condition(lambda: not starts_command(self._draft.text)),
         )
+        # Ctrl+F: find in the conversation (the toolbar below searches drafts).
+        self._finding = False
+        self._find_result = ""
+        self._find = Buffer(multiline=False, on_text_changed=lambda _b: self._find_step(0))
+        finder = Window(
+            BufferControl(
+                buffer=self._find,
+                input_processors=[BeforeInput("Find › ", style="class:prompt")],
+            ),
+            height=1,
+            wrap_lines=False,
+        )
+        self._finder = finder
         search = SearchToolbar()
         editor = BufferControl(
             buffer=self._draft,
@@ -188,6 +209,7 @@ class FullscreenChat:
                             filter=Condition(lambda: get_app().output.get_size().rows >= 12),
                         ),
                         self._result.container,
+                        ConditionalContainer(finder, filter=Condition(lambda: self._finding)),
                         Window(
                             editor,
                             height=lambda: Dimension(
@@ -233,6 +255,7 @@ class FullscreenChat:
                     "error": "bold fg:ansired",
                     "thinking": "italic",
                     "partial": "bold italic",
+                    "find-match": "reverse",
                 }
             ),
         )
@@ -274,7 +297,10 @@ class FullscreenChat:
                     [("class:activity", f"{frame} {_clip(phase, room)}"), ("", f" {timer}")]
                 )
                 return _add_fields(line, width, hints)
-        if self._result.visible:
+        if self._finding:
+            first = self._find_result or "type to find"
+            hints = ["Enter/↑ older", "↓ newer", "Esc closes"]
+        elif self._result.visible:
             first, hints = "Esc closes result", ["Enter sends"]
             if self._result.page.overflows:
                 hints.insert(0, "PgUp/PgDn scroll")
@@ -284,6 +310,7 @@ class FullscreenChat:
             first, hints = "Enter sends", ["/help", "Alt+Enter new line", "PgUp scrolls"]
             if self._outputs:
                 hints.insert(1, "Ctrl+O tool output")
+            hints[:0] = [str(item) for item in self._info()]
         return _add_fields(FormattedText([("", _clip(first, width))]), width, hints)
 
     def _keys(self) -> KeyBindings:
@@ -353,6 +380,53 @@ class FullscreenChat:
                 self._cancel_turn()
             self.stop()
 
+        overflowing = Condition(lambda: self._transcript.overflows)
+        empty_draft = Condition(lambda: not self._draft.text)
+
+        @keys.add("home", filter=editing & empty_draft & overflowing)
+        def oldest(_event: KeyPressEvent) -> None:
+            self._visible_page().top = 0
+
+        @keys.add("c-up", filter=editing)
+        def line_up(_event: KeyPressEvent) -> None:
+            self._visible_page().scroll(-1)
+
+        @keys.add("c-down", filter=editing)
+        def line_down(_event: KeyPressEvent) -> None:
+            self._visible_page().scroll(1)
+
+        @keys.add("c-x", "c-e", filter=editing & Condition(lambda: not self._busy))
+        def external_editor(_event: KeyPressEvent) -> None:
+            # $VISUAL or $EDITOR on the draft; the chat comes back when it exits.
+            self._draft.open_in_editor()
+
+        @keys.add("c-f", filter=editing)
+        def find(event: KeyPressEvent) -> None:
+            self._finding = True
+            self._find_result = ""
+            event.app.layout.focus(self._finder)
+            if self._find.text:
+                self._find_step(0)
+
+        finding = has_focus(self._find)
+
+        @keys.add("enter", filter=finding, eager=True)
+        @keys.add("up", filter=finding)
+        @keys.add("c-f", filter=finding)
+        def find_older(_event: KeyPressEvent) -> None:
+            self._find_step(-1)
+
+        @keys.add("down", filter=finding)
+        def find_newer(_event: KeyPressEvent) -> None:
+            self._find_step(1)
+
+        @keys.add("escape", filter=finding, eager=True)
+        @keys.add("c-c", filter=finding, eager=True)
+        def end_find(event: KeyPressEvent) -> None:
+            self._finding = False
+            self._transcript.end_find()
+            event.app.layout.focus(self._draft)
+
         @keys.add("c-o", filter=editing & Condition(lambda: bool(self._outputs)))
         def show_outputs(_event: KeyPressEvent) -> None:
             self._open_outputs()
@@ -379,6 +453,25 @@ class FullscreenChat:
 
         viewer = output_viewer_layout(outputs, close)
         self._app.layout = viewer
+
+    def _find_step(self, step: int) -> None:
+        position, total = self._transcript.find(self._find.text, step)
+        if not self._find.text:
+            self._find_result = ""
+        elif total:
+            self._find_result = f"{position}/{total}"
+        else:
+            self._find_result = "no match"
+
+    def copy(self, text: str) -> bool:
+        """Ask the terminal to put ``text`` on the clipboard (OSC 52)."""
+
+        def send() -> None:
+            self._app.output.write_raw(osc52(text))
+            self._app.output.flush()
+
+        with self._state_lock:
+            return not self._closed and self._post(send)
 
     def keep_output(self, call: str, text: str) -> None:
         """A tool's whole output, for Ctrl+O."""

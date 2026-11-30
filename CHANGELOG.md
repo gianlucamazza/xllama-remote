@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Fullscreen chat: Ctrl+F finds text in the conversation** (Enter/↑ older match, ↓ newer, Esc back to the editor); **Home**, **Ctrl+↑/↓** scroll to the start and line by line; the idle status line shows **context and cache reuse** (`ctx 1.2k/8k · cache 75%`).
+- **`/copy [N]`** copies the last answer (or the Nth last) to the clipboard through the terminal (OSC 52, also over SSH), in both terminal editors.
+- **Ctrl+X Ctrl+E** edits the draft in `$VISUAL`/`$EDITOR`, in both terminal editors.
+- **Sent drafts are kept across runs** for ↑ and Ctrl+R: the last 1000, in the user state folder, mode 0600; not with `--no-save`.
+
 - **Fullscreen chat: Ctrl+O shows a tool's whole output.** The transcript shows a result's first 4 lines; the viewer shows all of it for the latest call, ←/→ for the others (the last 50 are kept), with the call line as its title.
 - **Fullscreen chat: a resumed session shows its tool activity** (calls and results between the questions and answers, environment blocks hidden), and its outputs are behind Ctrl+O too.
 - **Fullscreen chat: code blocks are highlighted** by their fence's language, in the terminal's ANSI palette; prose keeps only bold, italic and the like, and `NO_COLOR` shows no colour.
