@@ -119,7 +119,9 @@ def test_model_use_checks_saves_shows_and_clears(runner: CliRunner, profile: Pat
     assert "default model for profile xbox: gemma4-e2b" in saved.stdout
     assert load_file(profile)["profiles"]["xbox"]["model"] == "gemma4-e2b"
     listed = runner.invoke(app, ["model", "ls"])
-    assert "gemma4-e2b  [default]" in listed.stdout
+    assert any(
+        line.startswith("gemma4-e2b") and "default" in line for line in listed.stdout.splitlines()
+    )
 
     for refused, why in (("embed-small", "not a chat model"), ("gemma4-e2", "did you mean")):
         bad = runner.invoke(app, ["model", "use", refused])

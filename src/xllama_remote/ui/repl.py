@@ -567,8 +567,8 @@ class Repl:
             if chosen is not None and chosen != self.state.model:
                 self.switch_model(chosen)
             return
-        for row in rows:
-            self._say(model_choice.row_label(row, current=self.state.model))
+        for line in model_choice.row_lines(rows, current=self.state.model):
+            self._say(line)
 
     def _show_history(self, arg: str) -> None:
         try:

@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`/compact` uses the model's sampling** for the summary request, as turns do.
 - **Fullscreen chat: two scroll keys pressed together scroll from where the first left the view.** Scrolling started from the position of the last paint, so Home followed at once by Ctrl+↓ jumped back to the end.
 
+### Changed
+
+- **Model lists keep the status in a column.** The `/model` picker, the `--plain-repl` list and `xlr model ls` show the id, then the status (`chat`, `default`, `loaded`, `not downloaded`, or a non-chat role), then the backend's name. The marks used to follow the name, so a long name pushed `[this chat]` and `[default]` off the right edge of the picker.
+
 ## [0.6.0] - 2026-11-30
 
 Since v0.5.0, tagged `v0.6.0`: context management measured on the console (#129).
