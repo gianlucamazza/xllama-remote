@@ -1,5 +1,17 @@
 # Roadmap
 
+## v0.5.0 (released 2026-11-30)
+
+The fullscreen chat, completed in six measured steps:
+- **robustness** (#122): a log file instead of tracebacks over the screen, UI errors that keep the chat running, state changes recorded in the conversation, warnings with their own label, prompt Esc, queued approvals;
+- **model picker** (#123): `[default]`, ordered rows, names and sizes, richer details;
+- **transcript** (#124): Ctrl+O for whole tool outputs, tool activity on resume, highlighted code;
+- **navigation** (#125): Ctrl+F, line scrolling, context and cache in the status line, `/copy` (OSC 52), Ctrl+X Ctrl+E, persistent drafts;
+- **sessions** (#126): `/sessions` and `/new` inside the chat;
+- **speed** (#127): lazy layout and an incremental streaming preview, measured with `scripts/bench_transcript.py` (resize of 200 exchanges 601 → 29 ms).
+
+The fullscreen footer stays duration-only on purpose: token counts are in `/status`, and context and cache in the idle status line.
+
 ## v0.4.0 (released 2026-11-30)
 
 The model chosen with `/model` or the picker is saved as the default for the next start, and `xlr model use [ID]` shows, sets or clears it from the command line (#119, #120). `-m`, `XLR_MODEL` and the web client stay per-run or per-session. A saved default that is gone falls back to the backend's default with a note.

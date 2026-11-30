@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-30
+
+Since v0.4.0, tagged `v0.5.0`: completing the fullscreen chat (#122–#127).
+
 ### Added
 
 - **`/sessions` and `/new` in the chat.** `/sessions` opens a picker of saved sessions (a list with `--plain-repl`): Enter reopens one in place of this chat, Del twice deletes one (never the open one). `/sessions ID` or an ID prefix opens it directly; `/new` starts a new session with the same tools and folder. Works in this process and through the daemon.
@@ -298,7 +302,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.0...v0.3.1
