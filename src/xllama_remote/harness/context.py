@@ -10,11 +10,26 @@ Ladder, cheapest first:
 1. truncate long tool outputs (head + tail);
 2. replace all but the newest ``keep_tool_results`` tool outputs with a stub;
 3. drop the oldest turn groups, never the system message or the final turn.
+
+By default each request is fitted on its own with the least cut: once the
+history is full, every new tool result shifts which outputs are stubbed and
+every turn drops one more group, so the prompt's prefix changes and a server's
+prompt cache misses (a full prefill, ~20 s per 750 tokens on the console).
+With a :class:`FitState` the cut is stable instead: what has been cut stays
+cut, and when tool outputs must be stubbed they are stubbed down to
+``LOW_WATER`` of the budget (all but the newest), so the next requests fit
+without moving the cut (Anthropic's ``clear_at_least``, opencode's
+``PRUNE_MINIMUM``). Outputs can be read again; conversation turns cannot, so
+those are still dropped only as far as needed. Measured with
+``scripts/bench_context_cache.py`` on gemma4-e2b (n_ctx 2048): 69% of the
+prompt reused from the console's cache instead of 42%, 7.8 s instead of
+20.3 s per request (median).
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from typing import Any
 
 from xllama_remote.harness import environment
@@ -23,6 +38,17 @@ Message = dict[str, Any]
 
 TOOL_OUTPUT_LIMIT = 1500
 ELIDED = "[tool result elided to save context]"
+LOW_WATER = 0.6  # a stable cut leaves the history at this share of its budget
+
+
+@dataclass
+class FitState:
+    """A stable fit's cut so far. It only grows within one history, so the
+    kept part starts the same way on every request; reset it when the history
+    is replaced (``/clear``, ``/compact``)."""
+
+    elided: int = 0  # the oldest tool results replaced by a stub
+    dropped: int = 0  # the oldest droppable turn groups left out
 
 
 def estimate_tokens(messages: list[Message], tools: list[dict[str, Any]] | None = None) -> int:
@@ -42,6 +68,31 @@ def estimate_tokens(messages: list[Message], tools: list[dict[str, Any]] | None 
     if tools:
         chars += len(json.dumps(tools))
     return chars // 3 + 4 * len(messages) + 8
+
+
+def breakdown(messages: list[Message]) -> dict[str, int]:
+    """Estimated tokens of a history by part, for ``/status``: what to cut
+    (or ``/compact``) when the context fills."""
+    parts: dict[str, list[Message]] = {
+        "system": [],
+        "conversation": [],
+        "tool calls": [],
+        "tool outputs": [],
+        "environment": [],
+    }
+    for message in messages:
+        role = message.get("role")
+        if role == "system":
+            parts["system"].append(message)
+        elif environment.is_block(message):
+            parts["environment"].append(message)
+        elif role == "tool":
+            parts["tool outputs"].append(message)
+        elif message.get("tool_calls"):
+            parts["tool calls"].append(message)
+        else:
+            parts["conversation"].append(message)
+    return {name: estimate_tokens(group) - 8 if group else 0 for name, group in parts.items()}
 
 
 def truncate_text(text: str, limit: int = TOOL_OUTPUT_LIMIT) -> str:
@@ -72,14 +123,19 @@ def fit(
     reserve: int,
     tools: list[dict[str, Any]] | None = None,
     keep_tool_results: int = 3,
+    state: FitState | None = None,
 ) -> list[Message]:
-    """Return a copy of ``messages`` that fits ``n_ctx - reserve`` (best effort)."""
+    """Return a copy of ``messages`` that fits ``n_ctx - reserve`` (best effort).
+
+    ``state`` makes the cut stable across requests (module doc)."""
     budget = max(n_ctx - reserve, 64)
     out = [dict(m) for m in messages]
 
     for m in out:
         if m.get("role") == "tool" and isinstance(m.get("content"), str):
             m["content"] = truncate_text(m["content"])
+    if state is not None:
+        return _fit_stable(out, budget, tools, state)
     if estimate_tokens(out, tools) <= budget:
         return out
 
@@ -105,6 +161,57 @@ def fit(
             return candidate
         droppable.pop(0)
     return system + [m for g in protected for m in g]
+
+
+def _split(out: list[Message]) -> tuple[list[Message], list[list[Message]], list[list[Message]]]:
+    """System message, droppable groups, and the protected current exchange."""
+    system = [m for m in out[:1] if m.get("role") == "system"]
+    groups = _groups(out[len(system) :])
+    last_user = max(
+        (i for i, g in enumerate(groups) if g[0].get("role") == "user"), default=len(groups) - 1
+    )
+    if last_user > 0 and environment.is_block(groups[last_user - 1][0]):
+        last_user -= 1  # the current turn's environment block belongs to it
+    return system, groups[:last_user], groups[last_user:]
+
+
+def _fit_stable(
+    out: list[Message],
+    budget: int,
+    tools: list[dict[str, Any]] | None,
+    state: FitState,
+) -> list[Message]:
+    """Apply the cut in ``state``; when the result does not fit, extend it:
+    stubs down to ``LOW_WATER`` of the budget, then whole groups, oldest
+    first, only until it fits. The cut is remembered."""
+    tool_idx = [i for i, m in enumerate(out) if m.get("role") == "tool"]
+    # Results already stubbed stay stubbed. A new cut may stub down to the
+    # newest result: keeping the newest ``keep_tool_results`` would move the
+    # boundary on every new result, which is the cache miss this avoids.
+    stubbable = max(len(tool_idx) - 1, 0)
+    state.elided = min(state.elided, stubbable)
+
+    def assemble() -> list[Message]:
+        stubbed = [dict(m) for m in out]
+        for i in tool_idx[: state.elided]:
+            stubbed[i]["content"] = ELIDED
+        system, droppable, protected = _split(stubbed)
+        state.dropped = min(state.dropped, len(droppable))
+        kept = droppable[state.dropped :] + protected
+        return system + [m for g in kept for m in g]
+
+    fitted = assemble()
+    if estimate_tokens(fitted, tools) <= budget:
+        return fitted
+    target = int(budget * LOW_WATER)
+    while state.elided < stubbable and estimate_tokens(fitted, tools) > target:
+        state.elided += 1
+        fitted = assemble()
+    system, droppable, _protected = _split(out)
+    while state.dropped < len(droppable) and estimate_tokens(fitted, tools) > budget:
+        state.dropped += 1
+        fitted = assemble()
+    return fitted
 
 
 def plain_messages(messages: list[Message]) -> list[Message]:

@@ -25,7 +25,7 @@ from xllama_remote.harness import model_choice
 from xllama_remote.harness.agent import REPLIED, Agent, AgentEvent, AgentResult, TurnLimits
 from xllama_remote.harness.cancel import CancelToken
 from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
-from xllama_remote.harness.context import estimate_tokens, fit, reply_reserve
+from xllama_remote.harness.context import FitState, estimate_tokens, fit, reply_reserve
 from xllama_remote.harness.language import normalize
 from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.models import ModelProfile, reply_budget
@@ -56,6 +56,9 @@ class ConversationState:
     # The model profile's; unset fields are the backend's default.
     sampling: Sampling = field(default_factory=Sampling)
     show_thinking: bool = False
+    # The context cut kept across turns, so the prompt cache keeps its prefix
+    # (harness/context.py); a new one when the history is replaced.
+    fit_state: FitState = field(default_factory=FitState)
 
     @property
     def agent(self) -> bool:
@@ -307,6 +310,7 @@ class SessionRuntime(RuntimeBase[S]):
         try:
             if st.agent:
                 agent = self.agent_factory(st)
+                agent.fit_state = st.fit_state
                 agent.tools = offered_tools(
                     agent.tools, "", max_tools=st.max_tools, history=history
                 )
@@ -340,6 +344,7 @@ class SessionRuntime(RuntimeBase[S]):
         if self.session:
             self.session.rewrite([])
         self.state.history = []
+        self.state.fit_state = FitState()
         self.state.full_noted = False
         self.last_usage = None
         self.context_reported = None
@@ -371,6 +376,7 @@ class SessionRuntime(RuntimeBase[S]):
         if self.session:
             self.session.rewrite(history)
         st.history = history
+        st.fit_state = FitState()
         st.full_noted = False
         self.context_reported = None  # until the next turn is counted
         return Compacted(before, describe(st.history), summary)
@@ -405,6 +411,7 @@ class SessionRuntime(RuntimeBase[S]):
         st = self.state
         self.check_current()
         agent = self.agent_factory(st)
+        agent.fit_state = st.fit_state
         if limits is not None:
             agent.limit(limits)
         agent.cancel = cancel

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The context cut is stable once a history overflows**, so the console's prompt cache keeps its prefix: what was cut stays cut, and tool outputs are stubbed down to 60% of the budget (all but the newest) when more must go; conversation turns are still dropped only as far as needed. Measured with `scripts/bench_context_cache.py` on gemma4-e2b (n_ctx 2048): 69% of the prompt reused instead of 42%, 7.8 s per request instead of 20.3 s (median). The earlier ladder runs as the eval variant `ctx-minimal`.
+
+### Added
+
+- **`/status` shows the history's estimated size by part**: system, conversation, tool calls, tool outputs, environment.
+- **The `recall` eval suite** (`xlr model eval MODEL --suite recall`): a fact said early in a conversation longer than the context window, with the `compact` variant for automatic summaries. On gemma4-e2b automatic summaries kept the fact in 1 of 8 cases (the ladder alone: 0) at 20 times the time, so `/compact` stays a command.
+- **`scripts/bench_context_cache.py`**: prompt-cache reuse and time per request of the context cut on a run that overflows.
+
 ## [0.5.0] - 2026-11-30
 
 Since v0.4.0, tagged `v0.5.0`: completing the fullscreen chat (#122–#127).

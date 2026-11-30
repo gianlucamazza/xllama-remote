@@ -82,7 +82,11 @@ def transcript(messages: list[Message]) -> str:
 
 
 def request(
-    older: list[Message], *, n_ctx: int, max_tokens: int, language: str | None
+    older: list[Message],
+    *,
+    n_ctx: int,
+    max_tokens: int,
+    language: str | None,
 ) -> list[Message]:
     """The summarisation request, cut from the oldest side to fit ``n_ctx``."""
     system = {"role": "system", "content": "You summarize conversations." + instruction(language)}

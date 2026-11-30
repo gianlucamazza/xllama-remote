@@ -210,7 +210,8 @@ def pull(
 VARIANT_HELP = (
     "Harness variant: base, extra-tools, web, lang, lang-full, mirror, "
     "env-user, env-history, env-system, env-off, protocol-auto, protocol-required, "
-    "protocol-after-call, protocol-after-call-env-off."
+    "protocol-after-call, protocol-after-call-env-off, ctx-minimal, "
+    "compact."
 )
 
 
@@ -231,7 +232,8 @@ def eval_cmd(
         typer.Option(
             "--suite",
             help="v1: the first tool call (default); task: multi-step tasks on a fixture"
-            " project, scored on the outcome.",
+            " project, scored on the outcome; recall: a fact from early in a conversation"
+            " longer than the context window.",
         ),
     ] = "v1",
     only: Annotated[
