@@ -18,6 +18,7 @@ def session_picker_layout(
     *,
     current: str | None = None,
     delete: Callable[[SessionInfo], str | None] | None = None,
+    fill: bool = False,
 ) -> Layout:
     """Newest first; this chat's session marked and chosen first. With
     ``delete``, Del twice deletes a session (never the open one)."""
@@ -42,6 +43,7 @@ def session_picker_layout(
         label=label,
         details=details,
         search=lambda item: f"{item.title} {item.id}",
+        fill=fill,
         header="Filter by title or ID · ↑↓ select · Enter opens · Esc cancels",
         title="Sessions",
         initial=next((item for item in recent if item.id == current), None),

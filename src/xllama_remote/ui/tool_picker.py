@@ -53,6 +53,7 @@ def tools_layout(
         details=details,
         header="Enter select · Esc keep",
         finish=finish,
+        fill=True,
     )
 
 
@@ -71,4 +72,5 @@ def trust_layout(cwd: Path, profile: str, finish: Callable[[str | None], None]) 
         details=lambda _: f"{profile} tools in {cwd}",
         header="Enter select · Esc decline",
         finish=finish,
+        fill=True,
     )

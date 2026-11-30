@@ -676,7 +676,7 @@ class FullscreenChat:
         details = ModelDetails(profile_for, self._redraw)
 
         def picker(close: Callable[[str | None], None]) -> Layout:
-            return model_picker_layout(rows, current, details.summary, close)
+            return model_picker_layout(rows, current, details.summary, close, fill=True)
 
         return self._modal(picker, None, details.jobs)
 
@@ -694,6 +694,7 @@ class FullscreenChat:
                 lambda item: close(item.id if item is not None else None),
                 current=current,
                 delete=delete,
+                fill=True,
             )
 
         return self._modal(picker, None)
