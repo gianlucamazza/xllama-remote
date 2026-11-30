@@ -7,10 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-11-30
+
+Fixes since v0.3.1, tagged `v0.3.2`; no new features.
+
 ### Fixed
 
 - **An empty answer is reported.** When a reply has neither text nor a tool call and was not cut off at `max_tokens`, the agent warns `no answer: the model returned an empty reply (finish_reason …, N completion tokens)` instead of ending the turn in silence. The fullscreen chat had shown an empty "Assistant" block after a tool result on gemma4-e2b. The REPL, the web client and `xlr run` all show the same warning.
 - **`list_dir` in a home workspace reports dotfiles as hidden.** `/home/me` listed `61 protected entries withheld`: every dotfile there is off-limits, and each was counted as protected. Without `all=true` they are now `55 hidden entries not shown (all=true to include)`, and only secret stores (`.ssh`, `.gnupg`…) are counted as protected, as in any other folder. With `all=true` nothing changes: no off-limits name is shown.
+
+### Changed
+
+- **Dependencies:** `uv.lock` moves to httpx 0.29.0 and typer 0.29.3 (#110).
 
 ## [0.3.1] - 2026-11-29
 
@@ -253,7 +261,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/gianlucamazza/xllama-remote/releases/tag/v0.2.0
