@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`xlr train status` says why the last job failed.** When the state is `fail`, the server's `result.error` is printed; a model refused by the retention gate (xllama #896) reads `error: retention: …`. When the gate ran, its readings are shown too: `retention loss (nats/token): base … · trained …` (both 0, not shown, when it did not run). `--json` is unchanged.
+
 ## [0.8.0] - 2026-11-30
 
 Since v0.7.0, tagged `v0.8.0`: faster long chats on a small context (#138).
