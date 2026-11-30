@@ -37,9 +37,12 @@ def retrieval_query(text: str, history: list[Message] | None = None) -> str:
     a follow-up such as "riprova" or "now for Milan" names no task of its own."""
     for message in reversed(history or []):
         content = message.get("content")
-        if message.get("role") == "user" and isinstance(content, str):
-            if not environment.is_block(message):
-                return f"{content}\n{text}"
+        if (
+            message.get("role") == "user"
+            and isinstance(content, str)
+            and not environment.is_block(message)
+        ):
+            return f"{content}\n{text}"
     return text
 
 

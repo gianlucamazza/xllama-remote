@@ -7,8 +7,6 @@ import base64
 import io
 import stat
 import threading
-import time
-from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -17,6 +15,7 @@ from prompt_toolkit.history import FileHistory, InMemoryHistory
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from tests.conftest import BASE_URL
+from tests.support.wait import until
 
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.ui import history as history_mod
@@ -25,17 +24,6 @@ from xllama_remote.ui.fullscreen import FullscreenChat
 from xllama_remote.ui.fullscreen_session import chat_info
 from xllama_remote.ui.repl import Repl, ReplState
 from xllama_remote.ui.transcript import Transcript
-
-
-def _until(condition: Callable[[], object], timeout: float = 10.0) -> bool:
-    """Wait for ``condition`` instead of a fixed sleep: keys reach the app
-    when its loop runs, which a loaded test machine delays."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if condition():
-            return True
-        time.sleep(0.01)
-    return False
 
 
 def _status(chat: FullscreenChat, width: int = 160) -> str:
@@ -73,16 +61,16 @@ def test_ctrl_f_finds_in_the_chat_and_esc_returns_to_the_draft() -> None:
         chat._transcript.write("".join(f"row {i}\n" for i in range(80, 160)))
 
         def drive() -> None:
-            _until(lambda: chat._app.is_running)
+            until(lambda: chat._app.is_running)
             inp.send_text("\x06")  # Ctrl+F
-            _until(lambda: chat._finding)
+            until(lambda: chat._finding)
             inp.send_text("special")
-            _until(lambda: chat._find_result == "1/1")
+            until(lambda: chat._find_result == "1/1")
             seen["result"] = chat._find_result
             seen["status"] = _status(chat)
             seen["top"] = chat._transcript.top
             inp.send_text("\x1b")
-            _until(lambda: not chat._finding)
+            until(lambda: not chat._finding)
             seen["finding"] = chat._finding
             inp.send_text("typed\r")
 
@@ -109,12 +97,12 @@ def test_home_and_ctrl_arrows_scroll_and_idle_status_shows_context() -> None:
 
         def drive() -> None:
             # Home needs the transcript laid out once (it overflows only then).
-            _until(lambda: chat._app.is_running and chat._transcript.overflows)
+            until(lambda: chat._app.is_running and chat._transcript.overflows)
             inp.send_text("\x1b[H")  # Home
-            _until(lambda: chat._transcript.top == 0)
+            until(lambda: chat._transcript.top == 0)
             positions.append(chat._transcript.top)
             inp.send_text("\x1b[1;5B")  # Ctrl+Down
-            _until(lambda: chat._transcript.top == 1)
+            until(lambda: chat._transcript.top == 1)
             positions.append(chat._transcript.top)
             inp.send_text("\x04")
 
@@ -150,16 +138,16 @@ def test_copy_sends_the_chosen_answer_through_the_terminal() -> None:
     repl.process_line("/copy 3")
     repl.process_line("/copy x")
     assert copied == ["second", "first"]
-    out, err = repl.out.getvalue(), repl.err.getvalue()  # type: ignore[attr-defined]
+    out, err = repl.out.getvalue(), repl.err.getvalue()
     assert "copied the last answer (6 characters)" in out
     assert "answer 2 from the end" in out and "Only 2 answers." in out
     assert "usage: /copy [N]" in err
     nothing = _repl([], copied)
     nothing.process_line("/copy")
-    assert "No answer to copy." in nothing.out.getvalue()  # type: ignore[attr-defined]
+    assert "No answer to copy." in nothing.out.getvalue()
     no_terminal = _repl(["a"], None)
     no_terminal.process_line("/copy")
-    assert "no terminal to copy through" in no_terminal.err.getvalue()  # type: ignore[attr-defined]
+    assert "no terminal to copy through" in no_terminal.err.getvalue()
     payload = osc52("ciao ✓")
     assert payload.startswith("\x1b]52;c;") and payload.endswith("\x07")
     assert base64.b64decode(payload[7:-1]).decode() == "ciao ✓"

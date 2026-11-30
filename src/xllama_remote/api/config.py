@@ -46,7 +46,7 @@ import math
 import os
 import tomllib
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -159,10 +159,8 @@ def _timeout(raw: object) -> float:
         return DEFAULT_TIMEOUT_S
     value = float("nan")
     if isinstance(raw, (int, float, str)) and not isinstance(raw, bool):
-        try:
+        with suppress(ValueError):
             value = float(raw)
-        except ValueError:
-            pass
     if not (math.isfinite(value) and value > 0):
         raise ConfigError(
             f"timeout_s / {ENV_TIMEOUT} must be a number of seconds > 0, not {raw!r}."

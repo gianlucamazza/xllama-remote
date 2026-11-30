@@ -16,7 +16,7 @@ import httpx
 import pytest
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
-from starlette.testclient import TestClient  # noqa: E402
+from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.conftest import cli_output
@@ -105,7 +105,7 @@ def test_the_host_check_comes_before_the_token() -> None:
     "host", ["0.0.0.0", "192.168.1.5", "::", "example.com", "127.0.0.2", "::ffff:127.0.0.1"]
 )
 def test_only_loopback_binds(host: str) -> None:
-    with pytest.raises(ConfigError, match="loopback|IP address|IPv4 address"):
+    with pytest.raises(ConfigError, match=r"loopback|IP address|IPv4 address"):
         loopback_address(host)
 
 
@@ -208,7 +208,7 @@ def _call(
     async def send(message: dict[str, object]) -> None:
         sent.append(message)
 
-    asyncio.run(asgi(scope, receive, send))  # type: ignore[operator]
+    asyncio.run(asgi(scope, receive, send))
     return sent
 
 
@@ -364,3 +364,13 @@ def test_a_real_daemon_serves_and_cleans_up_on_every_stop_signal(tmp_path: Path,
             proc.kill()
             proc.wait()
     assert not state_file.exists()
+
+
+def test_a_long_token_path_is_printed_on_one_line(
+    runner: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deep = tmp_path.joinpath(*["a-rather-long-folder-name"] * 5) / "daemon-token"
+    deep.parent.mkdir(parents=True)
+    monkeypatch.setattr("xllama_remote.daemon.auth.default_path", lambda: deep)
+    shown = runner.invoke(app, ["daemon", "token"])
+    assert shown.exit_code == 0 and shown.stdout == f"{deep}\n"

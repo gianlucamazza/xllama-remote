@@ -7,7 +7,6 @@ from __future__ import annotations
 import io
 import logging
 import threading
-import time
 
 import pytest
 from prompt_toolkit.application import create_app_session
@@ -15,7 +14,8 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent, merge_key_bindings
 from prompt_toolkit.output import DummyOutput
 from tests.conftest import BASE_URL
-from tests.ui.test_fullscreen_repl import Screen
+from tests.support.screen import Screen
+from tests.support.wait import until
 
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.wire import ModelInfo
@@ -111,7 +111,8 @@ def test_a_bug_in_a_key_handler_is_shown_and_the_chat_stays(
             chat.stop()
 
         def later() -> None:
-            time.sleep(0.3)
+            # Once the broken key's error is in the transcript, the chat is still up.
+            until(lambda: "KeyError" in _text(chat._transcript))
             inp.send_text("still here\r")
 
         threading.Thread(target=later, daemon=True).start()

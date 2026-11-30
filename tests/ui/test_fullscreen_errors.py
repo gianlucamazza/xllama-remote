@@ -68,7 +68,7 @@ def test_a_bug_in_a_turn_is_named_and_logged(
     monkeypatch.setattr(fullscreen_session, "chat_info", lambda _repl: ())
     monkeypatch.setattr(fullscreen_session.output, "diagnostics_to", lambda _err: nullcontext())
     with caplog.at_level(logging.ERROR, logger="xllama_remote.ui.fullscreen_session"):
-        fullscreen_session.run_fullscreen(FakeRepl(), lambda: [])  # type: ignore[arg-type]
+        fullscreen_session.run_fullscreen(FakeRepl(), lambda: [])
     [(role, text)] = screens[0].lines
     assert role == "error" and text.startswith("KeyError: 'model' · details in ")
     assert text.rstrip().endswith("xlr.log")

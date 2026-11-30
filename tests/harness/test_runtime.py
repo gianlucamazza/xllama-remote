@@ -145,7 +145,7 @@ def test_without_an_approver_a_write_is_denied(tmp_path: Path) -> None:
     rt, _ = _runtime(tmp_path, tools="edit")
     result = rt.agent_turn("write a.txt")
     assert not (tmp_path / "work" / "a.txt").exists()
-    tool = [m for m in result.messages if m["role"] == "tool"][0]
+    tool = next(m for m in result.messages if m["role"] == "tool")
     assert "no interactive terminal" in tool["content"]
 
 
@@ -215,7 +215,7 @@ def test_a_failed_summary_is_not_compacted(tmp_path: Path) -> None:
 
 
 def test_no_save_reads_the_session_but_never_writes_it(tmp_path: Path) -> None:
-    rt, store = _runtime(tmp_path, save=False)
+    rt, _store = _runtime(tmp_path, save=False)
     assert rt.session is None
     rt.clear()  # in memory only
 

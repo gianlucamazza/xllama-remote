@@ -14,14 +14,13 @@ from typer.testing import CliRunner
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
 
-from tests.conftest import BASE_URL, cli_output  # noqa: E402
-from tests.daemon.test_approvals import _propose  # noqa: E402
-from tests.daemon.test_sessions import Console, _reply, _setup  # noqa: E402
-from xllama_remote.cli import app  # noqa: E402
-from xllama_remote.daemon import state as daemon_state  # noqa: E402
-from xllama_remote.daemon.client import DaemonClient  # noqa: E402
-from xllama_remote.daemon.service import Service  # noqa: E402
-from xllama_remote.harness.sessions import SessionStore  # noqa: E402
+from tests.conftest import BASE_URL, cli_output
+from tests.support.daemon import Console, _propose, _reply, _setup
+from xllama_remote.cli import app
+from xllama_remote.daemon import state as daemon_state
+from xllama_remote.daemon.client import DaemonClient
+from xllama_remote.daemon.service import Service
+from xllama_remote.harness.sessions import SessionStore
 
 ORIGIN = "http://xbox.invalid:11434"
 
@@ -102,7 +101,7 @@ def test_an_attached_agent_turn_asks_here_and_runs_there(
 def test_slash_commands_go_to_the_daemon(
     tmp_path: Path, runner: CliRunner, console_api: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    service, store = _attach(tmp_path, Console(lambda _r: _reply("ok")), monkeypatch)
+    _service, store = _attach(tmp_path, Console(lambda _r: _reply("ok")), monkeypatch)
     sent: list[dict[str, Any]] = []
     real_update = DaemonClient.update
 
@@ -192,7 +191,7 @@ def test_without_a_terminal_an_attached_run_declines_with_that_reason(
     _attach(tmp_path, Console(lambda _r: next(replies)), monkeypatch)
     result = runner.invoke(app, ["run", "-t", "edit", "--cwd", str(work), "-o", "json", "w"])
     assert result.exit_code == 0, cli_output(result)
-    tool = [m for m in json.loads(result.stdout)["messages"] if m["role"] == "tool"][0]
+    tool = next(m for m in json.loads(result.stdout)["messages"] if m["role"] == "tool")
     assert "no interactive terminal" in tool["content"] and not (work / "x.txt").exists()
 
 

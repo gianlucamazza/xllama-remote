@@ -12,7 +12,7 @@ from xllama_remote.harness.permissions import Permissions, reaches_outside
 from xllama_remote.harness.tools import ToolContext, get_tools
 
 
-def _tool(name: str):  # type: ignore[no-untyped-def]
+def _tool(name: str):
     return next(t for t in get_tools("read") if t.name == name)
 
 

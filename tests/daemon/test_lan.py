@@ -16,21 +16,21 @@ import pytest
 from typer.testing import CliRunner
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
-from starlette.testclient import TestClient  # noqa: E402
+from starlette.testclient import TestClient
 
-from tests.conftest import cli_output  # noqa: E402
-from xllama_remote.api.errors import ConfigError  # noqa: E402
-from xllama_remote.cli import app  # noqa: E402
-from xllama_remote.daemon import app as app_mod  # noqa: E402
-from xllama_remote.daemon import auth  # noqa: E402
-from xllama_remote.daemon.server import (  # noqa: E402
+from tests.conftest import cli_output
+from xllama_remote.api.errors import ConfigError
+from xllama_remote.cli import app
+from xllama_remote.daemon import app as app_mod
+from xllama_remote.daemon import auth
+from xllama_remote.daemon.server import (
     Bind,
     allowed_hosts,
     bind_address,
     host_names,
     serve,
 )
-from xllama_remote.daemon.state import DaemonState  # noqa: E402
+from xllama_remote.daemon.state import DaemonState
 
 PORT = 8434
 TOKEN = "t" * 43
@@ -144,8 +144,10 @@ def test_a_real_wildcard_bind_with_allowed_hosts(tmp_path: Path) -> None:
         "XLR_BASE_URL": "http://xbox.invalid:11434/v1",
     }
     proc = subprocess.Popen(
-        [sys.executable, "-m", "xllama_remote", "daemon", "start"]
-        + ["--host", "0.0.0.0", "--allow-lan", "--port", "0"],
+        [
+            *(sys.executable, "-m", "xllama_remote", "daemon", "start"),
+            *("--host", "0.0.0.0", "--allow-lan", "--port", "0"),
+        ],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,

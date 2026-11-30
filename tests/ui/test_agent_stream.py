@@ -8,8 +8,8 @@ from typing import Literal
 
 import httpx
 import pytest
-from tests.api.test_client_contract import CHAT_URL, _chunk, _sse
 from tests.conftest import BASE_URL
+from tests.support.sse import CHAT_URL, _chunk, _sse
 
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness.agent import Agent

@@ -130,9 +130,10 @@ def register(app: typer.Typer) -> None:
 
 
 def _format(raw: str) -> OutputFormat:
-    if raw not in ("text", "json", "stream-json"):
-        fail(XlrError("--output-format must be text, json or stream-json."))
-    return raw  # type: ignore[return-value]
+    for fmt in render.FORMATS:
+        if raw == fmt:
+            return fmt
+    fail(XlrError(f"--output-format must be {', '.join(render.FORMATS)}."))
 
 
 def run(

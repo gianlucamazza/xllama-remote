@@ -20,10 +20,10 @@ uv run xlr --help
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy                # src and tests/fakes (pyproject)
-uv run pytest
+uv run pytest -n auto      # in parallel; plain `uv run pytest` works too
 ```
 
-CI runs them on Ubuntu with `uv sync --frozen --group dev --all-extras`: ruff and mypy on Python 3.12, pytest on 3.11, 3.12 and 3.13.
+CI runs them on Ubuntu with `uv sync --frozen --group dev --all-extras`: ruff and mypy on Python 3.12, pytest on 3.11, 3.12 and 3.13 (in parallel, with coverage), plus `node --check` on the web client and `uv build`. Each test has a 120 s timeout. Shared fakes and helpers go in `tests/support/` (or `tests/fakes/`, type-checked); a test module never imports another. Wait on a condition (`tests/support/wait.until`) or move a clock (`tests/support/clock.Clock`), not a fixed `sleep`. No `type: ignore` or `noqa`: fix the type or the code.
 
 The tests that need bubblewrap (the `run_shell` sandbox, the eval's confined `verify`) or node (the web client under a fake DOM) are skipped on a machine without them. CI installs both and sets `XLR_REQUIRE_SANDBOX=1` and `XLR_REQUIRE_NODE=1`, which turn those skips into failures; set them yourself to check that your machine really runs them. Mark a new test of this kind with `needs(...)` from `tests/conftest.py`.
 

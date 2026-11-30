@@ -302,7 +302,7 @@ def test_repl_chat_and_slash_commands() -> None:
             client,
             state,
             session=None,
-            agent_factory=lambda s: None,  # type: ignore[arg-type,return-value]
+            agent_factory=lambda s: None,
             input_fn=lambda _p: next(lines),
             out=out,
             err=err,
@@ -322,7 +322,7 @@ def test_read_prompt_does_not_touch_stdin_when_words_given(monkeypatch: pytest.M
     from xllama_remote.cli.state import read_prompt
 
     class Exploding(io.StringIO):
-        def read(self, *a: object) -> str:  # type: ignore[override]
+        def read(self, *a: object) -> str:
             raise AssertionError("stdin must not be read")
 
     monkeypatch.setattr("sys.stdin", Exploding())
@@ -675,7 +675,7 @@ def test_a_resumed_sessions_missing_model_falls_back_with_a_note(
     st._models = [ModelInfo("lfm25-350m", active=True)]
     monkeypatch.setattr(State, "backend", lambda self, client: "xllama")
     monkeypatch.delenv("XLR_MODEL", raising=False)
-    chosen = st.pick_model(None, None, session_model="gone-model")  # type: ignore[arg-type]
+    chosen = st.pick_model(None, None, session_model="gone-model")
     assert chosen == "lfm25-350m"
     assert "gone-model is not on this console" in capsys.readouterr().err
 
@@ -962,7 +962,7 @@ def test_plain_run_saves_the_answer_without_reasoning_and_a_cut_stream_saves_not
 ) -> None:
     """`xlr run -t none` takes the REPL's path: the reasoning is not part of
     the saved answer, and a stream that ends early saves nothing."""
-    from tests.api.test_client_contract import _chunk, _sse
+    from tests.support.sse import _chunk, _sse
     from xllama_remote.harness.sessions import SessionStore
 
     answer = _completion("<think>hmm</think>Paris")
@@ -978,4 +978,4 @@ def test_plain_run_saves_the_answer_without_reasoning_and_a_cut_stream_saves_not
     respx.post(CHAT_URL).mock(return_value=_sse(_chunk({"content": "half an"})))
     cut = runner.invoke(app, ["run", "-t", "none", "-c", "--stream", "and Spain?"])
     assert cut.exit_code != 0
-    assert len(SessionStore().latest().messages) == len(session.messages)  # type: ignore[union-attr]
+    assert len(SessionStore().latest().messages) == len(session.messages)

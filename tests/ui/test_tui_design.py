@@ -18,10 +18,10 @@ class _Tty(io.StringIO):
 def _repl(lines: list[str], err: io.StringIO, out: io.StringIO | None = None) -> Repl:
     replies = iter(lines)
     return Repl(
-        None,  # type: ignore[arg-type]
+        None,
         ReplState(model="lfm25-8b-a1b", tools="none"),
         session=None,
-        agent_factory=lambda s: None,  # type: ignore[arg-type,return-value]
+        agent_factory=lambda s: None,
         input_fn=lambda _p: next(replies),
         out=out or io.StringIO(),
         err=err,
@@ -86,7 +86,7 @@ def test_alias_completes_arguments_like_its_command() -> None:
     assert found == ["lfm25-350m", "llama32-3b"]
 
 
-def test_no_colour_terminal_gets_a_plain_transient_mark(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_no_colour_terminal_gets_a_plain_transient_mark(monkeypatch) -> None:
     monkeypatch.setenv("NO_COLOR", "1")
     err = _Tty()
     stream = render.ReplStream(io.StringIO(), err, None, show_thinking=False)
@@ -99,7 +99,7 @@ def test_no_colour_terminal_gets_a_plain_transient_mark(monkeypatch) -> None:  #
 def test_approval_shows_the_command_exactly_and_no_target_for_cwd(
     tmp_path,
     monkeypatch,
-    capsys,  # type: ignore[no-untyped-def]
+    capsys,
 ) -> None:
     import typer
 
@@ -120,7 +120,7 @@ def test_approval_shows_the_command_exactly_and_no_target_for_cwd(
 def test_trust_prompt_survives_brackets_in_the_folder_name(
     tmp_path,
     monkeypatch,
-    capsys,  # type: ignore[no-untyped-def]
+    capsys,
 ) -> None:
     import typer
 

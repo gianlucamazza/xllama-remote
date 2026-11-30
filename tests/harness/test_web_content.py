@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import httpx
@@ -96,7 +97,7 @@ def test_searxng_and_brave(monkeypatch: pytest.MonkeyPatch) -> None:
     assert found == [search.Result("Python 3.13", "https://python.org/", "New")]
     assert respx.calls.last.request.url.params["format"] == "json"
     respx.get("http://searx.off/search").mock(return_value=httpx.Response(403))
-    with pytest.raises(ToolError, match="search.formats"):
+    with pytest.raises(ToolError, match=re.escape("search.formats")):
         search.Searxng("http://searx.off").search("x")
 
     brave = search.Brave("XLR_TEST_BRAVE")

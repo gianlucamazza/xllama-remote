@@ -85,11 +85,10 @@ def repl_approver(cwd: Path | None = None) -> Callable[[ApprovalRequest], bool] 
 def sandbox_mode() -> SandboxMode:
     """``[agent] sandbox`` from the config file (default ``auto``)."""
     raw = cfgmod.section("agent").get("sandbox", "auto")
-    if raw not in sandbox.MODES:
-        raise ConfigError(
-            f"[agent] sandbox must be one of {', '.join(sandbox.MODES)}, not {raw!r}."
-        )
-    return raw  # type: ignore[no-any-return]
+    for mode in sandbox.MODES:
+        if raw == mode:
+            return mode
+    raise ConfigError(f"[agent] sandbox must be one of {', '.join(sandbox.MODES)}, not {raw!r}.")
 
 
 def mcp_servers() -> list[mcp_mod.ServerSpec]:

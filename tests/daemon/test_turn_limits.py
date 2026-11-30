@@ -10,14 +10,13 @@ import pytest
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
 
-from tests.conftest import BASE_URL  # noqa: E402
-from tests.daemon.test_approvals import _propose  # noqa: E402
-from tests.daemon.test_sessions import Console, _events, _reply, _setup, _wait_idle  # noqa: E402
-from xllama_remote.api.client import XllamaClient  # noqa: E402
-from xllama_remote.harness import models  # noqa: E402
-from xllama_remote.harness.agent import Agent, TurnLimits  # noqa: E402
-from xllama_remote.harness.permissions import Permissions  # noqa: E402
-from xllama_remote.harness.tools import get_tools  # noqa: E402
+from tests.conftest import BASE_URL
+from tests.support.daemon import Console, _events, _propose, _reply, _setup, _wait_idle
+from xllama_remote.api.client import XllamaClient
+from xllama_remote.harness import models
+from xllama_remote.harness.agent import Agent, TurnLimits
+from xllama_remote.harness.permissions import Permissions
+from xllama_remote.harness.tools import get_tools
 
 
 def _tool_session(http: Any, tmp_path: Path) -> str:

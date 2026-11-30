@@ -13,10 +13,10 @@ import pytest
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
 
-from xllama_remote.daemon import service as service_mod  # noqa: E402
-from xllama_remote.daemon.service import OpenSession, Service  # noqa: E402
-from xllama_remote.daemon.turnlog import TurnLog  # noqa: E402
-from xllama_remote.harness.sessions import SessionStore  # noqa: E402
+from xllama_remote.daemon import service as service_mod
+from xllama_remote.daemon.service import OpenSession, Service
+from xllama_remote.daemon.turnlog import TurnLog
+from xllama_remote.harness.sessions import SessionStore
 
 
 def _service(tmp_path: Path) -> Service:
@@ -27,7 +27,7 @@ def _service(tmp_path: Path) -> Service:
 
 
 def _open(service: Service, sid: str, **kw: Any) -> OpenSession:
-    current = OpenSession(sid, runtime=None, close=lambda: None, **kw)  # type: ignore[arg-type]
+    current = OpenSession(sid, runtime=None, close=lambda: None, **kw)
     service.sessions[sid] = current
     return current
 

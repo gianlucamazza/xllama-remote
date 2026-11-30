@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import re
+
 import httpx
 import pytest
 
@@ -11,12 +13,12 @@ from xllama_remote.harness.web.fetch import Fetcher, FetchError, is_public
 PUBLIC = "93.184.215.14"
 
 
-def _fetcher(handler, addresses: dict[str, list[str]] | None = None, **kw: object) -> Fetcher:  # type: ignore[no-untyped-def]
+def _fetcher(handler, addresses: dict[str, list[str]] | None = None, **kw: object) -> Fetcher:
     table = {"example.com": [PUBLIC], "docs.example.com": [PUBLIC], **(addresses or {})}
     return Fetcher(
         resolve=lambda host, _port: table.get(host, ["10.0.0.9"]),
         transport=httpx.MockTransport(handler),
-        **kw,  # type: ignore[arg-type]
+        **kw,
     )
 
 
@@ -85,7 +87,7 @@ def test_local_and_odd_urls_are_refused(url: str) -> None:
 
 def test_a_name_with_any_private_answer_is_refused() -> None:
     fetcher = _fetcher(lambda r: _html(), {"mixed.example": [PUBLIC, "10.0.0.1"]})
-    with pytest.raises(FetchError, match="10.0.0.1"):
+    with pytest.raises(FetchError, match=re.escape("10.0.0.1")):
         fetcher.get("https://mixed.example/", robots=False)
 
 
@@ -135,7 +137,7 @@ def test_robots_is_honoured_only_when_asked() -> None:
         return _html()
 
     fetcher = _fetcher(handler)
-    with pytest.raises(FetchError, match="robots.txt"):
+    with pytest.raises(FetchError, match=re.escape("robots.txt")):
         fetcher.get("https://example.com/private/x", robots=True)
     assert fetcher.get("https://example.com/public", robots=True)
     assert fetcher.get("https://example.com/private/x", robots=False)  # the user typed it
@@ -146,7 +148,7 @@ def test_unreachable_robots_means_disallowed() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503) if request.url.path == "/robots.txt" else _html()
 
-    with pytest.raises(FetchError, match="robots.txt"):
+    with pytest.raises(FetchError, match=re.escape("robots.txt")):
         _fetcher(handler).get("https://example.com/", robots=True)
 
 

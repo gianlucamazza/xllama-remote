@@ -64,7 +64,7 @@ def test_a_timeout_kills_what_the_command_put_in_the_background(
     tool, ctx = _shell(tmp_path)
     started = time.monotonic()
     with pytest.raises(ToolError, match="timed out after 1s"):
-        tool.run({"command": "sleep 300 & echo $! > bg.pid; wait"}, ctx)  # type: ignore[attr-defined]
+        tool.run({"command": "sleep 300 & echo $! > bg.pid; wait"}, ctx)
     assert time.monotonic() - started < 1 + procs.REAP_S
     assert _gone(_pid(tmp_path / "bg.pid"))
 
@@ -74,7 +74,7 @@ def test_a_command_that_leaves_a_background_job_returns_and_the_job_ends(
 ) -> None:
     tool, ctx = _shell(tmp_path)
     started = time.monotonic()
-    out = tool.run({"command": "sleep 300 & echo $! > bg.pid; echo started"}, ctx)  # type: ignore[attr-defined]
+    out = tool.run({"command": "sleep 300 & echo $! > bg.pid; echo started"}, ctx)
     assert out == "exit 0\nstarted"
     assert time.monotonic() - started < 1 + procs.REAP_S
     assert _gone(_pid(tmp_path / "bg.pid"))
@@ -86,7 +86,7 @@ def test_a_cancel_stops_a_long_command(tmp_path: Path) -> None:
     threading.Timer(0.3, cancel.cancel).start()
     started = time.monotonic()
     with pytest.raises(TurnCancelled):
-        tool.run({"command": "echo $$ > sh.pid; sleep 30"}, ctx)  # type: ignore[attr-defined]
+        tool.run({"command": "echo $$ > sh.pid; sleep 30"}, ctx)
     assert time.monotonic() - started < 2
     assert _gone(_pid(tmp_path / "sh.pid"))
 

@@ -19,7 +19,7 @@ def test_picker_survives_a_second_cancel_key(monkeypatch: pytest.MonkeyPatch) ->
     calls_after_done: list[bool] = []
     original = Application.exit
 
-    def spy(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+    def spy(self, *args, **kwargs):
         calls_after_done.append(self.is_done)
         return original(self, *args, **kwargs)
 

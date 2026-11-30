@@ -12,15 +12,19 @@ import pytest
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
 
-from tests.daemon.test_approvals import (  # noqa: E402
+from tests.support.daemon import (
+    Console,
     Reader,
+    _events,
     _propose,
+    _reply,
     _session,
+    _setup,
+    _wait_idle,
     _wait_pending,
 )
-from tests.daemon.test_sessions import Console, _events, _reply, _setup, _wait_idle  # noqa: E402
-from xllama_remote.daemon.gate import ConsoleGate  # noqa: E402
-from xllama_remote.harness.cancel import CancelToken, TurnCancelled  # noqa: E402
+from xllama_remote.daemon.gate import ConsoleGate
+from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 
 
 def test_the_gate_serves_waiting_turns_in_arrival_order() -> None:
@@ -70,9 +74,8 @@ def test_a_cancelled_turn_stops_waiting_for_the_console() -> None:
     token.cancel()
     gate.bind("s2", token.check)
     start = time.monotonic()
-    with pytest.raises(TurnCancelled):
-        with gate.hold():
-            pass
+    with pytest.raises(TurnCancelled), gate.hold():
+        pass
     assert time.monotonic() - start < 2
     release.set()
     t.join(5)

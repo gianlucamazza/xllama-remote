@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from tests.daemon.test_sessions import Console, _setup
+from tests.support.daemon import Console, _setup
 from xllama_remote.daemon import codes
 from xllama_remote.daemon.service import Conflict
 from xllama_remote.harness.sessions import Session

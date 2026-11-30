@@ -26,10 +26,10 @@ def _repl(tmp_path: Path, err: io.StringIO, *, lines: list[str], backend: str = 
     state = ReplState(model="lfm25-350m", tools="read")
     replies = iter(lines)
     repl = Repl(
-        None,  # type: ignore[arg-type]
+        None,
         state,
         session=session,
-        agent_factory=lambda s: None,  # type: ignore[arg-type,return-value]
+        agent_factory=lambda s: None,
         input_fn=lambda _p: next(replies),
         out=io.StringIO(),
         err=err,
@@ -55,7 +55,7 @@ def test_switch_updates_every_dependent_field_and_the_session(tmp_path: Path) ->
         0.3,
     )
     assert st.max_tokens >= 512 and repl.context_reported is None and not st.full_noted
-    assert SessionStore(tmp_path).latest().model == "big"  # type: ignore[union-attr]
+    assert SessionStore(tmp_path).latest().model == "big"
     assert "the console loads it now" in err.getvalue()
 
 
@@ -102,7 +102,7 @@ def test_a_header_write_failure_leaves_everything_unchanged(tmp_path: Path) -> N
     def broken(model: str) -> None:
         raise XlrError("Session changed on disk")
 
-    repl.session.set_model = broken  # type: ignore[method-assign]
+    repl.session.set_model = broken
     before = (repl.state.model, repl.state.n_ctx)
     repl.run()
     assert (repl.state.model, repl.state.n_ctx) == before and "(model unchanged)" in err.getvalue()
@@ -120,6 +120,6 @@ def test_picker_only_switches_on_a_different_model(tmp_path: Path) -> None:
     choices = iter([repl.state.model, None, "big"])
     repl.pick_model = lambda rows: next(choices)
     switch = Mock(wraps=repl.switch_model)
-    repl.switch_model = switch  # type: ignore[method-assign]
+    repl.switch_model = switch
     repl.run()
     switch.assert_called_once_with("big")

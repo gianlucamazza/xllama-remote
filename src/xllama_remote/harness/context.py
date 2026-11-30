@@ -204,7 +204,7 @@ def _fit_stable(
     while state.elided < stubbable and estimate_tokens(fitted, tools) > target:
         state.elided += 1
         fitted = assemble()
-    system, droppable, _protected = _split(out)
+    _system, droppable, _protected = _split(out)
     while state.dropped < len(droppable) and estimate_tokens(fitted, tools) > budget:
         state.dropped += 1
         fitted = assemble()

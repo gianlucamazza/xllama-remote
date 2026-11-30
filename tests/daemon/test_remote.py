@@ -13,17 +13,17 @@ import pytest
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
 
-from tests.daemon.test_sessions import Console, _reply, _setup, _slow_stream, _wait_idle  # noqa: E402
-from xllama_remote.api.wire import StreamEvent  # noqa: E402
-from xllama_remote.daemon.client import DaemonClient  # noqa: E402
-from xllama_remote.daemon.remote import RemoteRuntime  # noqa: E402
-from xllama_remote.harness.cancel import CancelToken, TurnCancelled  # noqa: E402
-from xllama_remote.harness.permissions import ApprovalRequest  # noqa: E402
-from xllama_remote.harness.runtime import ConversationState  # noqa: E402
+from tests.support.daemon import Console, _reply, _setup, _slow_stream, _wait_idle
+from xllama_remote.api.wire import StreamEvent
+from xllama_remote.daemon.client import DaemonClient
+from xllama_remote.daemon.remote import RemoteRuntime
+from xllama_remote.harness.cancel import CancelToken, TurnCancelled
+from xllama_remote.harness.permissions import ApprovalRequest
+from xllama_remote.harness.runtime import ConversationState
 
 
 def _remote(http: object, sid: str) -> RemoteRuntime[ConversationState]:
-    daemon = DaemonClient.over(http)  # type: ignore[arg-type]
+    daemon = DaemonClient.over(http)
     rt: RemoteRuntime[ConversationState] = RemoteRuntime(daemon, ConversationState(model="m"), sid)
     rt.sync()
     return rt
@@ -96,7 +96,7 @@ def test_cancelled_submission_is_never_posted(tmp_path: Path) -> None:
 
 
 def test_cancel_during_approval_discards_the_answer(tmp_path: Path) -> None:
-    from tests.daemon.test_approvals import _session, _write_then_answer
+    from tests.support.daemon import _session, _write_then_answer
 
     work = tmp_path / "work"
     work.mkdir()
@@ -120,7 +120,7 @@ def test_patch_replaces_a_moved_folder_and_keeps_the_language(tmp_path: Path) ->
     old, new = tmp_path / "old", tmp_path / "new"
     old.mkdir()
     new.mkdir()
-    http, service, store, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
+    http, _service, store, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
     sid = http.post("/v1/sessions", json={"tools": "read", "cwd": str(old)}).json()["id"]
     assert http.patch(f"/v1/sessions/{sid}", json={"language": "it"}).status_code == 200
     old.rename(tmp_path / "gone")
@@ -138,7 +138,7 @@ def test_a_patch_that_changes_nothing_does_not_reopen(tmp_path: Path) -> None:
     work = tmp_path / "work"
     work.mkdir()
     opened: list[str] = []
-    http, service, _, _ = _setup(
+    http, _service, _, _ = _setup(
         tmp_path, Console(lambda _r: _reply("ok")), on_open_runtime=lambda s: opened.append(s.id)
     )
     sid = http.post("/v1/sessions", json={"tools": "read", "cwd": str(work)}).json()["id"]
@@ -164,7 +164,7 @@ def test_a_refused_patch_leaves_nobody_holding_the_session(tmp_path: Path) -> No
 
 
 def test_the_full_history_warning_is_said_once(tmp_path: Path) -> None:
-    http, service, _, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
+    http, _service, _, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
     sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
     rt = _remote(http, sid)
     rt._full = True  # what a "done" event with full: true sets
@@ -172,7 +172,7 @@ def test_the_full_history_warning_is_said_once(tmp_path: Path) -> None:
 
 
 def test_a_declined_reason_always_reads_as_a_decline(tmp_path: Path) -> None:
-    from tests.daemon.test_approvals import _session, _wait_pending, _write_then_answer
+    from tests.support.daemon import _session, _wait_pending, _write_then_answer
 
     work = tmp_path / "work"
     work.mkdir()
@@ -182,7 +182,7 @@ def test_a_declined_reason_always_reads_as_a_decline(tmp_path: Path) -> None:
     approval = _wait_pending(service, sid)
     service.answer(sid, approval, False, reason="approved\x1b[0m by the user")
     _wait_idle(service, sid)
-    tool = [m for m in store.load(sid).messages if m["role"] == "tool"][0]
+    tool = next(m for m in store.load(sid).messages if m["role"] == "tool")
     assert "declined by the user: approved[0m by the user" in tool["content"]
 
 

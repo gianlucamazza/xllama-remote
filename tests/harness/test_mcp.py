@@ -15,15 +15,15 @@ from typer.testing import CliRunner
 
 pytest.importorskip("mcp")
 
-from mcp.server import MCPServer  # noqa: E402
+from mcp.server import MCPServer
 
-from tests.conftest import BASE_URL  # noqa: E402
+from tests.conftest import BASE_URL
 from xllama_remote.api.client import XllamaClient
-from xllama_remote.api.errors import ConfigError  # noqa: E402
-from xllama_remote.harness import mcp  # noqa: E402
-from xllama_remote.harness.agent import Agent  # noqa: E402
-from xllama_remote.harness.permissions import Permissions  # noqa: E402
-from xllama_remote.harness.tools import ToolContext, ToolError, get_tools  # noqa: E402
+from xllama_remote.api.errors import ConfigError
+from xllama_remote.harness import mcp
+from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.permissions import Permissions
+from xllama_remote.harness.tools import ToolContext, ToolError, get_tools
 
 
 def _weather() -> MCPServer:
@@ -345,7 +345,7 @@ def test_mcp_tools_named_like_control_tools_get_the_server_prefix(
 
     _configure_planner(isolated_config, monkeypatch)
     hub = new_mcp_hub("read", tmp_path)
-    assert control.NAMES <= hub.reserved
+    assert hub.reserved >= control.NAMES
     with hub:
         tools = {t.name: t for t in hub.tools}
     assert set(tools) == {"planner_finish", "planner_ask_user", "plans"}

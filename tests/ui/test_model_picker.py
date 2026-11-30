@@ -52,7 +52,7 @@ def _captured(
     details: dict[str, str] = {}
     original = model_picker.picker_layout
 
-    def capture(items, **kw):  # type: ignore[no-untyped-def]
+    def capture(items, **kw):
         labels.update({row.id: kw["label"](row) for row in items})
         details.update({row.id: kw["details"](row) for row in items})
         return original(items, **kw)

@@ -119,7 +119,7 @@ def test_clear_during_render_invalidates_history_preview_and_scroll(
 
 
 def _lines(page: object, width: int, height: int) -> list[str]:
-    content = page.create_content(width, height)  # type: ignore[attr-defined]
+    content = page.create_content(width, height)
     return ["".join(f[1] for f in content.get_line(i)) for i in range(content.line_count)]
 
 

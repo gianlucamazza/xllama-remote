@@ -59,6 +59,7 @@ console).
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import threading
@@ -163,10 +164,15 @@ class FakeXllama:
         plan = self._plan(body)
         tools = {t.get("function", {}).get("name") for t in body.get("tools") or []}
         forced = body.get("tool_choice") == "required" and not plan.get("special")
-        if forced and not plan.get("calls") and plan.get("finish") != "length":
-            if "finish" in tools and not plan.pop("raw", False):
-                plan["calls"] = [_call("finish", {"answer": plan.get("text") or "ok"})]
-                plan["text"] = ""
+        if (
+            forced
+            and not plan.get("calls")
+            and plan.get("finish") != "length"
+            and "finish" in tools
+            and not plan.pop("raw", False)
+        ):
+            plan["calls"] = [_call("finish", {"answer": plan.get("text") or "ok"})]
+            plan["text"] = ""
         plan.pop("raw", None)
         return plan
 
@@ -228,7 +234,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _error(self, status: int, message: str, **extra: str) -> None:
         self._json(status, {"error": {"message": message, "type": "xllama_error", **extra}})
 
-    def do_GET(self) -> None:  # noqa: N802 (http.server's naming)
+    def do_GET(self) -> None:
         if self.path == "/health":
             self._json(
                 200,
@@ -266,7 +272,7 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             self._error(404, "no such endpoint")
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         if self.path != "/v1/chat/completions":
             self._error(404, "no such endpoint")
             return
@@ -413,10 +419,8 @@ def main() -> None:
     args = parser.parse_args()
     fake = FakeXllama(args.host, args.port, keepalive_s=args.keepalive, prefill_s=args.prefill)
     print(f"fake xllama on {fake.url} (Ctrl+C stops it)", flush=True)
-    try:
+    with contextlib.suppress(KeyboardInterrupt):
         fake.server.serve_forever()
-    except KeyboardInterrupt:
-        pass
 
 
 if __name__ == "__main__":

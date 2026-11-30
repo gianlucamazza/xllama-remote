@@ -199,7 +199,7 @@ def test_xlr_run_goes_through_the_daemon_and_cleans_up(env: Env, daemon: Daemon)
 def test_without_a_terminal_a_write_is_denied_with_that_reason(env: Env, daemon: Daemon) -> None:
     result = env.xlr("run", "-t", "edit", "-o", "json", "[write x.txt]")
     assert result.returncode == 0, result.stderr
-    tool = [m for m in json.loads(result.stdout)["messages"] if m["role"] == "tool"][0]
+    tool = next(m for m in json.loads(result.stdout)["messages"] if m["role"] == "tool")
     assert "no interactive terminal" in tool["content"]
     assert not (env.work / "x.txt").exists()
 

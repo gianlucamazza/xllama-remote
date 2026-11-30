@@ -29,6 +29,7 @@ and tool retrieval trims them per turn to the model's ``max_tools``.
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import ipaddress
 import json
 import os
@@ -37,7 +38,7 @@ import threading
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, TextIO, TypeVar
 from urllib.parse import urlsplit
 
 from xllama_remote.api.errors import ConfigError
@@ -243,18 +244,22 @@ class McpHub:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._thread: threading.Thread | None = None
         self._stop: asyncio.Event | None = None
-        self._logs: list[Any] = []
+        self._logs: list[TextIO] = []
         self._http: list[Any] = []  # HTTP clients we created; the SDK closes only its own
 
     # -- lifecycle -------------------------------------------------------------
 
+    def _open_log(self, path: Path) -> TextIO:
+        """A server's stderr log, appended to; closed when the hub exits."""
+        log = path.open("a", encoding="utf-8")
+        self._logs.append(log)
+        return log
+
     def __enter__(self) -> McpHub:
         if not self.servers:
             return self
-        try:
-            import mcp  # noqa: F401
-        except ImportError as exc:
-            raise ConfigError(INSTALL_HINT) from exc
+        if importlib.util.find_spec("mcp") is None:
+            raise ConfigError(INSTALL_HINT)
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, name="xlr-mcp", daemon=True)
         self._thread.start()
@@ -336,8 +341,8 @@ class McpHub:
             if isinstance(target, StdioServerParameters):
                 log_dir = _log_dir()
                 log_dir.mkdir(parents=True, exist_ok=True)
-                log = open(log_dir / f"{spec.name}.log", "a", encoding="utf-8")  # noqa: SIM115
-                self._logs.append(log)
+                # Kept open while the server runs; closed with the hub (self._logs).
+                log = await asyncio.to_thread(self._open_log, log_dir / f"{spec.name}.log")
                 target = stdio_client(target, errlog=log)
             async with Client(target, read_timeout_seconds=spec.timeout_s) as client:
                 server.client = client
