@@ -37,7 +37,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from xllama_remote import __version__
 from xllama_remote.api.errors import ConfigError, XlrError
-from xllama_remote.daemon import auth
+from xllama_remote.daemon import auth, codes
 from xllama_remote.daemon.service import ANONYMOUS, BadRequest, Busy, Service, ServiceError
 
 log = logging.getLogger(__name__)
@@ -104,11 +104,15 @@ class EndpointGuard:
         response: Response | None = None
         origin = headers.get("origin")
         if any(sum(1 for k, _ in pairs if k == name) > 1 for name in SINGLE):
-            response = _error(400, "duplicate_header", "Host, Origin and Authorization once each.")
+            response = _error(
+                400, codes.DUPLICATE_HEADER, "Host, Origin and Authorization once each."
+            )
         elif headers.get("host", "").lower() not in self.allowed or (
             origin is not None and not self._origin_ok(origin)
         ):
-            response = _error(403, "forbidden_host", "This host or origin may not use the daemon.")
+            response = _error(
+                403, codes.FORBIDDEN_HOST, "This host or origin may not use the daemon."
+            )
         elif not (
             scope["type"] == "http"
             and scope.get("method") in ("GET", "HEAD")
@@ -359,9 +363,9 @@ async def _service_error(_request: Request, exc: Exception) -> Response:
     if isinstance(exc, ServiceError):
         status, code, fields = exc.status, exc.code, exc.fields
     elif isinstance(exc, ConfigError):
-        status, code, fields = 500, "config_error", {}
+        status, code, fields = 500, codes.CONFIG_ERROR, {}
     elif isinstance(exc, XlrError):
-        status, code, fields = 502, "backend_error", {}
+        status, code, fields = 502, codes.BACKEND_ERROR, {}
     else:
         raise exc
     headers = {"Retry-After": "2"} if isinstance(exc, Busy) else None

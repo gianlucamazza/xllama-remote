@@ -954,3 +954,28 @@ def test_doctor_command_reports_a_failing_layer(
         "detail": "no servable models",
         "hint": "Download one: xlr model pull lfm25-350m",
     }
+
+
+@respx.mock
+def test_plain_run_saves_the_answer_without_reasoning_and_a_cut_stream_saves_nothing(
+    runner: CliRunner, configured_env: str
+) -> None:
+    """`xlr run -t none` takes the REPL's path: the reasoning is not part of
+    the saved answer, and a stream that ends early saves nothing."""
+    from tests.api.test_client_contract import _chunk, _sse
+    from xllama_remote.harness.sessions import SessionStore
+
+    answer = _completion("<think>hmm</think>Paris")
+    respx.post(CHAT_URL).mock(return_value=httpx.Response(200, json=answer))
+    first = runner.invoke(app, ["run", "-t", "none", "--save", "-o", "json", "capital?"])
+    assert first.exit_code == 0, cli_output(first)
+    assert json.loads(first.stdout)["final"] == "Paris"
+    session = SessionStore().latest()
+    assert session is not None
+    saved = [m["content"] for m in session.messages if m["role"] == "assistant"]
+    assert saved == ["Paris"]
+
+    respx.post(CHAT_URL).mock(return_value=_sse(_chunk({"content": "half an"})))
+    cut = runner.invoke(app, ["run", "-t", "none", "-c", "--stream", "and Spain?"])
+    assert cut.exit_code != 0
+    assert len(SessionStore().latest().messages) == len(session.messages)  # type: ignore[union-attr]
