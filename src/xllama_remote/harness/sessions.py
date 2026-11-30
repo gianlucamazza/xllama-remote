@@ -105,6 +105,51 @@ def display_exchanges(messages: Iterable[Message]) -> Iterator[tuple[str, str]]:
         yield question, "\n".join(answers)
 
 
+def display_timeline(messages: Iterable[Message]) -> Iterator[tuple[str, str, dict[str, Any]]]:
+    """A resumed fullscreen transcript in order: ``("user", text, {})``,
+    ``("assistant", text, {})``, ``("tool_call", name, {"tool", "args"})``,
+    ``("tool_result", text, {})`` and ``("no_reply", "", {})`` for a question
+    left without an answer. The same messages as ``display_exchanges`` show,
+    plus the tool activity in between; environment blocks stay hidden."""
+    question = False
+    answered = False
+    for message in messages:
+        prompt = display_question(message)
+        if prompt is not None:
+            if question and not answered:
+                yield "no_reply", "", {}
+            question, answered = True, False
+            yield "user", prompt, {}
+            continue
+        if not question:
+            continue
+        role = message.get("role")
+        content = message.get("content")
+        calls = message.get("tool_calls")
+        if role == "assistant" and isinstance(calls, list) and calls:
+            for call in calls:
+                function = call.get("function") if isinstance(call, dict) else None
+                function = function if isinstance(function, dict) else {}
+                name = str(function.get("name") or "?")
+                args = function.get("arguments")
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except ValueError:
+                        args = {}
+                shown = args if isinstance(args, dict) else {}
+                yield "tool_call", name, {"tool": name, "args": shown}
+        elif role == "assistant" and isinstance(content, str):
+            answer = strip_reasoning(content)
+            if answer.strip():
+                answered = True
+                yield "assistant", answer, {}
+        elif role == "tool" and isinstance(content, str):
+            yield "tool_result", content, {}
+    if question and not answered:
+        yield "no_reply", "", {}
+
+
 def default_root() -> Path:
     return Path(user_data_dir("xlr", "gianlucamazza")) / "sessions"
 
