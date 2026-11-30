@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-30
+
+Since v0.5.0, tagged `v0.6.0`: context management measured on the console (#129).
+
 ### Changed
 
 - **The context cut is stable once a history overflows**, so the console's prompt cache keeps its prefix: what was cut stays cut, and tool outputs are stubbed down to 60% of the budget (all but the newest) when more must go; conversation turns are still dropped only as far as needed. Measured with `scripts/bench_context_cache.py` on gemma4-e2b (n_ctx 2048): 69% of the prompt reused instead of 42%, 7.8 s per request instead of 20.3 s (median). The earlier ladder runs as the eval variant `ctx-minimal`.
@@ -312,7 +316,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.1...v0.3.2
