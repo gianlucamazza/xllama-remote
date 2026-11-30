@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.4.0 (released 2026-11-30)
+
+The model chosen with `/model` or the picker is saved as the default for the next start, and `xlr model use [ID]` shows, sets or clears it from the command line (#119, #120). `-m`, `XLR_MODEL` and the web client stay per-run or per-session. A saved default that is gone falls back to the backend's default with a note.
+
 ## v0.3.2 (released 2026-11-30)
 
 Fixes only (CHANGELOG `[0.3.2]`): an empty model reply is reported instead of ending the turn in silence (#115), `list_dir` in a home workspace counts dotfiles as hidden, not protected (#116); httpx 0.29 and typer 0.29.3 in `uv.lock` (#110).

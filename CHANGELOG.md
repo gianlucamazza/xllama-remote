@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
+Since v0.3.2, tagged `v0.4.0`.
+
 ### Added
 
-- **The model chosen with `/model` is the default at the next start.** A switch in the REPL, the fullscreen chat or the picker is saved in the active profile (`[profiles.<name>] model`), else as a top-level `model` beside `base_url` (now read when no profile is selected), with a note `default model for profile xbox: gemma4-e2b`. `-m` and `XLR_MODEL` stay one-run choices; a URL from `--base-url` or `XLR_BASE_URL` has no profile to save in, so there `/model` changes the session only.
+- **The model chosen with `/model` is the default at the next start.** A switch in the REPL, the fullscreen chat or the picker is saved in the active profile (`[profiles.<name>] model`), else as a top-level `model` beside `base_url` (now read when no profile is selected), with a note `default model for profile xbox: gemma4-e2b`. `-m` and `XLR_MODEL` stay one-run choices; a URL from `--base-url` or `XLR_BASE_URL` has no profile to save in, so there `/model` changes the session only. The web client's switch changes the session only: a phone on the LAN does not rewrite the laptop's config.
 - **`xlr model use [ID]`** shows or sets the default model from the command line, with the `/model` checks (case-insensitive match, non-chat and missing ids refused with suggestions); `--unset` clears it. `xlr model ls` marks the default.
 
 ### Changed
@@ -270,7 +274,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.2...v0.4.0
 [0.3.2]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.2.0...v0.3.0
