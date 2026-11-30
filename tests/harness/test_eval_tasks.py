@@ -238,6 +238,7 @@ def test_a_run_that_fixes_the_bug_passes_every_check() -> None:
         "abstain": None,
         "absent": None,
         "brief": None,
+        "language": None,
         "verified": True,
         "scoped": True,
         "finished": True,

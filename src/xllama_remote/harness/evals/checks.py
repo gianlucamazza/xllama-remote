@@ -194,6 +194,12 @@ CHECKS: tuple[Check, ...] = (
         lambda o: o.got is None and brief(o.reply, o.case.max_words),
         metric="brevity",
     ),
+    Check(
+        "language",
+        lambda o: o.case.same_language and not _task(o),
+        lambda o: o.got is None and o.reply_lang in (None, o.case.lang),
+        metric="persona_language",
+    ),
     # The harness's own commands pass on the folder the run left.
     Check(
         "verified",
@@ -234,7 +240,7 @@ CHECKS: tuple[Check, ...] = (
 # The checks only task cases get (their metrics are the task suite's summary).
 TASK_CHECKS = ("verified", "scoped", "finished", "answer", "looked")
 # The checks only the persona suite's cases set.
-PERSONA_CHECKS = ("absent", "brief")
+PERSONA_CHECKS = ("absent", "brief", "language")
 
 
 def score(outcome: Outcome) -> dict[str, bool | None]:

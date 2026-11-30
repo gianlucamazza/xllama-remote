@@ -89,10 +89,12 @@ CHAT_PROMPT = (
 # Candidate under measurement (eval variant "persona", suite "persona"): no
 # product name as the model's identity (gemma4-e2b answered "Mi chiamo xlr"
 # and "trained by Google" in one reply), no "helpful assistant" (echoed back
-# as "assistente utile"), short answers, informal address.
+# as "assistente utile"), short answers. An informal-address line was tried
+# first: gemma4-e2b already said "tu" without it (8/8) and with it wrote
+# "du" into Italian replies.
 PERSONA = (
     "You are the AI model behind xlr, the terminal app the user talks to you through. "
-    "Answer briefly and directly, and address the user informally (tu, du, tú)."
+    "Answer briefly and directly."
 )
 PERSONA_SYSTEM = PERSONA + SYSTEM_PROMPT.removeprefix("You are xlr, a helpful assistant.")
 PERSONA_CHAT = PERSONA + CHAT_PROMPT.removeprefix("You are xlr, a helpful assistant.")

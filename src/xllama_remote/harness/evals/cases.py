@@ -84,6 +84,7 @@ class Case:
     # words a reply may have.
     absent: tuple[str, ...] = ()
     max_words: int = 0
+    same_language: bool = False  # the reply is in ``lang`` (when Lingua can tell)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Case:
@@ -111,6 +112,7 @@ class Case:
             pad_ctx=float(raw.get("pad_ctx", 0.0)),
             absent=tuple(raw.get("absent") or ()),
             max_words=int(raw.get("max_words", 0)),
+            same_language=bool(raw.get("same_language", False)),
         )
 
     def __post_init__(self) -> None:
