@@ -73,6 +73,23 @@ const checks = {
     assert.strictEqual(text.split("Hello").length - 1, 1, text);
   },
 
+  async "streams that keep closing without events stop after a few tries"() {
+    const env = boot({ store: { "xlr-open": "A" }, routes: [
+      [(p) => p === "/v1/sessions/A", () => session("A", true)],
+    ] });
+    await tick();
+    // Each one closes cleanly at once, with nothing new (no "done" either).
+    for (let i = 0; i < 8; i++) {
+      const open = env.streams.length;
+      env.streams[open - 1].end();
+      await tick(500 * (i + 1) + 100);
+      if (env.streams.length === open) break;
+    }
+    assert.strictEqual(env.streams.length, 6);  // the first and 5 retries, not forever
+    assert.ok(env.get("chat-banner").textContent.includes("Lost the connection"));
+    assert.strictEqual(env.get("send").disabled, false);
+  },
+
   async "a session that cannot open leads back to the list, never a blank page"() {
     const env = boot({ store: { "xlr-open": "gone" }, routes: [
       [(p) => p === "/v1/sessions/gone", () => json(404, { error: { code: "not_found", message: "no" } })],

@@ -594,12 +594,15 @@ async function readTurn(session, showQuestion) {
   let drops = 0;
   try {
     while (!turn.ended && !controller.signal.aborted) {
+      const before = turn.last;
       try {
         await stream(turn, controller.signal);
-        drops = 0;
         if (turn.ended) break;
         // Closed without saying how the turn ended (daemon stopping, a proxy
-        // cutting it): reconnect, as for a drop.
+        // cutting it): reconnect, as for a drop. Only a stream that brought
+        // new events starts the count again; one that keeps closing empty
+        // ends with the banner below instead of reconnecting forever.
+        if (turn.last !== before) drops = 0;
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError) {

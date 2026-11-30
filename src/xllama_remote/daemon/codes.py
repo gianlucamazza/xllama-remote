@@ -21,5 +21,7 @@ APPROVAL_RESOLVED = "approval_resolved"
 DUPLICATE_HEADER = "duplicate_header"
 FORBIDDEN_HOST = "forbidden_host"
 CONFIG_ERROR = "config_error"
+METHOD_NOT_ALLOWED = "method_not_allowed"
+INTERNAL_ERROR = "internal_error"  # a bug in the daemon; the traceback is in its log
 BACKEND_ERROR = "backend_error"  # the console answered with an error
 CONTROLLER_ATTACHED = "controller_attached"  # another client controls the session

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Daemon: every error is JSON in the API's shape**, as documented: an unknown route (404 `not_found`), a wrong method (405 `method_not_allowed`) and a bug in a handler (500 `internal_error`, the traceback in the daemon's log) were Starlette's plain text.
+- **Web client: a stream that keeps closing without events stops reconnecting** after 5 tries and says it lost the connection; a clean close used to reset the count, so it could reconnect every half second forever.
+- **Docs:** the eval suite has 160 cases (README said 126); `POST /v1/sessions` also takes `mode` (ARCHITECTURE).
 - **Output is never cut into lines by xlr itself.** In a pipe Rich wrapped every printed line at 80 columns, so a long path (`xlr daemon token`), an id or a log line reached a script in pieces; the terminal now does the wrapping.
 
 - **`xlr run -t none` takes the same path as the REPL's plain chat.** It had its own copy, which saved the reasoning of a model that writes it inline as part of the answer (without streaming), and saved the question of a reply cut off mid-stream; now the reasoning is left out and a reply that ends early saves nothing, as in the REPL. The request always streams; `--stream/--no-stream` (and a terminal or not) decide only whether the answer is printed as it arrives or once at the end.
