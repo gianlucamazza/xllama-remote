@@ -44,12 +44,27 @@ def test_editor_history_completion_paste_and_busy_draft() -> None:
         inp.send_text("/he\t\r\x1b[200~multi\n  line\x1b[201~\x1b\rfinal\r")
         inp.send_text("draft\r\x03\r")
 
+        # After a submit the editor reloads its history asynchronously: keys
+        # that browse it go once that load is done, not after a fixed delay
+        # (under a loaded test run 50 ms was not always enough).
+        pending: list[str] = []
+        hooked: set[int] = set()
+
+        def after_render(_app: object) -> None:
+            # A render starts the load (BufferControl.create_content); send
+            # when that load is done, whether it already is or not.
+            task = chat._draft._load_history_task
+            if not pending or task is None or id(task) in hooked:
+                return
+            hooked.add(id(task))
+            task.add_done_callback(lambda _done: inp.send_text(pending.pop(0)))
+
         def submit(text: str) -> None:
             submissions.append(text)
-            # History is loaded asynchronously after each fresh editor render.
             if len(submissions) == 3:
-                asyncio.get_running_loop().call_later(0.05, inp.send_text, "\x1b[A\r")
-                asyncio.get_running_loop().call_later(0.1, inp.send_text, "\x12multi\r\r\x04")
+                pending.append("\x1b[A\r")
+            if len(submissions) == 4:
+                pending.append("\x12multi\r\r\x04")
             if len(submissions) != 2:
                 chat.finish()
 
@@ -59,6 +74,7 @@ def test_editor_history_completion_paste_and_busy_draft() -> None:
             interrupts.append(True)
             chat.finish()
 
+        chat._app.after_render += after_render
         chat.run(submit, interrupt)
     assert interrupts == [True]
     assert submissions == [
