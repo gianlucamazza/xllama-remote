@@ -18,7 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **The model picker is easier to read.** Rows are ordered this chat's model, the saved default (now marked `[default]`, also in the `--plain-repl` list), the loaded model, the other downloaded ones A–Z, then models not downloaded. Each row shows the backend's name (format and size on xllama) in a column after the id. The details pane lists languages and sampling as well, uses up to 8 rows, and explains `[this chat]` next to another model's `[active on backend]`: "Loads on the next reply (… is loaded now)".
-||||||| 86cecba
 
 ## [0.4.0] - 2026-11-30
 
