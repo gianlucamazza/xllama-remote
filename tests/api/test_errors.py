@@ -91,11 +91,11 @@ def test_cli_model_missing_404(runner: CliRunner, configured_env: str) -> None:
 def test_client_busy_and_missing_raise_typed_errors(configured_env: str) -> None:
     respx.post(CHAT_URL).mock(return_value=httpx.Response(503, json=BUSY_JSON))
     with XllamaClient(BASE_URL) as client, pytest.raises(ApiBusyError, match="503"):
-        client.chat("ping")
+        client.complete([{"role": "user", "content": "ping"}])
 
     respx.post(CHAT_URL).mock(return_value=httpx.Response(404, json=MISSING_JSON))
     with XllamaClient(BASE_URL) as client, pytest.raises(ModelNotFoundError, match="missing-id"):
-        client.chat("ping", model="missing-id")
+        client.complete([{"role": "user", "content": "ping"}], model="missing-id")
 
 
 @respx.mock
@@ -111,7 +111,7 @@ def test_sse_error_event(configured_env: str) -> None:
         )
     )
     with XllamaClient(BASE_URL) as client, pytest.raises(ApiError, match="generation failed"):
-        list(client.iter_chat("ping"))
+        list(client.stream([{"role": "user", "content": "ping"}]))
 
 
 def test_httpx_client_does_not_follow_redirects() -> None:

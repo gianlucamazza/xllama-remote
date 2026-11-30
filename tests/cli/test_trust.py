@@ -194,7 +194,7 @@ def test_repl_enabling_tools_checks_trust_before_starting_mcp(
         started.append(tools)
         yield SimpleNamespace(tools=[])
 
-    monkeypatch.setattr("xllama_remote.cli.run.mcp_hub", fake_hub)
+    monkeypatch.setattr("xllama_remote.cli.repl_launch.mcp_hub", fake_hub)
     with respx.mock:
         respx.get(f"{configured_env}/models").mock(
             return_value=httpx.Response(200, json={"data": []})

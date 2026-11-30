@@ -8,10 +8,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 import httpx
-import pytest
 
-from xllama_remote.api.errors import StreamTruncatedError
-from xllama_remote.api.sse import SseReader, iter_sse_data
+from xllama_remote.api.sse import SseReader
 
 
 def _lines(*chunks: bytes) -> Iterable[str]:
@@ -73,12 +71,4 @@ def test_a_stream_without_done_is_truncated() -> None:
     payloads, done = _read(b'data: {"a":1}\n\n: keepalive\n\n')
     assert payloads == ['{"a":1}'] and done is False
     assert _read(b"") == ([], False)
-    got: list[str] = []
-    with pytest.raises(StreamTruncatedError):
-        for data in iter_sse_data(_lines(b'data: {"a":1}\n\n')):
-            got.append(data)
-    assert got == ['{"a":1}']  # what arrived is yielded before the error
-
-
-def test_iter_sse_data_ends_cleanly_on_done() -> None:
-    assert list(iter_sse_data(_lines(b"data: x\r\n\r\ndata: [DONE]\r\n\r\n"))) == ["x"]
+    assert _read(b"data: x\r\n\r\ndata: [DONE]\r\n\r\n") == (["x"], True)

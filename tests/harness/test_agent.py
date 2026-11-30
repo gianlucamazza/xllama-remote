@@ -12,7 +12,8 @@ import respx
 
 from tests.conftest import BASE_URL
 from xllama_remote.api.client import XllamaClient
-from xllama_remote.harness.agent import Agent, AgentEvent, StepTrace
+from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.agent_types import AgentEvent, StepTrace
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.tools import get_tools
 

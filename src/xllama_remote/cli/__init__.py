@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 
 from xllama_remote import __version__
-from xllama_remote.cli import daemon, mcp, media, model, run, system
+from xllama_remote.cli import daemon, mcp, media, model, repl_launch, run, sessions, system
 from xllama_remote.cli.model import format_model_lines
 from xllama_remote.cli.state import State
 
@@ -79,7 +79,7 @@ def main(
     """Inference stays on the console; tools run here, only with your permission."""
     ctx.obj = State(base_url=base_url, profile=profile, wait_s=0.0 if no_retry else wait)
     if ctx.invoked_subcommand is None:
-        run.launch_repl(
+        repl_launch.launch_repl(
             ctx.obj,
             model=repl_model,
             tools=repl_tools,
@@ -95,6 +95,8 @@ def main(
 
 
 run.register(app)
+repl_launch.register(app)
+sessions.register(app)
 model.register(app)
 media.register(app)
 system.register(app)

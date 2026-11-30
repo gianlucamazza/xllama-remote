@@ -31,6 +31,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `api/catalog` | xllama catalogue: `n_ctx`, display name, kind, role and tool capability per model id, for servers that report less; `facts`/`is_chat` prefer what `/v1/models` reports (#572) and keep embedding and image models out of the chat pick |
 | `api/discovery` | `xlr discover`: TCP connect + `/health` over a private range (this network via the Linux netmask when it has ≤1024 addresses, else the /24 around this machine), xllama replies only |
 | `api/errors` | Typed errors, each with a stable exit code |
+| `api/atomic` | `replace_file`: a temporary file in the same folder, flushed and renamed over the target (config, draft history, the models.dev cache) |
 | `api/sse` | `data:` frames with `[DONE]` tracking; NDJSON for `/api/pull` |
 | `api/sampling` | `Sampling` (temperature, top_p, top_k, repetition_penalty) and which fields a server takes: the OpenAI ones everywhere, more only where xllama's `/health` `sampling` lists them; the client negotiates once, lazily |
 | `api/wire` | The chat wire format, no I/O: `Completion`, `ToolCall`, `StreamEvent`, `ModelInfo` and their parsers (replies, tool calls, usage, reasoning fields) |
@@ -54,6 +55,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `harness/web/` | `web_search` (SearXNG / Brave providers) and `web_fetch`: pinned public-only GET, trafilatura extraction, BM25 passages, URL provenance |
 | `harness/mcp` | MCP client (official SDK, optional extra): servers from `[mcp.servers.*]`, tools in the same registry |
 | `harness/agent` | Model turn → validate → permit → hooks → run → `tool` message → repeat |
+| `harness/agent_types` | What a turn reports without the loop: `Stopped`, `AgentEvent`, `StepTrace`, `AgentResult`, `TurnLimits` (the daemon's wire format and the CLI's output need only these) |
 | `harness/runtime` | `SessionRuntime`: one conversation without a terminal (state, model switch, `/clear`, `/compact`, agent and chat turns, saving, approvals through a callback). The REPL and `xlr run` drive it; the local daemon holds one per open session |
 | `harness/evals/` | `xlr model eval`: `cases` (schema, loader, `cases/<suite>/<category>.jsonl`), `checks` (the check registry), `runner` (one executor per case mode, variants), `report` (results, summary, save, compare) |
 | `ui/commands` | Shares slash command recognition, aliases and help with dispatch and completion |
@@ -65,10 +67,14 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `ui/render` | Streamed replies and agent events for humans and scripts (`-o`) |
 | `ui/output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |
 | `daemon/` | `xlr daemon` (optional `[daemon]` extra, [ADR 0001](adr/0001-local-daemon.md)): Starlette app on loopback (or a private LAN address with `--allow-lan`) behind a Host/Origin allowlist and a bearer token (`0600` file), single instance by a lock held for its lifetime, state file for other processes; `service` runs sessions and turns (see [Local daemon](#local-daemon)), `turn_end` writes and reads back the `done` event that ends a turn |
+| `daemon/codes`, `daemon/turnlog` | Every API error code in one place (the web client branches on them by value; a test checks it); a turn's event log and pending approvals |
 | `harness/cancel` | Cooperative cancel of a turn on another thread: checked between steps, before each tool call and on every streamed line |
 | `cli/state` | What every command shares: `State` (config, client, model profiles), the common options, `fail` |
 | `cli/agent` | The agent a command runs: approvals, sandbox, permissions, hooks, MCP hub, web settings, `make_agent` |
 | `cli/trust` | `ensure_trust`: tools in a folder only if trusted, asked once, or refused |
+| `cli/run` | `xlr run` (one task, in this process or through the daemon) and the helpers the interactive launch shares |
+| `cli/repl_launch` | The interactive chat: `xlr`, `xlr attach`, the local and daemon launch paths, the `/sessions`/`/new` relaunch loop |
+| `cli/sessions` | `xlr sessions ls\|show\|rm\|resume` |
 | `cli/` (commands) | Thin typer layer: argument parsing and wiring only |
 
 `scripts/console/` holds the hardware-in-the-loop measurements (card sampling vs server defaults, tool calls before and after a server build) with the rules for the shared console; their receipts live in xllama `bench/results/`. Tests mirror the layers: `tests/api`, `tests/harness`, `tests/ui`, `tests/daemon`, `tests/cli`, plus `tests/e2e` (real `xlr` processes and daemon against the fake xllama in `tests/fakes`), `tests/live` against a console and `tests/test_layers.py` for the import rule.

@@ -24,7 +24,8 @@ from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.daemon import codes, turn_end
 from xllama_remote.daemon.client import DaemonClient, DaemonError, StreamLost
-from xllama_remote.harness.agent import REPLIED, AgentEvent, AgentResult, TurnLimits
+from xllama_remote.daemon.turn_end import Event
+from xllama_remote.harness.agent_types import REPLIED, AgentEvent, AgentResult, TurnLimits
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import ApprovalRequest, Decision
@@ -38,7 +39,6 @@ from xllama_remote.harness.runtime import (
 )
 
 S = TypeVar("S", bound=ConversationState)
-Event = dict[str, Any]
 RECONNECTS = 5  # event stream drops in a row resumed with Last-Event-ID before giving up
 POST_WAIT_S = 15.0  # how long a message waits for a turn that is still ending
 END = ("done", "error", "cancelled")

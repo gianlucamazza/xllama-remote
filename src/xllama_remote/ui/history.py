@@ -11,10 +11,12 @@ from __future__ import annotations
 import os
 from collections.abc import Iterable
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from platformdirs import user_state_dir
 from prompt_toolkit.history import FileHistory, History, InMemoryHistory
 
+from xllama_remote.api.atomic import replace_file
 from xllama_remote.api.config import APP_AUTHOR, APP_NAME
 
 KEEP = 1000
@@ -40,12 +42,15 @@ def _trim(path: Path) -> None:
     total = sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.startswith("#"))
     if total <= KEEP:
         return
-    temp = path.with_suffix(".tmp")
-    fresh = FileHistory(str(temp))
-    for text in reversed(drafts):
-        fresh.store_string(text)
-    os.chmod(temp, 0o600)
-    os.replace(temp, path)
+    # FileHistory writes its format; a folder of this call's own keeps two
+    # chats that start together from sharing the file it writes.
+    with TemporaryDirectory(dir=path.parent) as folder:
+        written = Path(folder) / "history"
+        fresh = FileHistory(str(written))
+        for text in reversed(drafts):
+            fresh.store_string(text)
+        data = written.read_bytes()
+    replace_file(path, data, mode=0o600)
 
 
 def draft_history(*, saved: bool, path: Path | None = None) -> History:

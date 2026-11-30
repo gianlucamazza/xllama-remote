@@ -28,6 +28,7 @@ import httpx
 
 from xllama_remote.api import catalog
 from xllama_remote.api import config as cfgmod
+from xllama_remote.api.atomic import replace_file
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import ConfigError, ContextBudgetError
 from xllama_remote.api.sampling import Sampling
@@ -287,8 +288,11 @@ def load_models_dev(*, fetch: bool = True) -> dict[str, Any]:
         data = response.json()
     except (httpx.HTTPError, ValueError):
         return {}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data), encoding="utf-8")
+    try:  # a cache: a run that cannot write it still has the data
+        path.parent.mkdir(parents=True, exist_ok=True)
+        replace_file(path, json.dumps(data).encode("utf-8"), mode=0o644)
+    except OSError:
+        pass
     return data
 
 

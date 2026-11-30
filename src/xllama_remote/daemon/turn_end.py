@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from xllama_remote.harness.agent import STOPS, AgentResult, Message, StepTrace, Stopped
+from xllama_remote.harness.agent_types import STOPS, AgentResult, Message, StepTrace, Stopped
 from xllama_remote.harness.runtime import ChatReply
 
 Event = dict[str, Any]

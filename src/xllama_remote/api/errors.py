@@ -40,7 +40,6 @@ REDIRECT_REFUSED = (
     "is never sent to another host."
 )
 
-EXIT_OK = 0
 EXIT_ERROR = 1
 EXIT_USAGE = 2
 EXIT_UNREACHABLE = 3
