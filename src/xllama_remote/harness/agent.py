@@ -379,11 +379,12 @@ class Agent:
         seed: int | None = None,
         protocol: Protocol | None = None,
         fit_state: FitState | None = None,
-        informative_stubs: bool = False,
+        stable_fit: bool = True,
     ) -> None:
-        # A stable context cut (harness/context.py); None = each request on its own.
-        self.fit_state = fit_state
-        self.informative_stubs = informative_stubs
+        # A stable context cut (harness/context.py), kept across this run's
+        # requests, or across turns when the runtime passes its own;
+        # ``stable_fit=False`` fits each request on its own (the old ladder).
+        self.fit_state = fit_state if fit_state is not None or not stable_fit else FitState()
         # Only where the server enforces "required" for this model (point 3).
         enforced = profile is None or profile.tool_choice_required
         self.protocol: Protocol = (protocol or DEFAULT_PROTOCOL) if enforced else "auto"
@@ -647,9 +648,14 @@ class Agent:
             dropped = run.tools.pop()
             self._emit("retry", f"context full: offering fewer tools (dropped {dropped.name})")
             return True
-        smaller = int(run.n_ctx * 0.7)
         offered = [*run.tools, *run.controls]
         now = self._fitted(run.messages, offered, run.n_ctx, probe=True)
+        smaller = int(run.n_ctx * 0.7)
+        if self.fit_state is not None:
+            # A stable cut already sits below 70% of n_ctx: shrink what was
+            # actually sent instead, or the retry would cut nothing.
+            sent = estimate_tokens(now, [t.schema() for t in offered] or None)
+            smaller = min(smaller, reply_reserve(self.max_tokens) + int(sent * 0.7))
         # Retry only if a tighter budget actually drops something;
         # the current exchange is protected and cannot shrink.
         if run.ctx_retries > 3 or self._fitted(run.messages, offered, smaller, probe=True) == now:
@@ -785,7 +791,6 @@ class Agent:
             reserve=reply_reserve(self.max_tokens),
             tools=schemas or None,
             state=state,
-            informative_stubs=self.informative_stubs,
         )
 
     def _execute(self, call: ToolCall, offered: list[Tool]) -> tuple[str, bool]:

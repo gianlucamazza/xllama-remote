@@ -90,17 +90,8 @@ def test_groups_are_dropped_when_stubs_are_not_enough_and_the_turn_is_kept() -> 
     fitted = fit(history, n_ctx=2048, reserve=64, state=state)
     assert state.dropped > 0
     assert fitted[0]["content"] == "rules" and fitted[-1]["content"] == "the current question"
-    assert estimate_tokens(fitted) <= LOW_WATER * (2048 - 64) + 200
-
-
-def test_informative_stubs_name_the_call() -> None:
-    full = _history(10)
-    plain = fit(full, n_ctx=2048, reserve=64)
-    named = fit(full, n_ctx=2048, reserve=64, informative_stubs=True)
-    assert ELIDED in [m.get("content") for m in plain]
-    stubs = [m["content"] for m in named if m.get("role") == "tool" and "elided" in m["content"]]
-    assert stubs and stubs[0].startswith('[result of read_file {"path": "m0.py"} elided')
-    assert "call it again" in stubs[0]
+    # Turns are dropped only as far as needed (they cannot be read again).
+    assert LOW_WATER * (2048 - 64) < estimate_tokens(fitted) <= 2048 - 64
 
 
 def test_without_state_the_default_is_unchanged() -> None:
@@ -141,3 +132,29 @@ def test_status_shows_the_breakdown() -> None:
     repl.process_line("/status")
     assert "History by part (estimate): system ~" in out.getvalue()
     assert "tool outputs ~" in out.getvalue()
+
+
+def test_agents_cut_stably_by_default_and_the_runtime_keeps_it_across_turns() -> None:
+    from pathlib import Path
+
+    from tests.conftest import BASE_URL
+    from xllama_remote.api.client import XllamaClient
+    from xllama_remote.harness.agent import Agent
+    from xllama_remote.harness.permissions import Permissions
+    from xllama_remote.harness.runtime import ConversationState, SessionRuntime
+
+    client = XllamaClient(BASE_URL)
+
+    def make(_state: ConversationState) -> Agent:
+        return Agent(client, tools=[], permissions=Permissions(cwd=Path(".")))
+
+    assert make(ConversationState(model="m")).fit_state is not None
+    minimal = Agent(client, tools=[], permissions=Permissions(cwd=Path(".")), stable_fit=False)
+    assert minimal.fit_state is None
+
+    state = ConversationState(model="m")
+    runtime = SessionRuntime(client, state, session=None, agent_factory=make, save=False)
+    kept = state.fit_state
+    kept.elided = 4
+    runtime.clear()
+    assert state.fit_state is not kept and state.fit_state == FitState()

@@ -20,7 +20,7 @@ def _setup(variant: str, monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> r
     prof = resolve("gemma4-e2b", backend="xllama", database={})
 
     def fake_compact(_client: Any, history: list[dict[str, Any]], **kw: Any) -> Any:
-        calls.append(kw["prompt"])
+        calls.append(kw["model"])
         summary = "Summary of the earlier conversation:\nGoal: remember VELUTO-47.\n"
         latest = max(i for i, m in enumerate(history) if m["role"] == "user")
         kept = [dict(m) for m in history[latest:]]
@@ -51,16 +51,18 @@ def test_cases_load_and_pad_past_the_window(monkeypatch: pytest.MonkeyPatch) -> 
     assert history[0]["content"].startswith("Il nome in codice") and not calls
 
 
-@pytest.mark.parametrize(
-    ("variant", "prompt"),
-    [("compact", compaction.PROMPT), ("compact-structured", compaction.PROMPT_STRUCTURED)],
-)
-def test_compact_variants_summarize_as_the_history_grows(
-    variant: str, prompt: str, monkeypatch: pytest.MonkeyPatch
+def test_compact_variant_summarizes_as_the_history_grows(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[str] = []
-    s = _setup(variant, monkeypatch, calls)
+    s = _setup("compact", monkeypatch, calls)
     history = runner._recall_history(s, 2048)
-    assert calls and set(calls) == {prompt}
+    assert len(calls) >= 1
     assert estimate_tokens(history) < 2048
     assert any("VELUTO-47" in str(m.get("content")) for m in history)
+
+
+def test_every_suite_has_its_summary_lines() -> None:
+    from xllama_remote.harness.evals import SHOWN_BY_SUITE, SUITES
+
+    assert set(SHOWN_BY_SUITE) == set(SUITES)

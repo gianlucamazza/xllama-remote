@@ -16,11 +16,14 @@ history is full, every new tool result shifts which outputs are stubbed and
 every turn drops one more group, so the prompt's prefix changes and a server's
 prompt cache misses (a full prefill, ~20 s per 750 tokens on the console).
 With a :class:`FitState` the cut is stable instead: what has been cut stays
-cut, and when more must go it cuts down to ``LOW_WATER`` of the budget, so the
-next turns fit without moving it (Anthropic's ``clear_at_least``, opencode's
-``PRUNE_MINIMUM``). With ``informative_stubs`` a stubbed result names the call
-that produced it, so the model can run it again (the "keep the record of the
-call" practice).
+cut, and when tool outputs must be stubbed they are stubbed down to
+``LOW_WATER`` of the budget (all but the newest), so the next requests fit
+without moving the cut (Anthropic's ``clear_at_least``, opencode's
+``PRUNE_MINIMUM``). Outputs can be read again; conversation turns cannot, so
+those are still dropped only as far as needed. Measured with
+``scripts/bench_context_cache.py`` on gemma4-e2b (n_ctx 2048): 69% of the
+prompt reused from the console's cache instead of 42%, 7.8 s instead of
+20.3 s per request (median).
 """
 
 from __future__ import annotations
@@ -113,24 +116,6 @@ def _groups(messages: list[Message]) -> list[list[Message]]:
     return groups
 
 
-def _stub(messages: list[Message], index: int, informative: bool) -> str:
-    """The text that replaces an old tool result."""
-    if not informative:
-        return ELIDED
-    wanted = messages[index].get("tool_call_id")
-    for message in reversed(messages[:index]):
-        for call in message.get("tool_calls") or ():
-            if not isinstance(call, dict) or (wanted and call.get("id") != wanted):
-                continue
-            function = call.get("function") or {}
-            args = str(function.get("arguments") or "")
-            if len(args) > 120:
-                args = args[:117] + "..."
-            name = function.get("name") or "the tool"
-            return f"[result of {name} {args} elided to save context; call it again if you need it]"
-    return ELIDED
-
-
 def fit(
     messages: list[Message],
     *,
@@ -139,7 +124,6 @@ def fit(
     tools: list[dict[str, Any]] | None = None,
     keep_tool_results: int = 3,
     state: FitState | None = None,
-    informative_stubs: bool = False,
 ) -> list[Message]:
     """Return a copy of ``messages`` that fits ``n_ctx - reserve`` (best effort).
 
@@ -151,13 +135,13 @@ def fit(
         if m.get("role") == "tool" and isinstance(m.get("content"), str):
             m["content"] = truncate_text(m["content"])
     if state is not None:
-        return _fit_stable(out, budget, tools, state, informative_stubs)
+        return _fit_stable(out, budget, tools, state)
     if estimate_tokens(out, tools) <= budget:
         return out
 
     tool_idx = [i for i, m in enumerate(out) if m.get("role") == "tool"]
     for i in tool_idx[: max(len(tool_idx) - keep_tool_results, 0)]:
-        out[i]["content"] = _stub(out, i, informative_stubs)
+        out[i]["content"] = ELIDED
     if estimate_tokens(out, tools) <= budget:
         return out
 
@@ -196,11 +180,10 @@ def _fit_stable(
     budget: int,
     tools: list[dict[str, Any]] | None,
     state: FitState,
-    informative: bool,
 ) -> list[Message]:
-    """Apply the cut in ``state``; when the result does not fit, extend the
-    cut (stubs first, then whole groups, oldest first) down to ``LOW_WATER``
-    of the budget and remember it."""
+    """Apply the cut in ``state``; when the result does not fit, extend it:
+    stubs down to ``LOW_WATER`` of the budget, then whole groups, oldest
+    first, only until it fits. The cut is remembered."""
     tool_idx = [i for i, m in enumerate(out) if m.get("role") == "tool"]
     # Results already stubbed stay stubbed. A new cut may stub down to the
     # newest result: keeping the newest ``keep_tool_results`` would move the
@@ -211,7 +194,7 @@ def _fit_stable(
     def assemble() -> list[Message]:
         stubbed = [dict(m) for m in out]
         for i in tool_idx[: state.elided]:
-            stubbed[i]["content"] = _stub(out, i, informative)
+            stubbed[i]["content"] = ELIDED
         system, droppable, protected = _split(stubbed)
         state.dropped = min(state.dropped, len(droppable))
         kept = droppable[state.dropped :] + protected
@@ -225,7 +208,7 @@ def _fit_stable(
         state.elided += 1
         fitted = assemble()
     system, droppable, _protected = _split(out)
-    while state.dropped < len(droppable) and estimate_tokens(fitted, tools) > target:
+    while state.dropped < len(droppable) and estimate_tokens(fitted, tools) > budget:
         state.dropped += 1
         fitted = assemble()
     return fitted

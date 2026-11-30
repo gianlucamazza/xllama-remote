@@ -42,17 +42,6 @@ PROMPT = (
 )
 
 
-# The sections practice from coding agents (Claude Code's summary keeps intent,
-# files, errors, pending tasks, current work and the next step), cut to what a
-# 2–8k context can hold. Behind the "compact-structured" eval variant.
-PROMPT_STRUCTURED = (
-    "Summarize the conversation above so it can be continued without it, in these short "
-    "sections. Goal: what the user wants. Facts: names, numbers, file names, contents and "
-    "command results, copied exactly. Decisions: what was agreed or done. Open: what is "
-    "still to do. Next: the very next step. At most 150 words, no preamble."
-)
-
-
 class CompactionError(Exception):
     """Compaction could not produce a summary; the history is left as it was."""
 
@@ -98,14 +87,13 @@ def request(
     n_ctx: int,
     max_tokens: int,
     language: str | None,
-    prompt: str = PROMPT,
 ) -> list[Message]:
     """The summarisation request, cut from the oldest side to fit ``n_ctx``."""
     system = {"role": "system", "content": "You summarize conversations." + instruction(language)}
     rendered = transcript(older)
 
     def build(text: str) -> list[Message]:
-        wrapped = f"<conversation>\n{text}\n</conversation>\n\n{prompt}"
+        wrapped = f"<conversation>\n{text}\n</conversation>\n\n{PROMPT}"
         return [system, {"role": "user", "content": wrapped}]
 
     budget = n_ctx - reply_reserve(max_tokens)
@@ -133,7 +121,6 @@ def compact(
     max_tokens: int = SUMMARY_TOKENS,
     sampling: Sampling | None = None,
     language: str | None = None,
-    prompt: str = PROMPT,
 ) -> Compacted:
     """Summarise everything before the latest exchange (system message kept)."""
     system = [m for m in history[:1] if m.get("role") == "system"]
@@ -145,7 +132,7 @@ def compact(
     if not older:
         raise CompactionError("nothing to compact before the latest exchange")
     done = client.complete(
-        request(older, n_ctx=n_ctx, max_tokens=max_tokens, language=language, prompt=prompt),
+        request(older, n_ctx=n_ctx, max_tokens=max_tokens, language=language),
         model=model,
         max_tokens=max_tokens,
         sampling=sampling,

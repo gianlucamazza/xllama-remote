@@ -162,7 +162,9 @@ TASK_SHOWN = (
     "completion_tokens_reasoning",
     "prompt_tokens_cached",
 )
-SHOWN_BY_SUITE = {"v1": SHOWN, "task": TASK_SHOWN}
+# A recall report is a v1-style report of chat cases: the reply's content and language.
+RECALL_SHOWN = ("by_category", "language_match", "prompt_tokens_cached", "empty_replies")
+SHOWN_BY_SUITE = {"v1": SHOWN, "task": TASK_SHOWN, "recall": RECALL_SHOWN}
 
 
 def check_metrics(results: list[CaseResult], suite: str = "v1") -> dict[str, str]:

@@ -210,8 +210,8 @@ def pull(
 VARIANT_HELP = (
     "Harness variant: base, extra-tools, web, lang, lang-full, mirror, "
     "env-user, env-history, env-system, env-off, protocol-auto, protocol-required, "
-    "protocol-after-call, protocol-after-call-env-off, ctx-stable, ctx-stable-stubs, "
-    "compact, compact-structured."
+    "protocol-after-call, protocol-after-call-env-off, ctx-minimal, "
+    "compact."
 )
 
 
