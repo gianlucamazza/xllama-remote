@@ -75,9 +75,7 @@ def run(model: str, rounds: int, mode: str) -> list[dict[str, Any]]:
             messages = full[: 2 + 2 * step]
             fitted = fit(messages, n_ctx=prof.n_ctx, reserve=reserve, tools=schemas, state=state)
             start = time.monotonic()
-            done = client.complete(
-                fitted, model=model, max_tokens=8, tools=schemas
-            )
+            done = client.complete(fitted, model=model, max_tokens=8, tools=schemas)
             seconds = time.monotonic() - start
             usage = done.usage
             rows.append(
