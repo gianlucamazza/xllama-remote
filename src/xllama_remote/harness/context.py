@@ -49,6 +49,7 @@ class FitState:
 
     elided: int = 0  # the oldest tool results replaced by a stub
     dropped: int = 0  # the oldest droppable turn groups left out
+    old_env_out: bool = False  # environment blocks before the current turn left out
 
 
 def estimate_tokens(messages: list[Message], tools: list[dict[str, Any]] | None = None) -> int:
@@ -124,6 +125,7 @@ def fit(
     tools: list[dict[str, Any]] | None = None,
     keep_tool_results: int = 3,
     state: FitState | None = None,
+    drop_old_env: bool = False,
 ) -> list[Message]:
     """Return a copy of ``messages`` that fits ``n_ctx - reserve`` (best effort).
 
@@ -135,7 +137,7 @@ def fit(
         if m.get("role") == "tool" and isinstance(m.get("content"), str):
             m["content"] = truncate_text(m["content"])
     if state is not None:
-        return _fit_stable(out, budget, tools, state)
+        return _fit_stable(out, budget, tools, state, drop_old_env)
     if estimate_tokens(out, tools) <= budget:
         return out
 
@@ -172,6 +174,7 @@ def _fit_stable(
     budget: int,
     tools: list[dict[str, Any]] | None,
     state: FitState,
+    drop_old_env: bool = False,
 ) -> list[Message]:
     """Apply the cut in ``state``; when the result does not fit, extend it:
     stubs down to ``LOW_WATER`` of the budget, then whole groups, oldest
@@ -194,8 +197,10 @@ def _fit_stable(
             stubbed[i]["content"] = ELIDED
         system, droppable, protected = _split(stubbed)
         state.dropped = min(state.dropped, len(droppable))
-        kept = droppable[state.dropped :] + protected
-        return system + [m for g in kept for m in g]
+        kept = droppable[state.dropped :]
+        if state.old_env_out:  # superseded by the current turn's block
+            kept = [g for g in kept if not environment.is_block(g[0])]
+        return system + [m for g in kept + protected for m in g]
 
     fitted = assemble()
     if estimate_tokens(fitted, tools) <= budget:
@@ -203,6 +208,9 @@ def _fit_stable(
     target = int(budget * LOW_WATER)
     while state.elided < stubbable and estimate_tokens(fitted, tools) > target:
         state.elided += 1
+        fitted = assemble()
+    if drop_old_env and not state.old_env_out and estimate_tokens(fitted, tools) > budget:
+        state.old_env_out = True
         fitted = assemble()
     _system, droppable, _protected = _split(out)
     while state.dropped < len(droppable) and estimate_tokens(fitted, tools) > budget:

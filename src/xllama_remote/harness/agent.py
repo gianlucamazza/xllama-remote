@@ -235,7 +235,12 @@ class Agent:
         protocol: Protocol | None = None,
         fit_state: FitState | None = None,
         stable_fit: bool = True,
+        drop_old_env: bool = False,
+        compact_env: bool = False,
     ) -> None:
+        # Measured candidates (eval variants ctx-env-first, env-compact).
+        self.drop_old_env = drop_old_env
+        self.compact_env = compact_env
         # A stable context cut (harness/context.py), kept across this run's
         # requests, or across turns when the runtime passes its own;
         # ``stable_fit=False`` fits each request on its own (the old ladder).
@@ -298,6 +303,8 @@ class Agent:
         base = [m for m in history or [] if m.get("role") != "system"]
         # One block per task, stored with it (see harness/environment.py).
         env = environment.block(self.permissions.cwd)
+        if self.compact_env and self.environment == "user":
+            env = environment.compact(env, base)
         block = [{"role": "user", "content": env}] if self.environment == "user" else []
         return [self.system_message(language, env), *base], block
 
@@ -646,6 +653,7 @@ class Agent:
             reserve=reply_reserve(self.max_tokens),
             tools=schemas or None,
             state=state,
+            drop_old_env=self.drop_old_env,
         )
 
     def _execute(self, call: ToolCall, offered: list[Tool]) -> tuple[str, bool]:

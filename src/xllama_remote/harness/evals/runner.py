@@ -80,6 +80,26 @@ VARIANTS: dict[str, dict[str, Any]] = {
     # Context fitting (harness/context.py): "base" keeps a stable cut for the
     # run; ctx-minimal fits each request on its own (the earlier ladder).
     "ctx-minimal": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "minimal": True},
+    # Candidates for long chats on a small context (measured, then kept or removed):
+    # the old environment blocks go first when the history overflows; a block
+    # that repeats only what changed; a small profile offered whole.
+    "env-history-env-first": {
+        "environment": DEFAULT_PLACEMENT,
+        "explicit_language": False,
+        "history_env": True,
+        "env_first": True,
+    },
+    "env-history-compact": {
+        "environment": DEFAULT_PLACEMENT,
+        "explicit_language": False,
+        "history_env": True,
+        "compact_env": True,
+    },
+    "tools-all-small": {
+        "environment": DEFAULT_PLACEMENT,
+        "explicit_language": False,
+        "all_tools": True,
+    },
     # Recall suite: summarize the history each time it passes AUTO_COMPACT of
     # its budget (an auto-compaction), instead of letting the ladder drop turns.
     "compact": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "compact": True},
@@ -238,6 +258,8 @@ def _run_agent(s: _Setup) -> _Run:
         language_mirror=s.variant.get("mirror"),
         protocol=s.variant.get("protocol"),
         stable_fit=not s.variant.get("minimal"),
+        drop_old_env=bool(s.variant.get("env_first")),
+        compact_env=bool(s.variant.get("compact_env")),
         **s.options,
     )
     _check_protocol(agent, s.variant)
@@ -379,6 +401,8 @@ def _run_task(s: _Setup) -> _Run:
         language_mirror=s.variant.get("mirror"),
         protocol=s.variant.get("protocol"),
         stable_fit=not s.variant.get("minimal"),
+        drop_old_env=bool(s.variant.get("env_first")),
+        compact_env=bool(s.variant.get("compact_env")),
         **s.options,
     )
     _check_protocol(agent, s.variant)
@@ -528,7 +552,12 @@ def _one(
         pool += EXTRA
     if case.mode == "task":
         return _one_task(client, model, case, judge, options, variant, prof, pool, start)
-    history = _history(case, root, stored_env=bool(variant.get("history_env")))
+    history = _history(
+        case,
+        root,
+        stored_env=bool(variant.get("history_env")),
+        compact=bool(variant.get("compact_env")),
+    )
     tools = (
         []
         if case.mode == "chat"
@@ -537,6 +566,7 @@ def _one(
             case.prompt,
             max_tools=prof.max_tools if prof is not None else 6,
             history=history,
+            all_when_small=bool(variant.get("all_tools")),
         )
     )
     setup = _Setup(client, model, case, root, history, tools, variant, prof, options)
@@ -576,7 +606,12 @@ def _one_task(
     pool: list[Tool],
     start: float,
 ) -> CaseResult:
-    tools = offered_tools(pool, case.prompt, max_tools=prof.max_tools if prof is not None else 6)
+    tools = offered_tools(
+        pool,
+        case.prompt,
+        max_tools=prof.max_tools if prof is not None else 6,
+        all_when_small=bool(variant.get("all_tools")),
+    )
     error = None
     # A cleanup failure (a file the run made unreadable) must not end the eval.
     with tempfile.TemporaryDirectory(
@@ -657,14 +692,20 @@ def _case_result(
     )
 
 
-def _history(case: Case, root: Path, *, stored_env: bool) -> list[dict[str, Any]]:
-    """The case's prior turns; with ``stored_env``, as a session stores them."""
+def _history(
+    case: Case, root: Path, *, stored_env: bool, compact: bool = False
+) -> list[dict[str, Any]]:
+    """The case's prior turns; with ``stored_env``, as a session stores them
+    (with ``compact``, each block after the first only with what changed)."""
     if not stored_env:
         return list(case.history)
     out: list[dict[str, Any]] = []
     for m in case.history:
         if m.get("role") == "user":
-            out.append(environment.message(root))
+            block = environment.message(root)
+            if compact:
+                block["content"] = environment.compact(block["content"], out)
+            out.append(block)
         out.append(dict(m))
     return out
 
