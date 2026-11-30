@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.3.2 (released 2026-11-30)
+
+Fixes only (CHANGELOG `[0.3.2]`): an empty model reply is reported instead of ending the turn in silence (#115), `list_dir` in a home workspace counts dotfiles as hidden, not protected (#116); httpx 0.29 and typer 0.29.3 in `uv.lock` (#110).
+
 ## v0.3.1 (released 2026-11-29)
 
 Fixes only (CHANGELOG `[0.3.1]`): bounded file reads (#98), no orphaned shell or hook processes and a prompt cancel (#100), daemon leases, event loop and memory (#102, #107), `/health` read again after a failure (#103), the web client's `max_tokens` note (#104), fullscreen error reports (#108); CI now runs the sandbox and web-client tests (#106).
