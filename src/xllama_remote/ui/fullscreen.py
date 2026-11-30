@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import signal
 import threading
 import time
@@ -50,6 +51,7 @@ from xllama_remote.ui.tool_picker import tools_layout, trust_layout
 from xllama_remote.ui.transcript import Transcript, WriteRole
 
 T = TypeVar("T")
+log = logging.getLogger(__name__)
 
 
 def _single_line(text: str) -> str:
@@ -127,6 +129,9 @@ class FullscreenChat:
         self._started = 0.0
         self._closed = False
         self._dismiss: Callable[[], None] | None = None
+        # One modal at a time: a second approval waits for the first to close.
+        self._modal_lock = threading.Lock()
+        self.error_hint = ""  # " · details in <log file>", set by the session
         self._submit: Callable[[str], None]
         self._interrupt: Callable[[], None]
 
@@ -220,12 +225,16 @@ class FullscreenChat:
                     "system": "italic",
                     "metadata": "dim",
                     "tool": "bold fg:ansiyellow",
+                    "warning": "bold fg:ansiyellow",
                     "error": "bold fg:ansired",
                     "thinking": "italic",
                     "partial": "bold italic",
                 }
             ),
         )
+        # Alt+Y is Esc then y. Esc alone (deny, close) waits this long for a
+        # second key, not prompt_toolkit's default second.
+        self._app.timeoutlen = 0.15
 
     def _visible_page(self) -> Transcript:
         return self._result.page if self._result.visible else self._transcript
@@ -377,6 +386,7 @@ class FullscreenChat:
         termination_signal: int | None = None
 
         def ready() -> None:
+            asyncio.get_running_loop().set_exception_handler(self._ui_error)
             self._app.create_background_task(self._animate())
             if self._closed or termination_signal is not None:
                 self._exit_app()
@@ -390,7 +400,7 @@ class FullscreenChat:
         main_thread = threading.current_thread() is threading.main_thread()
         old_handler = signal.signal(signal.SIGTERM, terminate) if main_thread else None
         try:
-            self._app.run(pre_run=ready)
+            self._app.run(pre_run=ready, set_exception_handler=False)
         except EOFError:
             pass
         finally:
@@ -399,6 +409,31 @@ class FullscreenChat:
                 signal.signal(signal.SIGTERM, old_handler)
         if termination_signal is not None:
             raise SystemExit(128 + termination_signal)
+
+    def _ui_error(self, _loop: asyncio.AbstractEventLoop, context: dict[str, object]) -> None:
+        """A bug in a key handler or a paint: log it, name it, keep the chat.
+
+        prompt_toolkit's own handler prints the traceback over the screen and
+        waits for Enter; the chat would be unusable and the text lost."""
+        exc = context.get("exception")
+        log.error(
+            "unexpected error in the chat: %s",
+            context.get("message"),
+            exc_info=exc if isinstance(exc, BaseException) else None,
+        )
+        if isinstance(exc, BaseException):
+            name = type(exc).__name__
+            text = f"{name}: {exc}" if str(exc) else name
+        else:
+            text = str(context.get("message") or "unexpected error")
+        self._transcript.write(f"{literal(text)}{self.error_hint}\n", role="error")
+        self._app.invalidate()
+
+    def record(self, text: str, *, role: WriteRole = "system") -> None:
+        """Into the conversation even during a command: a change of model,
+        tools or language stays visible after the command's panel closes."""
+        self._transcript.write(text, role=role)
+        self._redraw()
 
     def write(self, text: str, *, role: WriteRole = "system") -> None:
         with self._state_lock:
@@ -482,19 +517,20 @@ class FullscreenChat:
                         answer.set_exception(exc)
             self._redraw()
 
-        with self._state_lock:
-            if self._closed or self._dismiss is not None or not self._post(open_modal):
-                return cancel
-            self._dismiss = lambda: answer.set_result(cancel)
-        if jobs is not None:
-            # Wake the worker either for a selected model's detail probe or
-            # when the modal closes. Only this worker uses the backend client.
-            answer.add_done_callback(lambda _answer: jobs.put(None))
-            while not answer.done():
-                job = jobs.get()
-                if job is not None and not answer.done():
-                    job()
-        return answer.result()
+        with self._modal_lock:
+            with self._state_lock:
+                if self._closed or self._dismiss is not None or not self._post(open_modal):
+                    return cancel
+                self._dismiss = lambda: answer.set_result(cancel)
+            if jobs is not None:
+                # Wake the worker either for a selected model's detail probe or
+                # when the modal closes. Only this worker uses the backend client.
+                answer.add_done_callback(lambda _answer: jobs.put(None))
+                while not answer.done():
+                    job = jobs.get()
+                    if job is not None and not answer.done():
+                        job()
+            return answer.result()
 
     def choose_model(
         self,

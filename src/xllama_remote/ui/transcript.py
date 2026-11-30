@@ -18,7 +18,9 @@ from rich.text import Text
 
 from xllama_remote.ui.output import literal
 
-WriteRole = Literal["plain", "command", "system", "tool", "error", "thinking", "metadata"]
+WriteRole = Literal[
+    "plain", "command", "system", "warning", "tool", "error", "thinking", "metadata"
+]
 _Role = Literal["user", "assistant", "partial", "stream"] | WriteRole
 _LABELS = {
     "user": "You",
@@ -27,6 +29,7 @@ _LABELS = {
     "partial": "Assistant · partial reply",
     "system": "System",
     "tool": "Tool",
+    "warning": "Warning",
     "error": "Error",
     "thinking": "Thinking",
 }
@@ -126,7 +129,7 @@ class _Entry:
             rendered = self.document.rows(console)
             if rendered:
                 return rows + rendered
-        if self.role in {"system", "command", "error", "thinking", "metadata"}:
+        if self.role in {"system", "command", "warning", "error", "thinking", "metadata"}:
             style = "class:metadata" if self.role == "metadata" else ""
             rows.extend(
                 [(style, row.plain)] for row in Text(self.text.expandtabs(4)).wrap(console, width)

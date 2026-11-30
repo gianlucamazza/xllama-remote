@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from xllama_remote.harness.cancel import CancelToken
 from xllama_remote.harness.tools.registry import ALIASES as TOOL_ALIASES
-from xllama_remote.ui import output
+from xllama_remote.ui import logfile, output
 from xllama_remote.ui.fullscreen import ChatHeader, FullscreenChat
 from xllama_remote.ui.repl import Repl
 
@@ -34,10 +34,24 @@ def chat_header(repl: Repl) -> ChatHeader:
 
 
 def run_fullscreen(repl: Repl, model_ids: Callable[[], Sequence[str]]) -> None:
+    with logfile.to_file() as log_file:
+        _run(repl, model_ids, f" · details in {logfile.shown(log_file)}" if log_file else "")
+
+
+def _run(repl: Repl, model_ids: Callable[[], Sequence[str]], error_hint: str) -> None:
     title = chat_header(repl)
 
     screen = FullscreenChat(header=lambda: title, models=model_ids)
+    screen.error_hint = error_hint
     repl.attach_screen(screen)
+
+    def refresh_header() -> None:
+        # On the turn worker, right after a change of model, tools or language:
+        # the header shows it during the turn, not only when the turn ends.
+        nonlocal title
+        title = chat_header(repl)
+
+    repl.on_state = refresh_header
     repl.choose_trust = screen.choose_trust
     repl.pick_tools = screen.choose_tools
     repl.ask_write = screen.approve_write
@@ -57,7 +71,7 @@ def run_fullscreen(repl: Repl, model_ids: Callable[[], Sequence[str]]) -> None:
             # what gets here is a bug: name it and keep its traceback in the log.
             log.exception("turn failed")
             text = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
-            screen.write(f"{output.literal(text)}\n", role="error")
+            screen.write(f"{output.literal(text)}{error_hint}\n", role="error")
         finally:
             screen.finish()
 
