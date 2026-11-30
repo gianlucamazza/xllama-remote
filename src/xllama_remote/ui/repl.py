@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -131,6 +132,10 @@ class Repl:
         self.where = ""  # "xbox" (profile) or the host, for the header line
         self.fresh_model = False  # a /model switch since the last reply (footer wording)
         self.startup_notes: list[str] = []
+        # A change of model, tools, language or history: told in the transcript,
+        # where it stays, not in the command panel that the next Enter closes.
+        self._recording = False
+        self.on_state: Callable[[], None] | None = None  # e.g. redraw the header
 
     # The conversation lives in the runtime; these read and set it there.
     @property
@@ -188,12 +193,34 @@ class Repl:
         codes = {"dim": "2", "red": "31", "yellow": "33"}
         return f"\x1b[{codes[style]}m{text}\x1b[0m"
 
+    @contextmanager
+    def _state_change(self) -> Iterator[None]:
+        """Lines written inside go to the transcript in fullscreen, even while
+        a command's output fills the panel; then the header is refreshed."""
+        self._recording = self.screen is not None
+        try:
+            yield
+        finally:
+            self._recording = False
+            if self.on_state is not None:
+                self.on_state()
+
     def note(self, text: str) -> None:
         """Information: indented, dimmed."""
+        if self._recording and self.screen is not None:
+            self.screen.record("  " + output.literal(text) + "\n")
+            return
         self.err.write(self._styled("  " + output.literal(text), "dim") + "\n")
         self.err.flush()
 
     def _warn(self, text: str) -> None:
+        if self.screen is not None:
+            line = "  " + output.literal(text) + "\n"
+            if self._recording:
+                self.screen.record(line, role="warning")
+            else:
+                self.screen.write(line, role="warning")
+            return
         self.err.write(self._styled("  " + output.literal(text), "yellow") + "\n")
         self.err.flush()
 
@@ -205,6 +232,9 @@ class Repl:
         self.err.flush()
 
     def _say(self, text: str, *, to_err: bool = False) -> None:
+        if self._recording and self.screen is not None:
+            self.screen.record(output.literal(text) + "\n")
+            return
         stream = self.err if to_err else self.out
         stream.write(output.literal(text) + "\n")
         stream.flush()
@@ -294,20 +324,25 @@ class Repl:
         elif cmd == "/tools" and (not arg or known_profile(arg) or arg == "ask"):
             self._tools(arg)
         elif cmd == "/lang":
-            self.runtime.set_language(normalize(arg) if arg not in ("", "auto", "off") else None)
-            shown = NAMES.get(st.language or "", st.language) or "auto (the model mirrors you)"
-            self._say(f"reply language: {shown}", to_err=True)
-            if self.on_language is not None:
-                self.on_language(st.language)
+            with self._state_change():
+                self.runtime.set_language(
+                    normalize(arg) if arg not in ("", "auto", "off") else None
+                )
+                shown = NAMES.get(st.language or "", st.language) or "auto (the model mirrors you)"
+                self._say(f"reply language: {shown}", to_err=True)
+                if self.on_language is not None:
+                    self.on_language(st.language)
             self.runtime.warm()  # the system message names the reply language
         elif cmd == "/thinking" and arg in ("on", "off"):
-            self.runtime.set_show_thinking(arg == "on")
-            self._say(f"thinking: {'shown' if st.show_thinking else 'hidden'}", to_err=True)
+            with self._state_change():
+                self.runtime.set_show_thinking(arg == "on")
+                self._say(f"thinking: {'shown' if st.show_thinking else 'hidden'}", to_err=True)
         elif cmd == "/clear":
-            self.runtime.clear()
-            if self.screen is not None:
-                self.screen.clear_transcript()
-            self._say("history cleared", to_err=True)
+            with self._state_change():
+                self.runtime.clear()
+                if self.screen is not None:
+                    self.screen.clear_transcript()
+                self._say("history cleared", to_err=True)
         elif cmd == "/compact" and arg in ("", "trim"):
             self._compact(trim=arg == "trim")
         else:
@@ -338,11 +373,13 @@ class Repl:
                 self.disable_launch_edits()
             self.accept_edits = False
             self._edit_folder = None
-            self._say("Workspace writes now ask for approval.")
+            with self._state_change():
+                self._say("Workspace writes now ask for approval.")
             return
         chosen = self.select_tools(profile) if self.select_tools is not None else profile
-        self.runtime.set_tools(chosen)
-        self._say(f"tools: {self.state.tools}", to_err=True)
+        with self._state_change():
+            self.runtime.set_tools(chosen)
+            self._say(f"tools: {self.state.tools}", to_err=True)
         self.runtime.warm()  # other tool schemas, so another prompt opening
 
     def _approve_tool(self, request: ApprovalRequest) -> bool:
@@ -371,21 +408,22 @@ class Repl:
             self._error(done.error)
             return False
         self.fresh_model = done.model != done.previous
-        self._say(f"model: {done.model}", to_err=True)
-        for note in done.notes:
-            self.note(note)
-        for warning in done.warnings:
-            self._warn(warning)
-        if self.on_language is not None:
-            self.on_language(self.state.language)
-        if self.on_model is not None and done.model:
-            try:
-                saved = self.on_model(done.model)
-            except XlrError as exc:
-                self._warn(f"the default model was not saved: {exc}")
-            else:
-                if saved:
-                    self.note(saved)
+        with self._state_change():
+            self._say(f"model: {done.model}", to_err=True)
+            for note in done.notes:
+                self.note(note)
+            for warning in done.warnings:
+                self._warn(warning)
+            if self.on_language is not None:
+                self.on_language(self.state.language)
+            if self.on_model is not None and done.model:
+                try:
+                    saved = self.on_model(done.model)
+                except XlrError as exc:
+                    self._warn(f"the default model was not saved: {exc}")
+                else:
+                    if saved:
+                        self.note(saved)
         self.runtime.warm()  # last: the new model's system message and tools
         return True
 
@@ -593,6 +631,8 @@ class Repl:
                     self.screen.write(text, role="tool")
                 elif event.kind == "denied":
                     self.screen.write(text, role="error")
+                elif event.kind in {"warning", "retry"}:
+                    self.screen.write(text, role="warning")
                 else:
                     self.screen.write(text)
         else:

@@ -7,9 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Fullscreen chat: errors no longer garble the screen.** A traceback was written over the chat by Python's fallback logger and lost on exit, and a bug in a key handler or a paint stopped the chat behind a "Press ENTER" prompt. While the chat runs, records go to a rotating log file (`~/.local/state/xlr/log/xlr.log` on Linux); the error is named in the conversation with that path, and the chat keeps running.
+- **Fullscreen chat: a change of model, tools, language, thinking or history stays in the conversation.** It was written only in the command panel that the next Enter closes, so after `/model` the conversation still showed the previous model's notes. The header is also updated as soon as the change is made, not at the end of the command.
+- **Fullscreen chat: warnings are yellow and labelled `Warning`** (retries, empty or cut-off replies, a default that was not saved) instead of plain `System` lines.
+- **Fullscreen chat: Esc answers at once** in an approval or a picker, instead of after a one-second wait for an Alt key.
+- **Fullscreen chat: a second approval waits for the first** instead of being denied without being shown.
+
 ### Changed
 
 - **The model picker is easier to read.** Rows are ordered this chat's model, the saved default (now marked `[default]`, also in the `--plain-repl` list), the loaded model, the other downloaded ones A–Z, then models not downloaded. Each row shows the backend's name (format and size on xllama) in a column after the id. The details pane lists languages and sampling as well, uses up to 8 rows, and explains `[this chat]` next to another model's `[active on backend]`: "Loads on the next reply (… is loaded now)".
+||||||| 86cecba
 
 ## [0.4.0] - 2026-11-30
 

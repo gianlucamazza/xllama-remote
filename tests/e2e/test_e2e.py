@@ -48,6 +48,7 @@ class Env:
             XDG_RUNTIME_DIR=str(root / "run"),
             XDG_DATA_HOME=str(root / "data"),
             XDG_CACHE_HOME=str(root / "cache"),
+            XDG_STATE_HOME=str(root / "state"),
             XLR_BASE_URL=fake.url,
             XLR_OFFLINE="1",
             XLR_WAIT="15",  # the busy retry on, as by default (30 s)
