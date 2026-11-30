@@ -8,6 +8,7 @@ File format (``config.toml`` in the platform config dir)::
 
     default_profile = "living-room"
     base_url = "http://<console-ip>:11434/v1"   # legacy / fallback
+    model = "lfm25-8b-a1b"                      # default model for that fallback
 
     [profiles.living-room]
     base_url = "http://<console-ip>:11434/v1"
@@ -213,9 +214,10 @@ def resolve(
             known = ", ".join(sorted(profiles)) or "none"
             raise ConfigError(f"Unknown profile {profile_name!r} (known: {known}).")
         profile = profiles[profile_name]
-    model = env.get(ENV_MODEL) or (
-        profile.get("model") if isinstance(profile.get("model"), str) else None
-    )
+    # The default model belongs to the table that holds the URL it is used
+    # with: the profile's, else the top-level one.
+    saved = profile.get("model") if profile_name else data.get("model")
+    model = env.get(ENV_MODEL) or (saved if isinstance(saved, str) and saved else None)
     backend = str(env.get(ENV_BACKEND) or profile.get("backend") or data.get("backend") or "auto")
     if backend not in BACKENDS:
         raise ConfigError(f"backend must be one of {', '.join(BACKENDS)} (got {backend!r}).")
@@ -304,6 +306,37 @@ def save_profile(
         data["profiles"] = profiles
         if make_default:
             data["default_profile"] = name
+    return path
+
+
+def saved_default_model(profile: str | None, *, config_path: Path | None = None) -> str | None:
+    """The default model written in the file for ``profile`` (else top level),
+    whatever ``XLR_MODEL`` says."""
+    data = load_file(config_path)
+    table = _profiles(data).get(profile, {}) if profile else data
+    saved = table.get("model")
+    return saved if isinstance(saved, str) and saved else None
+
+
+def save_default_model(
+    model: str | None, *, profile: str | None, config_path: Path | None = None
+) -> Path:
+    """Set (or, with None, clear) the default model: ``[profiles.<profile>] model``,
+    else the top-level ``model`` used with the top-level ``base_url``."""
+    path = config_path if config_path is not None else config_file_path()
+    with _edit_file(path) as data:
+        target: dict[str, Any] = data
+        if profile:
+            found = _profiles(data)
+            if profile not in found:
+                known = ", ".join(sorted(found)) or "none"
+                raise ConfigError(f"Unknown profile {profile!r} (known: {known}).")
+            target = found[profile]
+            data["profiles"] = found
+        if model:
+            target["model"] = model
+        else:
+            target.pop("model", None)
     return path
 
 

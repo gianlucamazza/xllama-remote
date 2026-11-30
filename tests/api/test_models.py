@@ -53,6 +53,6 @@ def test_models_command_highlights_active_entry(runner: CliRunner, configured_en
     assert route.called
     lines = [line.strip() for line in result.output.splitlines() if line.strip()]
     assert "lfm25-230m" in result.output
-    assert "lfm25-350m  [active]" in result.output
-    active_lines = [line for line in lines if "[active]" in line]
-    assert active_lines == ["lfm25-350m  [active]"]
+    assert "lfm25-350m  [active, default]" in result.output
+    active_lines = [line for line in lines if "[active" in line]
+    assert active_lines == ["lfm25-350m  [active, default]"]

@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
-"""``xlr model ls|pull|show|eval``: models on the backend and the tool-use suite."""
+"""``xlr model ls|show|use|pull|eval``: models on the backend and the tool-use suite."""
 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -11,10 +12,12 @@ import typer
 from rich.progress import BarColumn, DownloadColumn, Progress, TextColumn, TransferSpeedColumn
 
 from xllama_remote.api import catalog
+from xllama_remote.api import config as cfgmod
 from xllama_remote.api.client import XllamaClient
-from xllama_remote.api.errors import XlrError
+from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.api.wire import ModelInfo
 from xllama_remote.cli.state import JsonOpt, State, fail, state
+from xllama_remote.harness import model_choice
 from xllama_remote.ui import output
 
 SAMPLING_FIELDS = ("temperature", "top_p", "top_k", "repetition_penalty")
@@ -26,9 +29,12 @@ def register(app: typer.Typer) -> None:
     app.add_typer(model_app, name="model")
 
 
-def format_model_line(model: ModelInfo) -> str:
-    """One list line. The loaded model is marked active; non-chat models say so."""
+def format_model_line(model: ModelInfo, *, default: str | None = None) -> str:
+    """One list line. The loaded model is marked active, the configured one
+    default; non-chat models say so."""
     marks = ["active"] if model.active else []
+    if default is not None and model.id == default:
+        marks.append("default")
     if not catalog.is_chat(model.id, model.raw):
         marks.append(catalog.facts(model.id, model.raw)["role"] or "not for chat")
     return f"{model.id}  [{', '.join(marks)}]" if marks else model.id
@@ -67,8 +73,10 @@ def ls(ctx: typer.Context, as_json: JsonOpt = False) -> None:
     con = output.out()
     if not entries:
         con.print("No models on this backend.")
+    default = st.cfg().model
     for m in entries:
-        con.print(format_model_line(m), markup=False, style="bold" if m.active else None)
+        line = format_model_line(m, default=default)
+        con.print(line, markup=False, style="bold" if m.active else None)
 
 
 @model_app.command("show")
@@ -110,6 +118,44 @@ def show(
         shown = ", ".join(value) if isinstance(value, list) else value
         ignored = "  (ignored by this backend)" if name in info["sampling_ignored"] else ""
         con.print(f"  {name}: {shown}  [{src.get(name, 'default')}]{ignored}", markup=False)
+
+
+@model_app.command("use")
+def use(
+    ctx: typer.Context,
+    model_id: Annotated[str | None, typer.Argument(metavar="[ID]")] = None,
+    unset: Annotated[
+        bool, typer.Option("--unset", help="Clear the default: start on the backend's own.")
+    ] = False,
+) -> None:
+    """Show or set the default model for new sessions (as /model does in the REPL).
+
+    It is saved in the active profile, else at the top of the config file. An
+    id is checked against the backend's list like /model; `-m` and XLR_MODEL
+    still win for a single run."""
+    st = state(ctx)
+    try:
+        if unset:
+            if model_id is not None:
+                raise ConfigError("Pass an ID or --unset, not both.")
+            said = st.save_default_model(None)
+        elif model_id is None:
+            cfg = st.cfg()
+            said = f"default model: {cfg.model or 'none (the backend chooses)'}"
+            if os.environ.get(cfgmod.ENV_MODEL):
+                said += f" (from {cfgmod.ENV_MODEL})"
+        else:
+            with st.client() as client:
+                listed = st.models_or_empty(client)
+                verdict = model_choice.validate(model_id, listed, st.backend(client))
+            if not verdict.ok or verdict.model is None:
+                raise ConfigError(f"{verdict.note}.")
+            if verdict.note:
+                output.err().print(f"[yellow]note:[/] {verdict.note}", highlight=False)
+            said = st.save_default_model(verdict.model)
+    except XlrError as exc:
+        fail(exc)
+    output.out().print(said, markup=False)
 
 
 @model_app.command("pull")

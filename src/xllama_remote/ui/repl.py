@@ -124,6 +124,8 @@ class Repl:
         self.pick_model: Callable[[Sequence[ModelChoice]], str | None] | None = None
         self.select_tools: Callable[[str], str] | None = None
         self.on_language: Callable[[str | None], None] | None = None
+        # After a /model switch: keep it as the default; returns a note.
+        self.on_model: Callable[[str], str | None] | None = None
         self.where = ""  # "xbox" (profile) or the host, for the header line
         self.fresh_model = False  # a /model switch since the last reply (footer wording)
         self.startup_notes: list[str] = []
@@ -374,6 +376,14 @@ class Repl:
             self._warn(warning)
         if self.on_language is not None:
             self.on_language(self.state.language)
+        if self.on_model is not None and done.model:
+            try:
+                saved = self.on_model(done.model)
+            except XlrError as exc:
+                self._warn(f"the default model was not saved: {exc}")
+            else:
+                if saved:
+                    self.note(saved)
         self.runtime.warm()  # last: the new model's system message and tools
         return True
 

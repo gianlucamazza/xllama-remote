@@ -4,6 +4,7 @@ shared options, and how a failure exits."""
 
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -116,17 +117,19 @@ class State:
     ) -> str:
         """The model to start with (``harness/model_choice`` rules).
 
-        ``-m``, then a resumed session's model, then the config's; else the
-        active chat model, else the first one. An explicit or configured id that
-        ``validate`` refuses is an error with its hint; a session's refused
-        model (deleted, renamed) falls back to the default with a note, so the
-        conversation can still be resumed."""
+        ``-m``, then a resumed session's model, then ``XLR_MODEL`` or the
+        saved default; else the active chat model, else the first one. A
+        ``-m`` or ``XLR_MODEL`` id that ``validate`` refuses is an error with
+        its hint; a refused session model or saved default (deleted, renamed)
+        falls back to the backend's default with a note, so xlr still starts."""
         listed = self._safe_models(client)
         backend = self.backend(client)
+        # XLR_MODEL is typed for this run, like -m; a saved default is not.
+        configured = "env" if os.environ.get(cfgmod.ENV_MODEL) else "config"
         for candidate, source in (
             (explicit, "-m"),
             (session_model, "session"),
-            (None if explicit else self.cfg().model, "config"),
+            (None if explicit else self.cfg().model, configured),
         ):
             if not candidate:
                 continue
@@ -135,9 +138,11 @@ class State:
                 if verdict.note:
                     output.err().print(f"[yellow]note:[/] {verdict.note}", highlight=False)
                 return verdict.model
-            if source == "session":
+            if source in ("session", "config"):
+                # A saved model can go away (deleted, renamed): start anyway.
+                whose = "the session's model" if source == "session" else "the default model"
                 output.err().print(
-                    f"[yellow]note:[/] the session's model: {verdict.note}; using the default.",
+                    f"[yellow]note:[/] {whose}: {verdict.note}; using the backend's default.",
                     highlight=False,
                 )
                 continue
@@ -146,6 +151,37 @@ class State:
         if chosen is None:
             raise ConfigError("No model to use: pass -m ID (see `xlr model ls`).")
         return chosen
+
+    def remember_model(self, model: str) -> str | None:
+        """/model: keep the choice as the default for the next start, when
+        there is a table to keep it in and it changed. Returns a note."""
+        cfg = self.cfg()
+        if cfg.source in ("flag", "env"):
+            return None  # nothing to save it in: this run only
+        if cfgmod.saved_default_model(cfg.profile, config_path=cfg.config_path) == model:
+            return None
+        return self.save_default_model(model)
+
+    def save_default_model(self, model: str | None) -> str:
+        """Make ``model`` (None: none) the default for new sessions, where the
+        resolved URL comes from: the profile, else the top-level table. A URL
+        from ``--base-url`` or ``XLR_BASE_URL`` has no table to keep it in.
+        Returns what to tell the user."""
+        cfg = self.cfg()
+        if cfg.source in ("flag", "env"):
+            where = "--base-url" if cfg.source == "flag" else cfgmod.ENV_BASE_URL
+            raise ConfigError(
+                f"No default model to save: the URL comes from {where}. "
+                "Save the console as a profile: xlr config profile add NAME URL."
+            )
+        cfgmod.save_default_model(model, profile=cfg.profile, config_path=cfg.config_path)
+        where = f"profile {cfg.profile}" if cfg.profile else "the config file"
+        said = f"default model for {where}: {model}" if model else f"no default model for {where}"
+        overridden = os.environ.get(cfgmod.ENV_MODEL)
+        if overridden and overridden != model:
+            said += f" ({cfgmod.ENV_MODEL}={overridden} overrides it while set)"
+        self._cfg = None  # read again: the next cfg() sees the new default
+        return said
 
     def model_profile(self, client: XllamaClient, model_id: str | None) -> ModelProfile:
         if model_id not in self._profiles:

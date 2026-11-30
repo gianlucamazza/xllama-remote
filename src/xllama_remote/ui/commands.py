@@ -24,7 +24,8 @@ ALIASES = {"/models": "/model", "/m": "/model", "/quit": "/exit", "/q": "/exit",
 DETAILS = {
     "/model": "/model ID switches to a chat model the backend serves; a mistyped id gets "
     "suggestions. Bare /model opens a picker (a list with --plain-repl).\n"
-    "Context, tool count, reply budget and sampling follow the model.",
+    "Context, tool count, reply budget and sampling follow the model. The choice is "
+    "also saved as the default for the next start (xlr model use shows or changes it).",
     "/tools": "/tools opens the fullscreen profile selector. /tools ask restores write approvals. "
     "/tools PROFILE sets the tools offered to the model: none (plain chat), "
     "read, edit, shell, web, all. The status bar shows the current one.",
