@@ -40,3 +40,78 @@ def test_model_picker_keys(keys: str, expected: str | None) -> None:
             color=False,
         )
     assert chosen == expected
+
+
+def _captured(
+    monkeypatch: pytest.MonkeyPatch, rows: list[ModelChoice], current: str
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Each row's list label and details, as model_picker_layout builds them."""
+    from xllama_remote.ui import model_picker
+
+    labels: dict[str, str] = {}
+    details: dict[str, str] = {}
+    original = model_picker.picker_layout
+
+    def capture(items, **kw):  # type: ignore[no-untyped-def]
+        labels.update({row.id: kw["label"](row) for row in items})
+        details.update({row.id: kw["details"](row) for row in items})
+        return original(items, **kw)
+
+    monkeypatch.setattr(model_picker, "picker_layout", capture)
+    with create_pipe_input() as inp, create_app_session(input=inp, output=DummyOutput()):
+        model_picker.model_picker_layout(rows, current, lambda _n: "ctx", lambda _c: None)
+    return labels, details
+
+
+def test_picker_rows_align_names_and_details_explain_marks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from xllama_remote.ui.model_picker import profile_summary
+
+    rows = [
+        ModelChoice("gemma4-e2b", "Gemma 4 E2B (GGUF · 2.45 GB)", False, True, True, True),
+        ModelChoice("lfm25-350m", None, True, True, True),
+        ModelChoice("qwen3-1.7b", "Qwen3 1.7B", False, True, False),
+    ]
+    labels, details = _captured(monkeypatch, rows, "gemma4-e2b")
+    assert labels["gemma4-e2b"] == (
+        "gemma4-e2b  Gemma 4 E2B (GGUF · 2.45 GB)  [this chat]  [default]"
+    )
+    assert labels["qwen3-1.7b"] == "qwen3-1.7b  Qwen3 1.7B  [not downloaded]"
+    assert labels["lfm25-350m"] == "lfm25-350m  [active on backend]"
+    assert "Loads on the next reply (lfm25-350m is loaded now)" in details["gemma4-e2b"]
+    assert "Default for new sessions" in details["gemma4-e2b"]
+    assert "Loads on the next reply" not in details["lfm25-350m"]
+    assert "xlr model pull qwen3-1.7b" in details["qwen3-1.7b"]
+
+    prof = resolve("lfm25-8b-a1b", backend="xllama", database={})
+    assert profile_summary(prof).startswith(f"Context {prof.n_ctx} tokens")
+
+
+def test_plain_model_list_is_ordered_and_marks_the_default() -> None:
+    import io
+
+    from tests.conftest import BASE_URL
+
+    from xllama_remote.api.client import XllamaClient
+    from xllama_remote.api.wire import ModelInfo
+    from xllama_remote.ui.repl import Repl, ReplState
+
+    out = io.StringIO()
+    with XllamaClient(BASE_URL) as client:
+        repl = Repl(
+            client,
+            ReplState(model="chat"),
+            out=out,
+            err=io.StringIO(),
+            session=None,
+            agent_factory=lambda _: pytest.fail("unexpected inference"),
+        )
+        repl.list_models = lambda: [ModelInfo("b"), ModelInfo("a", active=True), ModelInfo("chat")]
+        repl.default_model = lambda: "b"
+        repl.process_line("/model")
+    assert out.getvalue().splitlines() == [
+        "chat  [this chat]",
+        "b  [default]",
+        "a  [active on backend]",
+    ]

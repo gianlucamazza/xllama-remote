@@ -27,6 +27,7 @@ from xllama_remote.ui.output import literal
 
 T = TypeVar("T")
 VISIBLE_ROWS = 20
+DETAIL_ROWS = 8  # the details pane grows to this many rows, then pages
 
 
 def pick(
@@ -182,7 +183,7 @@ def picker_layout(
                 VSplit(
                     [Window(char="│", width=1, style="fg:ansicyan"), Window(review)],
                     padding=1,
-                    height=Dimension(min=1, preferred=4, max=6),
+                    height=Dimension(min=1, preferred=4, max=DETAIL_ROWS),
                 ),
                 filter=Condition(lambda: bool(found)),
             ),
