@@ -12,6 +12,7 @@ from xllama_remote.api.wire import StreamEvent
 from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.reasoning import ThinkSplitter
+from xllama_remote.harness.sessions import SessionInfo
 from xllama_remote.ui import output, render
 
 if TYPE_CHECKING:
@@ -27,6 +28,12 @@ class ReplScreen(Protocol):
     def clear_transcript(self) -> None: ...
     def preview(self, text: str) -> None: ...
     def phase(self, text: str) -> None: ...
+    def choose_session(
+        self,
+        sessions: Sequence[SessionInfo],
+        current: str | None,
+        delete: Callable[[SessionInfo], str | None],
+    ) -> str | None: ...
     def choose_model(
         self,
         rows: Sequence[ModelChoice],
