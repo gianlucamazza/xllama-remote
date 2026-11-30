@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.8.1 (released 2026-11-30)
+
+`xlr train status` says why the last job failed and shows the retention gate's readings (xllama #896) (#140).
+
 ## v0.8.0 (released 2026-11-30)
 
 Long chats on a small context (#138): when the history overflows, past environment blocks go before any turn. gemma4-e2b at n_ctx 2048, replayed 15-turn chat: 4.2 s per turn instead of 18.4 s (median). Compact blocks, a whole small tool profile and lazy CLI imports were measured and not adopted (Ruled out).

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-11-30
+
+Since v0.8.0, tagged `v0.8.1`: `xlr train status` reports the retention gate of xllama #896 (#140).
+
 ### Added
 
 - **`xlr train status` says why the last job failed.** When the state is `fail`, the server's `result.error` is printed; a model refused by the retention gate (xllama #896) reads `error: retention: …`. When the gate ran, its readings are shown too: `retention loss (nats/token): base … · trained …` (both 0, not shown, when it did not run). `--json` is unchanged.
@@ -355,7 +359,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.5.0...v0.6.0
