@@ -48,15 +48,18 @@ def test_editor_history_completion_paste_and_busy_draft() -> None:
         # that browse it go once that load is done, not after a fixed delay
         # (under a loaded test run 50 ms was not always enough).
         pending: list[str] = []
-        hooked: set[int] = set()
+        # The tasks already given a callback, held so that a new task can never
+        # take a freed one's id (a set of ids did, and the keys never went).
+        hooked: list[object] = []
 
         def after_render(_app: object) -> None:
-            # A render starts the load (BufferControl.create_content); send
-            # when that load is done, whether it already is or not.
+            # A submit cancels the load and the next render starts a new one
+            # (BufferControl.create_content); send when that load is done,
+            # whether it already is or not.
             task = chat._draft._load_history_task
-            if not pending or task is None or id(task) in hooked:
+            if not pending or task is None or any(t is task for t in hooked):
                 return
-            hooked.add(id(task))
+            hooked.append(task)
             task.add_done_callback(lambda _done: inp.send_text(pending.pop(0)))
 
         def submit(text: str) -> None:
