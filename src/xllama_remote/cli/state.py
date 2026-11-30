@@ -152,6 +152,17 @@ class State:
             raise ConfigError("No model to use: pass -m ID (see `xlr model ls`).")
         return chosen
 
+    def saved_default_model(self) -> str | None:
+        """The default written for this console (profile, else top level);
+        None when the URL comes from ``--base-url`` or ``XLR_BASE_URL``."""
+        cfg = self.cfg()
+        if cfg.source in ("flag", "env"):
+            return None
+        try:
+            return cfgmod.saved_default_model(cfg.profile, config_path=cfg.config_path)
+        except XlrError:
+            return None
+
     def remember_model(self, model: str) -> str | None:
         """/model: keep the choice as the default for the next start, when
         there is a table to keep it in and it changed. Returns a note."""

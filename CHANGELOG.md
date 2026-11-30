@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Fullscreen chat: Esc answers at once** in an approval, a picker or the result panel (within 0.15 s), instead of after a wait of up to a second and a half for an escape sequence or an Alt key.
 - **Fullscreen chat: a second approval waits for the first** instead of being denied without being shown.
 
+### Changed
+
+- **The model picker is easier to read.** Rows are ordered this chat's model, the saved default (now marked `[default]`, also in the `--plain-repl` list), the loaded model, the other downloaded ones A–Z, then models not downloaded. Each row shows the backend's name (format and size on xllama) in a column after the id. The details pane lists languages and sampling as well, uses up to 8 rows, and explains `[this chat]` next to another model's `[active on backend]`: "Loads on the next reply (… is loaded now)".
+
 ## [0.4.0] - 2026-11-30
 
 Since v0.3.2, tagged `v0.4.0`.

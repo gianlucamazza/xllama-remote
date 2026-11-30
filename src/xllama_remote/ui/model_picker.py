@@ -39,9 +39,20 @@ def pick_model(
 
 
 def profile_summary(prof: ModelProfile) -> str:
+    """What the picker tells about a model, one fact per line."""
     tools = "Tool calling supported" if prof.tools else "Tool calling unsupported"
     thinking = " · reasoning" if prof.reasoning else ""
-    return f"Context {prof.n_ctx} tokens · {tools}{thinking}"
+    lines = [f"Context {prof.n_ctx} tokens · {tools}{thinking}"]
+    if prof.languages:
+        lines.append("Languages: " + ", ".join(prof.languages))
+    sampling = [
+        f"{name} {value}"
+        for name in ("temperature", "top_p", "top_k")
+        if (value := getattr(prof, name)) is not None
+    ]
+    if sampling:
+        lines.append("Sampling: " + " · ".join(sampling))
+    return "\n".join(lines)
 
 
 class ModelDetails:
@@ -88,6 +99,17 @@ def model_picker_layout(
     initial = next((row for row in rows if row.id == current and row.on_backend), None)
     if initial is None:
         initial = next((row for row in rows if row.on_backend), None)
+    loaded = next((row.id for row in rows if row.active), None)
+    # Ids in one column, so the names and marks after them line up.
+    id_width = max((len(row.id) for row in rows), default=0)
+
+    def label(row: ModelChoice) -> str:
+        marked = row_label(row, current=current, show_name=False)
+        name = row.display if row.display and row.display != row.id else ""
+        if not name:
+            return marked
+        marks = marked[len(row.id) :].strip()
+        return "  ".join(part for part in (row.id.ljust(id_width), name, marks) if part)
 
     def header(row: ModelChoice | None) -> str:
         if row is None:
@@ -101,11 +123,17 @@ def model_picker_layout(
         identity = row_label(row, current=current)
         if not row.on_backend:
             return f"{identity}\nDownload: xlr model pull {row.id}"
-        return f"{identity}\n{summary_for(row.id)}"
+        lines = [identity, summary_for(row.id)]
+        if row.id == current and not row.active and loaded is not None:
+            # xllama keeps one model resident; this chat's own loads on its next request.
+            lines.append(f"Loads on the next reply ({loaded} is loaded now)")
+        if row.default:
+            lines.append("Default for new sessions (xlr model use)")
+        return "\n".join(lines)
 
     return picker_layout(
         rows,
-        label=lambda row: row_label(row, current=current, show_name=False),
+        label=label,
         details=details,
         search=lambda row: f"{row.id} {row.display or ''}",
         header=header,

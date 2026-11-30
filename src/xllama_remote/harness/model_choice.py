@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import difflib
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from xllama_remote.api import catalog
 from xllama_remote.api.wire import ModelInfo
@@ -48,6 +48,7 @@ class ModelChoice:
     active: bool
     chat: bool
     on_backend: bool
+    default: bool = False  # the saved default for new sessions
 
 
 def _close(model_id: str, ids: Sequence[str]) -> list[str]:
@@ -117,11 +118,30 @@ def choices(listed: Sequence[ModelInfo], backend: str) -> list[ModelChoice]:
     return rows
 
 
+def ordered(
+    rows: Sequence[ModelChoice], *, current: str | None, default: str | None
+) -> list[ModelChoice]:
+    """Rows for the picker: this chat's model, the saved default, the model
+    the backend has loaded, the other downloaded ones A–Z, then catalogue
+    models not downloaded yet. ``default`` marks the saved default's row."""
+
+    def rank(row: ModelChoice) -> tuple[int, int, str]:
+        if not row.on_backend:
+            return 1, 0, row.id.lower()
+        place = 0 if row.id == current else 1 if row.default else 2 if row.active else 3
+        return 0, place, row.id.lower()
+
+    marked = [replace(row, default=default is not None and row.id == default) for row in rows]
+    return sorted(marked, key=rank)
+
+
 def row_label(row: ModelChoice, *, current: str | None = None, show_name: bool = True) -> str:
     """Model identity and status in the plain list and interactive picker."""
     marks = []
     if row.id == current:
         marks.append("[this chat]")
+    if row.default:
+        marks.append("[default]")
     if row.active:
         marks.append("[active on backend]")
     if not row.on_backend:
