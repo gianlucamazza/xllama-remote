@@ -47,6 +47,7 @@ FIELDS = (
     "top_k",
     "repetition_penalty",
     "system_prompt",
+    "display",
     "keep_reasoning",
     "tool_choice_required",
 )
@@ -61,6 +62,7 @@ DEFAULTS: dict[str, Any] = {
     "top_k": None,
     "repetition_penalty": None,
     "system_prompt": None,
+    "display": None,
     "keep_reasoning": False,
     # Part of the API every OpenAI-compatible server implements; the layers
     # below set False where xlr knows it is ignored (ADR 0003, point 3).
@@ -93,6 +95,9 @@ class ModelProfile:
     repetition_penalty: float | None
     system_prompt: str | None
     keep_reasoning: bool
+    # The model's name as its server or catalogue gives it ("Gemma 4 E2B"),
+    # told to the model so it does not guess its own identity.
+    display: str | None = None
     # The server enforces tool_choice "required" for this model, so the agent
     # can run the turn protocol (ADR 0003, point 3).
     tool_choice_required: bool = True
@@ -169,6 +174,9 @@ def from_models_entry(entry: dict[str, Any]) -> dict[str, Any]:
     )
     if n_ctx:
         found["n_ctx"] = n_ctx
+    display = entry.get("display")  # xllama #572
+    if isinstance(display, str) and display.strip():
+        found["display"] = display.strip()
     found.update(_entry_sampling(entry))
     caps = entry.get("capabilities")
     params = entry.get("supported_parameters")
@@ -314,6 +322,8 @@ def from_models_dev(model_id: str, database: dict[str, Any]) -> dict[str, Any]:
                 found["tools"] = entry["tool_call"]
             if isinstance(entry.get("reasoning"), bool):
                 found["reasoning"] = entry["reasoning"]
+            if isinstance(entry.get("name"), str) and entry["name"].strip():
+                found["display"] = entry["name"].strip()
             return found
     return {}
 
@@ -339,7 +349,7 @@ def from_xllama_catalogue(model_id: str) -> dict[str, Any]:
     found: dict[str, Any] = {"n_ctx": catalog.n_ctx(model_id), "tool_choice_required": False}
     if entry is None:
         return found
-    found.update(tools=entry.tools, reasoning=entry.reasoning)
+    found.update(tools=entry.tools, reasoning=entry.reasoning, display=entry.display)
     if entry.languages:
         found["languages"] = entry.languages
     for name in ("temperature", "top_p", "top_k", "repetition_penalty"):
@@ -380,6 +390,7 @@ _CHECKS: dict[str, tuple[str, Any]] = {
     ),
     "repetition_penalty": ("a number from 0 to 2", lambda v: _number(v) and 0 <= v <= 2),
     "system_prompt": ("a non-empty string", lambda v: isinstance(v, str) and bool(v.strip())),
+    "display": ("a non-empty string", lambda v: isinstance(v, str) and bool(v.strip())),
 }
 
 
@@ -465,6 +476,7 @@ def resolve(
         repetition_penalty=_float(values["repetition_penalty"]),
         system_prompt=values["system_prompt"],
         keep_reasoning=bool(values["keep_reasoning"]),
+        display=values["display"],
         tool_choice_required=bool(values["tool_choice_required"]),
         sources=sources,
         server_sampling=backend == "xllama" and server_applies_model_sampling(client),

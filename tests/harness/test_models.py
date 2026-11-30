@@ -203,3 +203,19 @@ def test_valid_overrides_still_win() -> None:
     prof = models.resolve("m", backend="openai", overrides=raw, database={})
     assert prof.n_ctx == 16384 and prof.tools is False and prof.languages == ("en",)
     assert prof.sources["n_ctx"] == "override"
+
+
+def test_display_comes_from_the_server_then_the_catalogue_then_models_dev() -> None:
+    from xllama_remote.harness.models import resolve
+
+    reported = {"id": "lfm25-8b-a1b", "display": "LFM2.5 8B-A1B (GGUF · GPU)"}
+    assert (
+        resolve("lfm25-8b-a1b", backend="xllama", entry=reported, overrides={}).display
+        == "LFM2.5 8B-A1B (GGUF · GPU)"
+    )
+    assert resolve("lfm25-8b-a1b", backend="xllama", overrides={}).display == "LFM2.5 8B-A1B MoE"
+    database = {"p": {"models": {"m1": {"name": "Model One"}}}}
+    assert resolve("m1", backend="openai", overrides={}, database=database).display == "Model One"
+    assert resolve("m2", backend="openai", overrides={}, database={}).display is None
+    named = resolve("m2", backend="openai", overrides={"display": "Mine"}, database={})
+    assert named.display == "Mine"

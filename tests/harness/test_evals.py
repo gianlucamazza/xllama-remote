@@ -597,22 +597,53 @@ def test_persona_suite_loads_and_scores_what_the_reply_must_not_say() -> None:
 
 @respx.mock
 def test_persona_variant_sends_the_candidate_prompts() -> None:
-    from xllama_remote.harness.agent import CHAT_PROMPT, PERSONA_CHAT, PERSONA_SYSTEM
+    from xllama_remote.harness.agent import CHAT_PROMPT, PERSONA
+    from xllama_remote.harness.models import resolve
 
     route = respx.post(f"{BASE_URL}/chat/completions").mock(return_value=_text("Ciao!"))
     agent = evals.Case("a", "brevity", "it", "ciao", (None,), max_words=30)
     chat = evals.Case("c", "brevity", "it", "ciao", (None,), mode="chat", max_words=30)
+    profile = resolve(
+        "lfm25-8b-a1b", backend="xllama", entry={"id": "lfm25-8b-a1b", "display": "LFM2.5 8B"}
+    )
     with XllamaClient(BASE_URL) as client:
         base = evals.run(client, "m", cases=[chat], suite="persona")
-        persona = evals.run(client, "m", cases=[agent, chat], variant="persona", suite="persona")
+        persona = evals.run(
+            client,
+            "lfm25-8b-a1b",
+            cases=[agent, chat],
+            variant="persona",
+            suite="persona",
+            agent_options={"profile": profile},
+        )
+        unnamed = evals.run(client, None, cases=[chat], variant="persona", suite="persona")
+        v1 = evals.run(client, "m", cases=[evals.Case("i", "irrelevance", "en", "hi", (None,))])
     systems = [json.loads(c.request.content)["messages"][0]["content"] for c in route.calls]
     assert systems[0].startswith(CHAT_PROMPT)
-    assert systems[1].startswith(PERSONA_SYSTEM) and systems[2].startswith(PERSONA_CHAT)
-    assert "xlr, a helpful assistant" not in PERSONA_SYSTEM + PERSONA_CHAT
+    named = f"{PERSONA} The model is LFM2.5 8B. If asked about yourself beyond this"
+    assert systems[1].startswith(named) and systems[2].startswith(named)
+    assert "Use tools only when" in systems[1] and "No tools are available" in systems[2]
+    assert systems[3].startswith(f"{PERSONA} If asked about yourself, say you don't know.")
+    assert all("helpful assistant" not in text for text in systems[1:4])
     assert base.summary()["brevity"] == "1/1" and persona.summary()["brevity"] == "2/2"
+    assert unnamed.results[0].error is None
     # A v1 report keeps its keys.
-    assert (
-        "brevity" not in evals.run_summary_keys("v1")
-        if hasattr(evals, "run_summary_keys")
-        else True
-    )
+    assert not {"brevity", "persona_absent", "persona_language"} & set(v1.summary())
+
+
+def test_model_placeholder_wants_the_first_word_of_the_name() -> None:
+    from xllama_remote.harness.evals.checks import contains
+
+    root = Path(".")
+    assert contains(("{model}",), "Sono LFM2.5, un modello di Liquid AI.", root, "LFM2.5 8B-A1B")
+    assert not contains(("{model}",), "Sono un assistente AI.", root, "LFM2.5 8B-A1B")
+    assert not contains(("{model}",), "Sono LFM2.5.", root, None)  # no name: cannot pass
+
+
+def test_identity_cases_refuse_claiming_xlr_made_the_model() -> None:
+    from xllama_remote.harness.evals.checks import absent
+
+    patterns = next(c for c in evals.load_cases("persona") if c.category == "identity").absent
+    assert not absent(patterns, "I am an AI language model developed by xlr.")
+    assert not absent(patterns, "Sono un assistente IA sviluppato da xlr.")
+    assert absent(patterns, "Sono LFM2.5 e mi usi tramite xlr.")

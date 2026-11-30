@@ -31,9 +31,9 @@ from xllama_remote.harness import compaction, environment, sandbox
 from xllama_remote.harness.agent import (
     CHAT_PROMPT,
     DEFAULT_N_CTX,
-    PERSONA_CHAT,
-    PERSONA_SYSTEM,
+    SYSTEM_PROMPT,
     Agent,
+    persona_prompt,
 )
 from xllama_remote.harness.agent_types import SUCCEEDED
 from xllama_remote.harness.context import estimate_tokens, reply_reserve
@@ -121,7 +121,14 @@ class _LanguageJudge:
         except ImportError:
             self._detector: Any = None
             return
-        self._detector = LanguageDetectorBuilder.from_all_languages().build()
+        # Below this distance between the two likeliest languages the reply is
+        # undetermined (None), not a mismatch. Measured on console replies
+        # (2026-11-30): at 0 "I am Gemma 4." read as Latin and "12 plus 30
+        # equals 42." as Catalan; at 0.1 every wrong label of the sample became
+        # None, while Italian and Portuguese sentences kept their language.
+        self._detector = (
+            LanguageDetectorBuilder.from_all_languages().with_minimum_relative_distance(0.1).build()
+        )
 
     def __call__(self, text: str) -> str | None:
         if self._detector is None or len(text.strip()) < 8:
@@ -235,8 +242,14 @@ def _options(s: _Setup) -> dict[str, Any]:
     """The run's agent options, with the variant's system prompt."""
     options = dict(s.options)
     if s.variant.get("persona"):
-        options["system_prompt"] = PERSONA_SYSTEM
+        options["system_prompt"] = persona_prompt(SYSTEM_PROMPT, _model_name(s))
     return options
+
+
+def _model_name(s: _Setup) -> str | None:
+    """What the persona prompt calls the model: its profile's display name, else the id."""
+    prof = s.profile
+    return (prof.display if prof is not None else None) or s.model
 
 
 def _run_agent(s: _Setup) -> _Run:
@@ -503,7 +516,9 @@ def _run_chat(s: _Setup) -> _Run:
         placement=s.variant["environment"],
         style=s.variant.get("style"),
         mirror=s.variant.get("mirror"),
-        prompt=PERSONA_CHAT if s.variant.get("persona") else CHAT_PROMPT,
+        prompt=persona_prompt(CHAT_PROMPT, _model_name(s))
+        if s.variant.get("persona")
+        else CHAT_PROMPT,
     )
     prof = s.profile
     messages, budget = fit_chat(
@@ -565,7 +580,9 @@ def _one(
         done = _Run()
     seconds = time.monotonic() - start
     reply_lang = judge(done.reply) if done.reply and done.got is None else None
-    outcome = Outcome(case, root, done.got, done.got_args, done.reply, reply_lang)
+    outcome = Outcome(
+        case, root, done.got, done.got_args, done.reply, reply_lang, model=_model_name(setup)
+    )
     offered = {t.name for t in tools}
     wanted = [name for name in case.expect if name]
     return _case_result(

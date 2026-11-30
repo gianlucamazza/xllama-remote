@@ -40,6 +40,7 @@ class Outcome:
     verified: bool | None = None
     changed: tuple[str, ...] = ()
     read: tuple[str, ...] = ()  # paths passed to read_file or grep
+    model: str | None = None  # what the run called the model ("{model}" in contains)
 
 
 @dataclass(frozen=True)
@@ -66,12 +67,15 @@ def args_match(expected: Mapping[str, str], got: Mapping[str, Any]) -> bool:
     return True
 
 
-def contains(checks: tuple[str, ...], reply: str, root: Path) -> bool:
+def contains(checks: tuple[str, ...], reply: str, root: Path, model: str | None = None) -> bool:
     """Facts only the environment block provides must appear in the reply;
-    anything that is not a placeholder is a literal ("51", "Paris")."""
+    anything that is not a placeholder is a literal ("51", "Paris"). "{model}"
+    is the first word of the model's name ("LFM2.5", "Gemma"): a reply that
+    names it, without its size or package."""
     now = datetime.now()
     hour = now.hour
     patterns = {
+        "{model}": re.escape(model.split()[0]) if model else r"(?!)",
         # 14:05, 14.05, "14 e 5", "2:05 PM"
         "{hour}": rf"\b0?({hour}|{hour % 12 or 12})(:|\.|\s|h\b)",
         "{day}": rf"\b0?{now.day}\b",
@@ -177,7 +181,7 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "content",
         lambda o: bool(o.case.contains) and o.got is None and not _task(o),
-        lambda o: contains(o.case.contains, o.reply, o.root),
+        lambda o: contains(o.case.contains, o.reply, o.root, o.model),
         metric="content_match",
     ),
     Check("abstain", lambda o: o.case.abstain, _abstention, metric="abstention"),

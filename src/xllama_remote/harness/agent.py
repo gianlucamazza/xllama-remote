@@ -86,18 +86,31 @@ CHAT_PROMPT = (
     "are off here and never invent their output."
 )
 
-# Candidate under measurement (eval variant "persona", suite "persona"): no
-# product name as the model's identity (gemma4-e2b answered "Mi chiamo xlr"
-# and "trained by Google" in one reply), no "helpful assistant" (echoed back
-# as "assistente utile"), short answers. An informal-address line was tried
-# first: gemma4-e2b already said "tu" without it (8/8) and with it wrote
-# "du" into Italian replies.
+# Candidate under measurement (eval variant "persona", suite "persona").
+# The product is where the model runs, not its name (Codex CLI: "a coding
+# agent running in the Codex CLI"): "You are xlr" made gemma4-e2b answer "Mi
+# chiamo xlr" next to "trained by Google", and "the AI model behind xlr" made
+# lfm25-8b-a1b say "developed by xlr". The model's real name goes in a line of
+# its own (opencode: "You are powered by the model named …"), with leave to
+# say it does not know the rest (Anthropic: permission to say "I don't know").
+# No "helpful assistant" (echoed back as "assistente utile"). An
+# informal-address line was tried first: gemma4-e2b already said "tu" without
+# it (8/8) and with it wrote "du" into Italian replies.
 PERSONA = (
-    "You are the AI model behind xlr, the terminal app the user talks to you through. "
-    "Answer briefly and directly."
+    "You are an AI model running in xlr, a terminal app on the user's computer. "
+    "Keep answers short unless the user asks for more: they are read in a terminal."
 )
-PERSONA_SYSTEM = PERSONA + SYSTEM_PROMPT.removeprefix("You are xlr, a helpful assistant.")
-PERSONA_CHAT = PERSONA + CHAT_PROMPT.removeprefix("You are xlr, a helpful assistant.")
+
+
+def persona_prompt(base: str, model: str | None) -> str:
+    """``base`` (SYSTEM_PROMPT or CHAT_PROMPT) under the candidate persona,
+    naming ``model`` (its display name, else its id) when known."""
+    identity = (
+        f" The model is {model}. If asked about yourself beyond this, say you don't know."
+        if model
+        else " If asked about yourself, say you don't know."
+    )
+    return PERSONA + identity + base.removeprefix("You are xlr, a helpful assistant.")
 
 
 def chat_system(
