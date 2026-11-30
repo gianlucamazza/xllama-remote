@@ -528,3 +528,22 @@ def test_streamed_complete_returns_what_the_json_reply_would() -> None:
         ]
     assert streamed.usage == plain.usage
     assert plain.usage["cached_tokens"] == 69 and plain.usage["reasoning_tokens"] == 12
+
+
+@respx.mock
+def test_training_status_passes_the_result_through() -> None:
+    """xllama #896: a retention gate's readings and refusal come inside
+    ``result`` as the job wrote it; the client changes nothing."""
+    result = {
+        "error": "retention: the trained model drifted from the base (2.1 > 1.5 nats/token)",
+        "retention_loss_base": 0.9,
+        "retention_loss_trained": 2.1,
+    }
+    respx.get(f"{BASE_URL}/training/status").mock(
+        return_value=httpx.Response(
+            200, json={"state": "fail", "usable_samples": 12, "result": result}
+        )
+    )
+    with XllamaClient(BASE_URL) as client:
+        body = client.training_status()
+    assert body["state"] == "fail" and body["result"] == result

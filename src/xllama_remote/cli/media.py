@@ -130,3 +130,24 @@ def train_status(ctx: typer.Context, as_json: JsonOpt = False) -> None:
     progress = body.get("progress")
     if isinstance(progress, dict):
         con.print(f"progress: {progress}", markup=False)
+    for line in _result_lines(body):
+        con.print(line, markup=False)
+
+
+def _result_lines(body: dict[str, Any]) -> list[str]:
+    """What the last job's ``result`` says: why it failed (a retention gate
+    that refused the model is a ``fail`` too, its error starting with
+    ``retention:``) and the gate's readings, in nats per token. The server
+    sends 0 for both when the gate did not run, so those are not shown."""
+    result = body.get("result")
+    if not isinstance(result, dict):
+        return []
+    lines = []
+    error = result.get("error")
+    if body.get("state") == "fail" and isinstance(error, str) and error:
+        lines.append(f"error: {error}")
+    base, trained = result.get("retention_loss_base"), result.get("retention_loss_trained")
+    numbers = all(isinstance(v, int | float) and not isinstance(v, bool) for v in (base, trained))
+    if numbers and (base or trained):
+        lines.append(f"retention loss (nats/token): base {base} · trained {trained}")
+    return lines

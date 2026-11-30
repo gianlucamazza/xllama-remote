@@ -979,3 +979,39 @@ def test_plain_run_saves_the_answer_without_reasoning_and_a_cut_stream_saves_not
     cut = runner.invoke(app, ["run", "-t", "none", "-c", "--stream", "and Spain?"])
     assert cut.exit_code != 0
     assert len(SessionStore().latest().messages) == len(session.messages)
+
+
+@respx.mock
+def test_train_status_says_why_a_job_failed_and_the_retention_readings(
+    runner: CliRunner, configured_env: str
+) -> None:
+    respx.get(f"{ORIGIN}/health").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+    refused = {
+        "state": "fail",
+        "usable_samples": 12,
+        "result": {
+            "error": "retention: the trained model drifted from the base (2.1 > 1.5 nats/token)",
+            "retention_loss_base": 0.9,
+            "retention_loss_trained": 2.1,
+        },
+    }
+    route = respx.get(f"{BASE_URL}/training/status")
+    route.mock(return_value=httpx.Response(200, json=refused))
+    shown = runner.invoke(app, ["train", "status"])
+    assert shown.exit_code == 0, cli_output(shown)
+    assert "error: retention: the trained model drifted" in shown.stdout
+    assert "retention loss (nats/token): base 0.9 · trained 2.1" in shown.stdout
+    # --json stays the server's body as is.
+    assert json.loads(runner.invoke(app, ["train", "status", "--json"]).stdout) == refused
+
+    # A job the gate did not check (both readings 0) and that succeeded: no extra lines.
+    done = {
+        "state": "done",
+        "usable_samples": 12,
+        "result": {"retention_loss_base": 0, "retention_loss_trained": 0},
+    }
+    route.mock(return_value=httpx.Response(200, json=done))
+    plain = runner.invoke(app, ["train", "status"]).stdout
+    assert "retention" not in plain and "error" not in plain
