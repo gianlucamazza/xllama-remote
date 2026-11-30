@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Fullscreen chat: errors no longer garble the screen.** A traceback was written over the chat by Python's fallback logger and lost on exit, and a bug in a key handler or a paint stopped the chat behind a "Press ENTER" prompt. While the chat runs, records go to a rotating log file (`~/.local/state/xlr/log/xlr.log` on Linux); the error is named in the conversation with that path, and the chat keeps running.
+- **Fullscreen chat: a change of model, tools, language, thinking or history stays in the conversation.** It was written only in the command panel that the next Enter closes, so after `/model` the conversation still showed the previous model's notes. The header is also updated as soon as the change is made, not at the end of the command.
+- **Fullscreen chat: warnings are yellow and labelled `Warning`** (retries, empty or cut-off replies, a default that was not saved) instead of plain `System` lines.
+- **Fullscreen chat: Esc answers at once** in an approval or a picker, instead of after a one-second wait for an Alt key.
+- **Fullscreen chat: a second approval waits for the first** instead of being denied without being shown.
+
 ## [0.4.0] - 2026-11-30
 
 Since v0.3.2, tagged `v0.4.0`.

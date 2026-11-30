@@ -29,10 +29,16 @@ class Screen:
         self.phases: list[str] = []
 
         self.roles: list[str] = []
+        self.recorded: list[str] = []
 
     def write(self, text: str, *, role: WriteRole = "system") -> None:
         self.transcript += text
         self.roles.append(role)
+
+    def record(self, text: str, *, role: WriteRole = "system") -> None:
+        self.transcript += text
+        self.roles.append(role)
+        self.recorded.append(text)
 
     def write_user(self, text: str) -> None:
         self.transcript += text + "\n"
