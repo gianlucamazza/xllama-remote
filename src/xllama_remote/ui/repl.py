@@ -123,6 +123,8 @@ class Repl:
         )
         # Bare /model in the full editor: a picker over model_choice.choices().
         self.pick_model: Callable[[Sequence[ModelChoice]], str | None] | None = None
+        # The saved default for new sessions, marked in the picker.
+        self.default_model: Callable[[], str | None] | None = None
         self.select_tools: Callable[[str], str] | None = None
         self.on_language: Callable[[str | None], None] | None = None
         # After a /model switch: keep it as the default; returns a note.
@@ -427,7 +429,11 @@ class Repl:
 
     def _choose_model(self) -> None:
         """Bare /model: the picker in the full editor, else the list."""
-        rows = self.runtime.model_choices()  # [] when nothing was listed
+        rows = model_choice.ordered(
+            self.runtime.model_choices(),  # [] when nothing was listed
+            current=self.state.model,
+            default=self.default_model() if self.default_model is not None else None,
+        )
         if not rows:
             self._say(f"model: {self.state.model or 'console default'} (no list from the backend)")
             return

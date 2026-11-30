@@ -68,3 +68,21 @@ def test_choices_list_active_first_then_catalogue_only_on_xllama() -> None:
     assert [r.id for r in mc.choices(LISTED, "openai")] == ["LFM25-8B-A1B", "lfm25-350m"]
     label = mc.row_label(rows[0], current="LFM25-8B-A1B")
     assert label.endswith("[this chat]  [active on backend]")
+
+
+def test_ordered_puts_this_chat_default_and_loaded_first() -> None:
+    rows = [
+        mc.ModelChoice("zeta", None, False, True, True),
+        mc.ModelChoice("loaded", None, True, True, True),
+        mc.ModelChoice("alpha", None, False, True, True),
+        mc.ModelChoice("saved", None, False, True, True),
+        mc.ModelChoice("chat", None, False, True, True),
+        mc.ModelChoice("pull-me", None, False, True, False),
+    ]
+    got = mc.ordered(rows, current="chat", default="saved")
+    assert [r.id for r in got] == ["chat", "saved", "loaded", "alpha", "zeta", "pull-me"]
+    assert [r.id for r in got if r.default] == ["saved"]
+    assert mc.row_label(got[1], current="chat") == "saved  [default]"
+    both = mc.ordered(rows, current="chat", default="chat")
+    assert mc.row_label(both[0], current="chat") == "chat  [this chat]  [default]"
+    assert not any(r.default for r in mc.ordered(rows, current=None, default=None))

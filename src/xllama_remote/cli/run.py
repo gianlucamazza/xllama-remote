@@ -945,6 +945,7 @@ def _build_repl(
 
     repl.on_language = on_language
     repl.on_model = st.remember_model
+    repl.default_model = st.saved_default_model
     return repl
 
 
