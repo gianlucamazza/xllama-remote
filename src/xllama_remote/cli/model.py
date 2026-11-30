@@ -123,7 +123,7 @@ def show(
 @model_app.command("use")
 def use(
     ctx: typer.Context,
-    model_id: Annotated[str | None, typer.Argument(metavar="[ID]")] = None,
+    model_id: Annotated[str | None, typer.Argument(metavar="ID")] = None,
     unset: Annotated[
         bool, typer.Option("--unset", help="Clear the default: start on the backend's own.")
     ] = False,
