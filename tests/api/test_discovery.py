@@ -49,7 +49,7 @@ def test_scan_probes_every_host_and_identifies_consoles() -> None:
 
     found = discovery.scan(
         net, port=11434, probe=probe, ident=ident, on_progress=lambda d, t: progress.append(d)
-    )  # type: ignore[arg-type]
+    )
     assert sorted(probed) == [f"10.1.2.{i}" for i in range(1, 7)]
     assert progress[-1] == 6
     assert found == [discovery.Console("10.1.2.5", 11434, "xllama")]

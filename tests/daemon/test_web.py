@@ -13,13 +13,13 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
-from starlette.testclient import TestClient  # noqa: E402
+from starlette.testclient import TestClient
 
-from tests.conftest import needs  # noqa: E402
-from xllama_remote.api import catalog  # noqa: E402
-from xllama_remote.api.wire import ModelInfo  # noqa: E402
-from xllama_remote.daemon import app as app_mod  # noqa: E402
-from xllama_remote.harness import model_choice  # noqa: E402
+from tests.conftest import needs
+from xllama_remote.api import catalog
+from xllama_remote.api.wire import ModelInfo
+from xllama_remote.daemon import app as app_mod
+from xllama_remote.harness import model_choice
 
 PORT = 8434
 TOKEN = "t" * 43
@@ -131,7 +131,7 @@ def test_the_script_behaves_under_a_fake_dom() -> None:
 
 
 def test_the_turn_event_carries_the_question(tmp_path: Path) -> None:
-    from tests.daemon.test_sessions import Console, _events, _reply, _setup, _wait_idle
+    from tests.support.daemon import Console, _events, _reply, _setup, _wait_idle
 
     http, service, _, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
     sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
@@ -159,7 +159,7 @@ def _models() -> list[ModelInfo]:
 
 
 def test_models_lists_the_chat_models_like_the_repl(tmp_path: Path) -> None:
-    from tests.daemon.test_sessions import Console, _setup
+    from tests.support.daemon import Console, _setup
 
     http, _, _, _ = _setup(tmp_path, Console(), models=_models())
     reply = http.get("/v1/models")
@@ -175,7 +175,7 @@ def test_models_lists_the_chat_models_like_the_repl(tmp_path: Path) -> None:
 
 
 def test_models_on_xllama_also_shows_what_is_not_downloaded(tmp_path: Path) -> None:
-    from tests.daemon.test_sessions import Console, _setup
+    from tests.support.daemon import Console, _setup
 
     http, _, _, _ = _setup(tmp_path, Console(), models=_models(), backend_kind="xllama")
     rows = http.get("/v1/models").json()["models"]
@@ -186,7 +186,7 @@ def test_models_on_xllama_also_shows_what_is_not_downloaded(tmp_path: Path) -> N
 
 
 def test_models_is_empty_when_the_backend_lists_nothing(tmp_path: Path) -> None:
-    from tests.daemon.test_sessions import Console, _setup
+    from tests.support.daemon import Console, _setup
 
     http, _, _, _ = _setup(tmp_path, Console())  # no model_choices wired
     assert http.get("/v1/models").json() == {"models": []}
@@ -195,7 +195,7 @@ def test_models_is_empty_when_the_backend_lists_nothing(tmp_path: Path) -> None:
 
 
 def test_a_refused_model_keeps_the_old_one_and_says_why(tmp_path: Path) -> None:
-    from tests.daemon.test_sessions import Console, _setup
+    from tests.support.daemon import Console, _setup
 
     http, _, store, _ = _setup(tmp_path, Console(), models=_models(), backend_kind="xllama")
     sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
@@ -217,7 +217,7 @@ def test_a_refused_model_keeps_the_old_one_and_says_why(tmp_path: Path) -> None:
 
 
 def test_a_tool_profile_needs_a_trusted_folder(tmp_path: Path) -> None:
-    from tests.daemon.test_sessions import Console, _setup
+    from tests.support.daemon import Console, _setup
 
     work, shared = tmp_path / "work", tmp_path / "shared"
     work.mkdir()
@@ -239,7 +239,7 @@ def test_a_tool_profile_needs_a_trusted_folder(tmp_path: Path) -> None:
 
 
 def test_delete_is_the_controllers_and_removes_the_session(tmp_path: Path) -> None:
-    from tests.daemon.test_sessions import Console, _reply, _setup, _wait_idle
+    from tests.support.daemon import Console, _reply, _setup, _wait_idle
 
     http, service, store, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
     sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
@@ -255,7 +255,7 @@ def test_delete_is_the_controllers_and_removes_the_session(tmp_path: Path) -> No
 
 
 def test_a_model_list_that_cannot_be_read_is_an_error_not_an_empty_list(tmp_path: Path) -> None:
-    from tests.daemon.test_sessions import Console, _setup
+    from tests.support.daemon import Console, _setup
     from xllama_remote.api.errors import ApiUnreachableError
 
     http, service, _, _ = _setup(tmp_path, Console(), models=_models())
@@ -276,8 +276,8 @@ def test_a_model_list_that_cannot_be_read_is_an_error_not_an_empty_list(tmp_path
 def test_done_names_the_sessions_model_beside_the_replys(tmp_path: Path, tools: str) -> None:
     """``model`` is what the backend's reply named (a dated id, an alias);
     ``session_model`` is the session's, which the page shows (chat and agent ends)."""
-    from tests.api.test_client_contract import _sse
-    from tests.daemon.test_sessions import Console, _events, _setup, _wait_idle
+    from tests.support.daemon import Console, _events, _setup, _wait_idle
+    from tests.support.sse import _sse
 
     chunk = {
         "object": "chat.completion.chunk",

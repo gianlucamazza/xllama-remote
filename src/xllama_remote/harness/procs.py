@@ -16,6 +16,7 @@ import os
 import signal
 import subprocess
 import time
+from contextlib import suppress
 from pathlib import Path
 
 from xllama_remote.harness.cancel import CancelToken
@@ -88,10 +89,9 @@ def _signal_group(proc: subprocess.Popen[str]) -> None:
 def _kill_group(proc: subprocess.Popen[str]) -> None:
     _signal_group(proc)
     if proc.returncode is None:
-        try:
+        # Something may have left the group and hold the pipes: do not wait on it.
+        with suppress(subprocess.TimeoutExpired):
             proc.communicate(timeout=REAP_S)
-        except subprocess.TimeoutExpired:
-            pass  # something left the group and holds the pipes; do not wait on it
     for pipe in (proc.stdin, proc.stdout, proc.stderr):
         if pipe is not None and not pipe.closed:
             pipe.close()

@@ -8,7 +8,7 @@ from xllama_remote.api import catalog
 def test_server_facts_win_over_the_catalogue() -> None:
     raw = {"display": "Server name", "kind": "gguf", "role": "chat"}
     assert catalog.facts("lfm25-350m", raw)["display"] == "Server name"
-    assert catalog.facts("lfm25-350m")["display"] == catalog.entry("lfm25-350m").display  # type: ignore[union-attr]
+    assert catalog.facts("lfm25-350m")["display"] == catalog.entry("lfm25-350m").display
 
 
 def test_embedding_and_image_models_are_not_for_chat() -> None:

@@ -187,6 +187,9 @@ class Service:
     # Close an open session nobody has used for this long (#68); 0 never does.
     # The file stays, and the next message opens it again.
     idle_close_s: float = 0.0
+    # The time idle closes and leases are measured in (tests move it forward
+    # instead of sleeping); waits for threads use the real clock.
+    clock: Callable[[], float] = time.monotonic
 
     @property
     def busy(self) -> str | None:
@@ -196,7 +199,7 @@ class Service:
     # -- controllers ---------------------------------------------------------
 
     def _lease_active(self, session_id: str, lease: Lease) -> bool:
-        if lease.streams > 0 or time.monotonic() < lease.held_until:
+        if lease.streams > 0 or self.clock() < lease.held_until:
             return True
         current = self.sessions.get(session_id)  # a bool read; no _lock needed
         return current is not None and current.running
@@ -224,7 +227,7 @@ class Service:
             self._check_controller(session_id, client)
             created = session_id not in self.leases
             lease = self.leases.setdefault(session_id, Lease(client))
-            lease.held_until = max(lease.held_until, time.monotonic() + self.reconnect_grace_s)
+            lease.held_until = max(lease.held_until, self.clock() + self.reconnect_grace_s)
             return created
 
     def _unclaim(self, session_id: str, client: str) -> None:
@@ -248,13 +251,13 @@ class Service:
             lease.streams -= 1
             if lease.streams <= 0:
                 lease.streams = 0
-                lease.held_until = time.monotonic() + self.reconnect_grace_s
+                lease.held_until = self.clock() + self.reconnect_grace_s
 
     def _turn_ended(self, session_id: str) -> None:
         with self._leases_lock:
             lease = self.leases.get(session_id)
             if lease is not None:
-                lease.held_until = max(lease.held_until, time.monotonic() + self.reconnect_grace_s)
+                lease.held_until = max(lease.held_until, self.clock() + self.reconnect_grace_s)
 
     def __post_init__(self) -> None:
         if self.approval_timeout_s <= 0 or self.reconnect_grace_s <= 0:
@@ -378,7 +381,7 @@ class Service:
             self._turn_ended(session_id)
             with self._lock:
                 current.running, current.exclusive = False, False
-                current.last_active = time.monotonic()
+                current.last_active = self.clock()
 
     def update(self, session_id: str, client: str, changes: dict[str, Any]) -> dict[str, Any]:
         """``PATCH /v1/sessions/{id}``: model, tools, cwd, mode, language."""
@@ -705,7 +708,7 @@ class Service:
         they leave the state file's list; the files stay. Returns their ids."""
         if self.idle_close_s <= 0:
             return []
-        now = time.monotonic()
+        now = self.clock()
         idle: list[OpenSession] = []
         with self._lock:
             if self.closing:
@@ -774,7 +777,7 @@ class Service:
         with self._lock:
             current = self.sessions.get(session_id)
             if current is not None:  # in use again: not idle, whatever the caller does next
-                current.last_active = time.monotonic()
+                current.last_active = self.clock()
         if current is not None:
             state = current.runtime.state
             if state.agent and state.cwd is not None:
@@ -994,7 +997,7 @@ class Service:
         self._turn_ended(current.id)  # first: the controller keeps it for the grace
         with self._lock:  # free the session before saying so: a post right after works
             current.running = False
-            current.last_active = time.monotonic()
+            current.last_active = self.clock()
             if changed and self.sessions.get(current.id) is current:
                 self._forget(current)
                 drop = True

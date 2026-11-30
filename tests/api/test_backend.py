@@ -24,7 +24,7 @@ def test_capabilities() -> None:
     assert exc.value.exit_code == 2
 
 
-def test_api_key_from_named_env(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_api_key_from_named_env(tmp_path, monkeypatch) -> None:
     from xllama_remote.api.config import save_profile
 
     path = tmp_path / "c.toml"
@@ -67,7 +67,7 @@ def test_bearer_header_and_429_retry_after() -> None:
 
 
 @respx.mock
-def test_auto_backend_and_gated_commands(runner: CliRunner, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_auto_backend_and_gated_commands(runner: CliRunner, monkeypatch) -> None:
     monkeypatch.setenv("XLR_BASE_URL", BASE_URL)
     monkeypatch.setenv("XLR_BACKEND", "auto")
     respx.get(f"{ORIGIN}/health").mock(return_value=httpx.Response(404, json={"error": "nope"}))
@@ -100,7 +100,7 @@ def test_health_capabilities_from_xllama_572() -> None:
 
 
 @respx.mock
-def test_command_gated_by_reported_capability(runner: CliRunner, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_command_gated_by_reported_capability(runner: CliRunner, monkeypatch) -> None:
     monkeypatch.setenv("XLR_BASE_URL", BASE_URL)
     monkeypatch.setenv("XLR_BACKEND", "auto")
     respx.get(f"{ORIGIN}/health").mock(

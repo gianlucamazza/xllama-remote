@@ -14,7 +14,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
@@ -25,7 +25,13 @@ from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.daemon import codes, turn_end
 from xllama_remote.daemon.client import DaemonClient, DaemonError, StreamLost
 from xllama_remote.daemon.turn_end import Event
-from xllama_remote.harness.agent_types import REPLIED, AgentEvent, AgentResult, TurnLimits
+from xllama_remote.harness.agent_types import (
+    REPLIED,
+    AgentEvent,
+    AgentResult,
+    TurnLimits,
+    event_kind,
+)
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import ApprovalRequest, Decision
@@ -117,10 +123,8 @@ class RemoteRuntime(RuntimeBase[S]):
     def warm(self) -> None:
         """The daemon warms the session's prompt (SessionRuntime.warm); best
         effort, as there: a failure costs only the time it would have saved."""
-        try:
+        with suppress(XlrError):
             self.daemon.warm(self.id)
-        except XlrError:
-            pass
 
     def switch_model(self, requested: str) -> ModelSwitch:
         previous = self.state.model
@@ -204,10 +208,9 @@ class RemoteRuntime(RuntimeBase[S]):
                 time.sleep(min(2.0, 0.2 * drops))
 
     def _cancel(self) -> None:
-        try:
+        # It may have ended meanwhile (409 no_turn), or the daemon may be gone.
+        with suppress(XlrError):
             self.daemon.cancel(self.id)
-        except XlrError:
-            pass  # it ended meanwhile (409 no_turn), or the daemon is gone
 
     @contextmanager
     def _forward_cancel(self, cancel: CancelToken | None) -> Iterator[None]:
@@ -330,9 +333,9 @@ class RemoteRuntime(RuntimeBase[S]):
                         raise
             elif kind in END:
                 end = event
-            elif kind not in ("turn", "approval_resolved") and on_event is not None:
+            elif (known := event_kind(kind)) is not None and on_event is not None:
                 data = {k: v for k, v in event.items() if k not in ("type", "message")}
-                on_event(AgentEvent(kind, str(event.get("message", "")), data))  # type: ignore[arg-type]
+                on_event(AgentEvent(known, str(event.get("message", "")), data))
         return end
 
     def agent_turn(

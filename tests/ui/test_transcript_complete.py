@@ -7,15 +7,16 @@ from __future__ import annotations
 import io
 import json
 import threading
-import time
 
 import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 from tests.conftest import BASE_URL
-from tests.ui.test_fullscreen_repl import Screen
+from tests.support.screen import Screen
+from tests.support.wait import until
 
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness.agent_types import AgentEvent
@@ -61,7 +62,7 @@ def test_resumed_fullscreen_shows_tools_and_keeps_whole_outputs() -> None:
     screen = Screen()
     with XllamaClient(BASE_URL) as client:
         state = ReplState(model="m")
-        state.history = list(HISTORY)  # type: ignore[assignment]
+        state.history = list(HISTORY)
         repl = Repl(
             client,
             state,
@@ -92,21 +93,32 @@ def test_ctrl_o_opens_the_whole_output_and_esc_returns() -> None:
         chat.keep_output("● list_dir", "x")
         assert "Ctrl+O tool output" in "".join(f[1] for f in chat._status(120))
 
+        def heading() -> str:
+            """The viewer's title line ('' when the viewer is not open)."""
+            for window in chat._app.layout.walk():
+                content = getattr(window, "content", None)
+                if isinstance(content, FormattedTextControl) and callable(content.text):
+                    text = content.text()
+                    if isinstance(text, str) and text.startswith("Tool output"):
+                        return text
+            return ""
+
         def drive() -> None:
-            time.sleep(0.2)
-            inp.send_text("\x0f")  # Ctrl+O
-            time.sleep(0.2)
-            seen.append("viewer" if chat._app.layout is not chat._layout else "chat")
+            until(lambda: chat._app.is_running)
+            inp.send_text("\x0f")  # Ctrl+O: the newest output
+            until(lambda: "2/2" in heading())
+            seen.append(heading().split("   ")[1])
             inp.send_text("\x1b[D")  # ← to the older output
-            time.sleep(0.4)
+            until(lambda: "1/2" in heading())
+            seen.append(heading().split("   ")[1])
             inp.send_text("\x1b")
-            time.sleep(0.4)
+            until(lambda: chat._app.layout is chat._layout)
             seen.append("viewer" if chat._app.layout is not chat._layout else "chat")
             inp.send_text("\x04")
 
         threading.Thread(target=drive, daemon=True).start()
         chat.run(lambda _line: None, lambda: None)
-    assert seen == ["viewer", "chat"]
+    assert seen == ["2/2", "1/2", "chat"]
 
 
 def test_code_blocks_are_highlighted_and_prose_stays_uncoloured() -> None:

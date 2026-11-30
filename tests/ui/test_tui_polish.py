@@ -15,10 +15,10 @@ from xllama_remote.ui.repl import Repl, ReplState
 
 def _repl(state: ReplState, err: io.StringIO, *, enhanced: bool = True) -> Repl:
     return Repl(
-        None,  # type: ignore[arg-type]
+        None,
         state,
         session=None,
-        agent_factory=lambda s: None,  # type: ignore[arg-type,return-value]
+        agent_factory=lambda s: None,
         input_fn=lambda _p: "/exit",
         out=io.StringIO(),
         err=err,

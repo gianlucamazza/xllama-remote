@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -524,7 +525,7 @@ def test_loader_rejects_unknown_files_and_misfiled_cases(tmp_path: Path) -> None
     (tmp_path / "single.jsonl").write_text(json.dumps(good) + "\n")
     assert [c.id for c in load_folder(tmp_path)] == ["s0"]
     (tmp_path / "chat.jsonl").write_text(json.dumps(good) + "\n")  # a single case in chat
-    with pytest.raises(ValueError, match="filed in chat.jsonl"):
+    with pytest.raises(ValueError, match=re.escape("filed in chat.jsonl")):
         load_folder(tmp_path)
     (tmp_path / "chat.jsonl").unlink()
     (tmp_path / "misc.jsonl").write_text("")

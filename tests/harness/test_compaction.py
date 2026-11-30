@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+import itertools
 import json
 from typing import Any
 
@@ -82,7 +83,7 @@ def test_compact_keeps_system_summary_and_latest_exchange() -> None:
     assert done.messages[1] == {"role": "user", "content": summary + "\n\nand bread?"}
     assert done.messages[2:] == HISTORY[6:]
     roles = [m["role"] for m in done.messages]
-    assert all(a != b for a, b in zip(roles, roles[1:], strict=False))  # alternating
+    assert all(a != b for a, b in itertools.pairwise(roles))  # alternating
     sent = json.loads(route.calls[0].request.content)
     assert "tools" not in sent and all(m["role"] in ("system", "user") for m in sent["messages"])
 
@@ -114,7 +115,7 @@ def test_repl_compact_summarizes_and_notes_a_full_history() -> None:
             client,
             state,
             session=None,
-            agent_factory=lambda s: None,  # type: ignore[arg-type,return-value]
+            agent_factory=lambda s: None,
             input_fn=lambda _p: next(lines),
             out=out,
             err=err,
@@ -150,7 +151,7 @@ def test_repl_model_switch_with_a_bad_override_keeps_the_session() -> None:
             client,
             state,
             session=None,
-            agent_factory=lambda s: None,  # type: ignore[arg-type,return-value]
+            agent_factory=lambda s: None,
             input_fn=lambda _p: next(lines),
             out=out,
             err=err,

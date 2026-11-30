@@ -15,7 +15,7 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from tests.conftest import BASE_URL, cli_output
-from tests.ui.test_fullscreen_repl import Screen
+from tests.support.screen import Screen
 from typer.testing import CliRunner
 
 from xllama_remote.api.client import XllamaClient
@@ -48,7 +48,7 @@ def _repl(screen: Screen | None = None) -> tuple[Repl, list[str]]:
         session=None,
         agent_factory=lambda _: pytest.fail("unexpected inference"),
     )
-    repl.runtime.session = _Current()  # type: ignore[attr-defined]
+    repl.runtime.session = _Current()
     repl.list_sessions = lambda: list(SESSIONS)
     repl.delete_session = deleted.append
     if screen is not None:
@@ -64,16 +64,16 @@ def test_sessions_id_or_prefix_relaunches_and_errors_are_named() -> None:
     assert repl.process_line("/sessions 20261130") is True  # two match
     assert repl.process_line("/sessions zzz") is True
     assert repl.process_line("/sessions 20261130-bbbb") is True  # this chat
-    err = repl.err.getvalue()  # type: ignore[attr-defined]
+    err = repl.err.getvalue()
     assert "2 sessions matching 20261130" in err and "no session matching zzz" in err
-    assert "That is this chat's session." in repl.out.getvalue()  # type: ignore[attr-defined]
+    assert "That is this chat's session." in repl.out.getvalue()
     assert repl.relaunch is None
 
 
 def test_plain_list_marks_this_chat_and_new_keeps_tools_and_folder(tmp_path: Path) -> None:
     repl, _ = _repl()
     repl.process_line("/sessions")
-    lines = repl.out.getvalue().splitlines()  # type: ignore[attr-defined]
+    lines = repl.out.getvalue().splitlines()
     assert lines[0].startswith("20261130-bbbb") and lines[0].endswith("[this chat]")
     assert lines[-1] == "Open one with /sessions ID."
     repl.state.cwd = tmp_path
@@ -122,7 +122,7 @@ def test_launch_repl_opens_the_next_session_until_none(monkeypatch: pytest.Monke
         return answers[len(calls) - 1]
 
     monkeypatch.setattr(run_mod, "_launch_once", once)
-    run_mod.launch_repl(None, tools="all", accept_edits=True, cont=True)  # type: ignore[arg-type]
+    run_mod.launch_repl(None, tools="all", accept_edits=True, cont=True)
     assert [(c["cont"], c["cid"], c["tools"], c["accept_edits"]) for c in calls] == [
         (True, None, "all", True),
         (False, "20261130-aaaa", None, False),

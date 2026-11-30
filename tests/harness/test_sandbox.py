@@ -22,7 +22,7 @@ def _argv(cwd: Path, home: Path, **kw: object) -> list[str]:
         no_read=NO_READ_NAMES,
         home=home,
         environ={"PATH": "/usr/bin", "OPENAI_API_KEY": "sk-secret", "LANG": "C.UTF-8"},
-        **kw,  # type: ignore[arg-type]
+        **kw,
     )
 
 

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -15,7 +16,7 @@ from xllama_remote.harness.tools import ToolContext, ToolError, get_tools
 
 
 def _perm(tmp_path: Path, **kw: object) -> Permissions:
-    return Permissions(cwd=tmp_path, **kw)  # type: ignore[arg-type]
+    return Permissions(cwd=tmp_path, **kw)
 
 
 def _tools() -> dict[str, object]:
@@ -73,23 +74,23 @@ def test_shell_allowlist_deny_and_metachars(tmp_path: Path) -> None:
 def test_builtin_tools_roundtrip(tmp_path: Path) -> None:
     tools = _tools()
     ctx = ToolContext(tmp_path, _perm(tmp_path))
-    assert "wrote" in tools["write_file"].run({"path": "d/a.py", "content": "x = 1\ny = 2\n"}, ctx)  # type: ignore[attr-defined]
-    assert "    1  x = 1" in tools["read_file"].run({"path": "d/a.py"}, ctx)  # type: ignore[attr-defined]
-    listing = tools["list_dir"].run({}, ctx)  # type: ignore[attr-defined]
+    assert "wrote" in tools["write_file"].run({"path": "d/a.py", "content": "x = 1\ny = 2\n"}, ctx)
+    assert "    1  x = 1" in tools["read_file"].run({"path": "d/a.py"}, ctx)
+    listing = tools["list_dir"].run({}, ctx)
     assert listing == f"Directory: {tmp_path.resolve()}\nd/"
-    assert tools["grep"].run({"pattern": r"y =", "path": "d"}, ctx) == "d/a.py:2: y = 2"  # type: ignore[attr-defined]
+    assert tools["grep"].run({"pattern": r"y =", "path": "d"}, ctx) == "d/a.py:2: y = 2"
     assert "edited" in tools["edit_file"].run(
         {"path": "d/a.py", "old": "y = 2", "new": "y = 3"}, ctx
-    )  # type: ignore[attr-defined]
+    )
     with pytest.raises(ToolError, match="not found"):
-        tools["edit_file"].run({"path": "d/a.py", "old": "nope", "new": ""}, ctx)  # type: ignore[attr-defined]
+        tools["edit_file"].run({"path": "d/a.py", "old": "nope", "new": ""}, ctx)
     (tmp_path / "dup.txt").write_text("a a")
     with pytest.raises(ToolError, match="2 times"):
-        tools["edit_file"].run({"path": "dup.txt", "old": "a", "new": "b"}, ctx)  # type: ignore[attr-defined]
-    out = tools["run_shell"].run({"command": "echo hi"}, ctx)  # type: ignore[attr-defined]
+        tools["edit_file"].run({"path": "dup.txt", "old": "a", "new": "b"}, ctx)
+    out = tools["run_shell"].run({"command": "echo hi"}, ctx)
     assert out == "exit 0\nhi"
     with pytest.raises(ToolError, match="outside"):
-        tools["read_file"].run({"path": "../x"}, ctx)  # type: ignore[attr-defined]
+        tools["read_file"].run({"path": "../x"}, ctx)
 
 
 def test_validate_rejects_bad_arguments() -> None:
@@ -197,11 +198,13 @@ def test_read_file_errors_say_what_to_do(tmp_path: Path) -> None:
     ctx = ToolContext(tmp_path, Permissions(cwd=tmp_path))
     (tmp_path / "d").mkdir()
     with pytest.raises(ToolError, match="d is a directory, not a file: list_dir shows"):
-        tools["read_file"].run({"path": "d"}, ctx)  # type: ignore[attr-defined]
-    with pytest.raises(ToolError, match="nope.txt does not exist: check the name with list_dir"):
-        tools["read_file"].run({"path": "nope.txt"}, ctx)  # type: ignore[attr-defined]
+        tools["read_file"].run({"path": "d"}, ctx)
+    with pytest.raises(
+        ToolError, match=re.escape("nope.txt does not exist: check the name with list_dir")
+    ):
+        tools["read_file"].run({"path": "nope.txt"}, ctx)
     with pytest.raises(ToolError, match="does not exist"):
-        tools["edit_file"].run({"path": "nope.txt", "old": "a", "new": "b"}, ctx)  # type: ignore[attr-defined]
+        tools["edit_file"].run({"path": "nope.txt", "old": "a", "new": "b"}, ctx)
 
 
 def test_home_dotfiles_are_hidden_entries_not_protected_ones(
@@ -217,10 +220,10 @@ def test_home_dotfiles_are_hidden_entries_not_protected_ones(
     (home / "Documents").mkdir()
     list_dir = {t.name: t for t in get_tools("read")}["list_dir"]
     ctx = ToolContext(home, _perm(home))
-    shown = list_dir.run({}, ctx)  # type: ignore[attr-defined]
+    shown = list_dir.run({}, ctx)
     assert shown == (
         f"Directory: {home.resolve()} (2 hidden entries not shown (all=true to include); "
         "1 protected entries withheld)\nDocuments/"
     )  # .ssh holds secrets wherever it is: still counted as protected
-    everything = list_dir.run({"all": True}, ctx)  # type: ignore[attr-defined]
+    everything = list_dir.run({"all": True}, ctx)
     assert everything == f"Directory: {home.resolve()} (3 protected entries withheld)\nDocuments/"

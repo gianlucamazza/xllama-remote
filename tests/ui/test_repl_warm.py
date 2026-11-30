@@ -16,16 +16,16 @@ def test_start_model_language_and_tools_each_warm_the_prompt(tmp_path: Path) -> 
     state = ReplState(model="m", tools="read")
     lines = iter(["/lang en", "/tools none", "/thinking on", "/exit"])
     repl = Repl(
-        None,  # type: ignore[arg-type]
+        None,
         state,
         session=store.create("m"),
-        agent_factory=lambda s: None,  # type: ignore[arg-type,return-value]
+        agent_factory=lambda s: None,
         input_fn=lambda _p: next(lines),
         out=io.StringIO(),
         err=io.StringIO(),
     )
     warm = Mock()
-    repl.runtime.warm = warm  # type: ignore[method-assign]
+    repl.runtime.warm = warm
     repl.run()
     # Start, /lang and /tools change what the next turn sends first; /thinking does not.
     assert warm.call_count == 3

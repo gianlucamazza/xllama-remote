@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Output is never cut into lines by xlr itself.** In a pipe Rich wrapped every printed line at 80 columns, so a long path (`xlr daemon token`), an id or a log line reached a script in pieces; the terminal now does the wrapping.
 
 - **`xlr run -t none` takes the same path as the REPL's plain chat.** It had its own copy, which saved the reasoning of a model that writes it inline as part of the answer (without streaming), and saved the question of a reply cut off mid-stream; now the reasoning is left out and a reply that ends early saves nothing, as in the REPL. The request always streams; `--stream/--no-stream` (and a terminal or not) decide only whether the answer is printed as it arrives or once at the end.
 - **Daemon: a clear or a compaction no longer runs while an update rewrites the session** (it answers `session_busy`), and the terminal client attached to the daemon keeps the daemon's context and reply budget instead of overwriting them with its own model profile.
@@ -22,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Tests and CI:** shared fakes and helpers live in `tests/support/` (no test module imports another); UI and idle-close tests wait on conditions or a test clock (`Service.clock`) instead of fixed sleeps; every test has a 120 s timeout (`pytest-timeout`); CI runs the suite in parallel (`pytest-xdist`, 919 tests in about 1.5 min instead of 5) with coverage (92%), checks `app.js` with `node --check` and builds the package. Ruff also checks `SIM`, `ASYNC`, `PERF` and `RUF`; no `type: ignore` or `noqa` is left in the code: each was replaced by a typed check.
 - **Code organization (no change in behaviour):** `cli/run.py` split into `cli/run.py`, `cli/repl_launch.py` and `cli/sessions.py`; a turn's result types moved to `harness/agent_types.py`; the daemon's turn log to `daemon/turnlog.py`; one atomic file write (`api/atomic.py`) for the config, the draft history (no more shared `.tmp` name between two chats) and the models.dev cache (no longer written in place); unused code removed (`XllamaClient.chat`/`iter_chat`, `ChatResult`, the SSE helpers only tests used, `config.save_file`/`resolve_base_url`, `EXIT_OK`, `PROTOCOLS`).
 - **Model lists keep the status in a column.** The `/model` picker, the `--plain-repl` list and `xlr model ls` show the id, then the status (`chat`, `default`, `loaded`, `not downloaded`, or a non-chat role), then the backend's name. The marks used to follow the name, so a long name pushed `[this chat]` and `[default]` off the right edge of the picker.
 

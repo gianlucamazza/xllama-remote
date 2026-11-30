@@ -58,7 +58,9 @@ def interactive() -> bool:
 
 def out() -> Console:
     # Constructed per call so CliRunner's stdout redirection is honoured.
-    return Console(no_color=not use_color(), highlight=False)
+    # soft_wrap: a line is never cut by Rich (80 columns in a pipe), so a path,
+    # an id or a log line reaches a script whole; a terminal wraps it itself.
+    return Console(no_color=not use_color(), highlight=False, soft_wrap=True)
 
 
 _diagnostics: ContextVar[Console | None] = ContextVar("xlr_diagnostics", default=None)
@@ -77,7 +79,7 @@ def diagnostics_to(stream: TextIO) -> Iterator[None]:
 def err() -> Console:
     if (console := _diagnostics.get()) is not None:
         return console
-    return Console(stderr=True, no_color=not use_color(sys.stderr), highlight=False)
+    return Console(stderr=True, no_color=not use_color(sys.stderr), highlight=False, soft_wrap=True)
 
 
 def emit_json(obj: Any) -> None:

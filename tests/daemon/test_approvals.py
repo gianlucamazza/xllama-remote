@@ -5,65 +5,29 @@ from __future__ import annotations
 
 import json
 import sys
-import threading
 import time
 from pathlib import Path
-from typing import Any
 
-import httpx
 import pytest
+
+from tests.support.daemon import (
+    Console,
+    Reader,
+    _events,
+    _propose,
+    _reply,
+    _session,
+    _setup,
+    _wait_idle,
+    _wait_pending,
+    _write_then_answer,
+)
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
 
-from tests.api.test_client_contract import _chunk, _sse  # noqa: E402
-from tests.daemon.test_sessions import Console, _events, _reply, _setup, _wait_idle  # noqa: E402
-from xllama_remote.daemon.service import Service  # noqa: E402
-from xllama_remote.harness.hooks import HookSpec  # noqa: E402
-
-
-def _propose(name: str, args: dict[str, Any]) -> httpx.Response:
-    call = {
-        "index": 0,
-        "id": "c1",
-        "type": "function",
-        "function": {"name": name, "arguments": json.dumps(args)},
-    }
-    return _sse(_chunk({"tool_calls": [call]}, finish="tool_calls"), "data: [DONE]\n\n")
-
-
-def _write_then_answer() -> Console:
-    replies = iter([_propose("write_file", {"path": "x.txt", "content": "yes"}), _reply("ok")])
-    return Console(lambda _r: next(replies))
-
-
-def _wait_pending(service: Service, sid: str) -> str:
-    for _ in range(500):
-        current = service.sessions.get(sid)
-        if current is not None and current.pending is not None:
-            return current.pending.id
-        time.sleep(0.01)
-    raise AssertionError("no approval was asked")
-
-
-def _session(http: Any, work: Path) -> str:
-    return str(http.post("/v1/sessions", json={"tools": "edit", "cwd": str(work)}).json()["id"])
-
-
-class Reader:
-    """An event stream held open on a thread, as a connected client does."""
-
-    def __init__(self, http: Any, sid: str, **headers: str) -> None:
-        self.events: list[tuple[str, dict[str, Any]]] = []
-        self.thread = threading.Thread(target=self._read, args=(http, sid, headers), daemon=True)
-        self.thread.start()
-
-    def _read(self, http: Any, sid: str, headers: dict[str, str]) -> None:
-        self.events = _events(http, sid, **headers)
-
-    def join(self) -> list[tuple[str, dict[str, Any]]]:
-        self.thread.join(10)
-        assert not self.thread.is_alive()
-        return self.events
+from tests.support.sse import _chunk, _sse
+from xllama_remote.daemon.service import Service
+from xllama_remote.harness.hooks import HookSpec
 
 
 @pytest.mark.parametrize("allow", [True, False])
@@ -87,7 +51,7 @@ def test_the_client_allows_or_declines_a_write(tmp_path: Path, allow: bool) -> N
     kinds = [e["type"] for e in events]
     assert ("tool_result" if allow else "denied") in kinds and kinds[-1] == "done"
     if not allow:
-        tool = [m for m in store.load(sid).messages if m["role"] == "tool"][0]
+        tool = next(m for m in store.load(sid).messages if m["role"] == "tool")
         assert "declined by the user" in tool["content"]
     # The same approval cannot be answered twice; an unknown one is 404.
     again = http.post(f"/v1/sessions/{sid}/approvals/{approval}", json={"allow": True})
@@ -108,14 +72,14 @@ def test_with_no_client_reading_the_approval_is_denied_after_the_grace(tmp_path:
     _wait_pending(service, sid)
     _wait_idle(service, sid)  # nobody subscribes
     assert not (work / "x.txt").exists()
-    tool = [m for m in store.load(sid).messages if m["role"] == "tool"][0]
+    tool = next(m for m in store.load(sid).messages if m["role"] == "tool")
     assert "no client connected" in tool["content"]
 
 
 def test_an_unanswered_approval_times_out(tmp_path: Path) -> None:
     work = tmp_path / "work"
     work.mkdir()
-    http, service, store, _ = _setup(tmp_path, _write_then_answer())
+    http, service, _store, _ = _setup(tmp_path, _write_then_answer())
     service.approval_timeout_s = 0.4
     sid = _session(http, work)
     http.post(f"/v1/sessions/{sid}/messages", json={"content": "write x.txt"})
@@ -283,7 +247,7 @@ def test_the_approval_settings_must_be_positive(tmp_path: Path) -> None:
             lambda s: (None, None),
             trusted=lambda p: True,
             reconnect_grace_s=0,
-        )  # type: ignore[arg-type,return-value]
+        )
 
 
 def test_temporary_folder_grant_expires_during_approval(tmp_path: Path) -> None:

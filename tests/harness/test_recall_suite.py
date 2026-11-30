@@ -29,7 +29,7 @@ def _setup(variant: str, monkeypatch: pytest.MonkeyPatch, calls: list[str]) -> r
 
     monkeypatch.setattr(compaction, "compact", fake_compact)
     return runner._Setup(
-        None,  # type: ignore[arg-type]
+        None,
         "gemma4-e2b",
         case,
         Path("."),

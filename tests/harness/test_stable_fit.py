@@ -127,7 +127,7 @@ def test_status_shows_the_breakdown() -> None:
         out=out,
         err=io.StringIO(),
         session=None,
-        agent_factory=lambda _: None,  # type: ignore[arg-type,return-value]
+        agent_factory=lambda _: None,
     )
     repl.process_line("/status")
     assert "History by part (estimate): system ~" in out.getvalue()

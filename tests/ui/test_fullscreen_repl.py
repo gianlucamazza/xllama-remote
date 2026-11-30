@@ -4,79 +4,20 @@
 from __future__ import annotations
 
 import io
-from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import httpx
 import pytest
-from tests.api.test_client_contract import _chunk, _sse
 from tests.conftest import BASE_URL
+from tests.support.screen import Screen
+from tests.support.sse import _chunk, _sse
 
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.wire import ModelInfo
 from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.agent_types import AgentEvent
-from xllama_remote.harness.model_choice import ModelChoice
-from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.ui.repl import Repl, ReplState
-from xllama_remote.ui.transcript import WriteRole
-
-
-class Screen:
-    def __init__(self) -> None:
-        self.transcript = ""
-        self.previews: list[str] = []
-        self.phases: list[str] = []
-
-        self.roles: list[str] = []
-        self.recorded: list[str] = []
-        self.outputs: list[tuple[str, str]] = []
-        self.next_session: str | None = None
-
-    def write(self, text: str, *, role: WriteRole = "system") -> None:
-        self.transcript += text
-        self.roles.append(role)
-
-    def record(self, text: str, *, role: WriteRole = "system") -> None:
-        self.transcript += text
-        self.roles.append(role)
-        self.recorded.append(text)
-
-    def keep_output(self, call: str, text: str) -> None:
-        self.outputs.append((call, text))
-
-    def write_user(self, text: str) -> None:
-        self.transcript += text + "\n"
-        self.roles.append("user")
-
-    def write_answer(self, text: str, *, complete: bool = True) -> None:
-        self.previews.append("")
-        self.transcript += text + "\n"
-        self.roles.append("assistant" if complete else "partial")
-
-    def clear_transcript(self) -> None:
-        self.transcript = ""
-        self.roles.clear()
-        self.previews.clear()
-
-    def preview(self, text: str) -> None:
-        self.previews.append(text)
-
-    def phase(self, text: str) -> None:
-        self.phases.append(text)
-
-    def choose_session(self, sessions, current, delete):  # type: ignore[no-untyped-def]
-        self.session_choice = (sessions, current, delete)
-        return self.next_session
-
-    def choose_model(
-        self,
-        rows: Sequence[ModelChoice],
-        current: str | None,
-        profile_for: Callable[[str], ModelProfile] | None,
-    ) -> str | None:
-        return next(row.id for row in rows if row.on_backend and row.id != current)
 
 
 @pytest.mark.parametrize("tools", ["none", "read"])
@@ -186,7 +127,7 @@ def test_fullscreen_model_selection_commands_and_events_use_screen(
 
 @pytest.mark.parametrize("tools", ["none", "read"])
 def test_daemon_repl_previews_deltas_then_commits_the_reply(tmp_path: Path, tools: str) -> None:
-    from tests.daemon.test_sessions import Console, _setup
+    from tests.support.daemon import Console, _setup
 
     from xllama_remote.daemon.client import DaemonClient
     from xllama_remote.daemon.remote import RemoteRuntime

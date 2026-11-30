@@ -24,6 +24,7 @@ from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.ui import output
 
 OutputFormat = Literal["text", "json", "stream-json"]
+FORMATS: tuple[OutputFormat, ...] = ("text", "json", "stream-json")
 
 STYLE = {
     "tool_call": ("cyan", "●"),

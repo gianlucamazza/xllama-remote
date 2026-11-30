@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 from xllama_remote import __version__
 from xllama_remote.api.errors import ConfigError, XlrError
@@ -25,6 +25,9 @@ LOOPBACK = ("127.0.0.1", "::1")
 HOST_NAME = re.compile(
     r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 )
+
+if TYPE_CHECKING:
+    import uvicorn
 
 
 @dataclass(frozen=True)
@@ -139,13 +142,14 @@ def allowed_hosts(bind: Bind, port: int, extra: tuple[str, ...]) -> frozenset[st
 GRACE_S = 5  # seconds open connections get to finish once the daemon stops
 
 
-def _server_class(uvicorn: Any, service: Service | None) -> Any:
+def _server_class(service: Service | None) -> type[uvicorn.Server]:
     """Uvicorn waits for open connections before the app's shutdown runs, and
     an event stream stays open while its turn runs. So turns are cancelled and
     streams woken as soon as shutdown starts, not after the connections end."""
+    import uvicorn  # the [daemon] extra, imported only when a daemon starts
 
-    class Server(uvicorn.Server):  # type: ignore[misc]
-        async def shutdown(self, sockets: Any = None) -> None:
+    class Server(uvicorn.Server):
+        async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
             if service is not None:
                 service.begin_shutdown()
             await super().shutdown(sockets=sockets)
@@ -253,7 +257,7 @@ def serve(
             lifespan=lifespan,
             timeout_graceful_shutdown=GRACE_S,
         )
-        server = _server_class(uvicorn, service)(config)
+        server = _server_class(service)(config)
         state = DaemonState(
             pid=os.getpid(),
             bind=address,

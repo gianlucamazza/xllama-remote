@@ -36,6 +36,21 @@ SUCCEEDED: tuple[Stopped, ...] = ("done", "asked")
 EventKind = Literal[
     "tool_call", "tool_result", "denied", "retry", "warning", "info", "reasoning", "final"
 ]
+EVENT_KINDS: tuple[EventKind, ...] = (
+    "tool_call",
+    "tool_result",
+    "denied",
+    "retry",
+    "warning",
+    "info",
+    "reasoning",
+    "final",
+)
+
+
+def event_kind(raw: object) -> EventKind | None:
+    """``raw`` as an event kind (an event read back from the daemon), or None."""
+    return next((kind for kind in EVENT_KINDS if kind == raw), None)
 
 
 @dataclass(frozen=True)

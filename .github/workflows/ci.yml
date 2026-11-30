@@ -28,6 +28,13 @@ jobs:
           uv run ruff format --check .
       - name: Type check
         run: uv run mypy
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Web client syntax
+        run: node --check src/xllama_remote/daemon/static/app.js
+      - name: Build
+        run: uv build
 
   test:
     runs-on: ubuntu-latest
@@ -58,4 +65,4 @@ jobs:
           # The sandbox and web-client tests fail instead of skipping.
           XLR_REQUIRE_SANDBOX: "1"
           XLR_REQUIRE_NODE: "1"
-        run: uv run pytest -rs
+        run: uv run pytest -rs -n auto --cov --cov-report=term-missing:skip-covered

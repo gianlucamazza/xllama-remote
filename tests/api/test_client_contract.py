@@ -10,6 +10,7 @@ import pytest
 import respx
 
 from tests.conftest import BASE_URL
+from tests.support.sse import CHAT_URL, _chunk, _sse
 from xllama_remote.api.client import RetryPolicy, XllamaClient
 from xllama_remote.api.errors import (
     ApiBusyError,
@@ -21,7 +22,6 @@ from xllama_remote.api.errors import (
 )
 
 ORIGIN = "http://xbox.invalid:11434"
-CHAT_URL = f"{BASE_URL}/chat/completions"
 BUSY = {"error": {"message": "busy", "type": "xllama_error"}}
 USER = [{"role": "user", "content": "hi"}]
 
@@ -29,19 +29,6 @@ USER = [{"role": "user", "content": "hi"}]
 def _no_sleep_policy(enabled: bool = True) -> RetryPolicy:
     clock = iter(float(i) for i in range(1000))
     return RetryPolicy(enabled=enabled, sleep=lambda _s: None, clock=lambda: next(clock))
-
-
-def _chunk(delta: dict[str, object], finish: str | None = None) -> str:
-    choice: dict[str, object] = {"index": 0, "delta": delta}
-    if finish:
-        choice["finish_reason"] = finish
-    return "data: " + json.dumps({"object": "chat.completion.chunk", "choices": [choice]}) + "\n\n"
-
-
-def _sse(*frames: str) -> httpx.Response:
-    return httpx.Response(
-        200, headers={"content-type": "text/event-stream"}, content="".join(frames)
-    )
 
 
 @respx.mock
@@ -356,7 +343,7 @@ def test_completion_reports_effective_retry_after_and_waiting() -> None:
     )
     progress: list[RequestProgress] = []
     with XllamaClient(BASE_URL, retry=policy) as client:
-        assert list(client.stream(USER, on_progress=progress.append))[0].text == "ok"
+        assert next(iter(client.stream(USER, on_progress=progress.append))).text == "ok"
     assert [item.phase for item in progress] == [
         "sending",
         "retry",
@@ -405,7 +392,7 @@ class _CutStream(httpx.SyncByteStream):
     def __init__(self, *frames: str) -> None:
         self.frames = frames
 
-    def __iter__(self):  # type: ignore[no-untyped-def]
+    def __iter__(self):
         for frame in self.frames:
             yield frame.encode()
         raise httpx.ReadTimeout("stalled")

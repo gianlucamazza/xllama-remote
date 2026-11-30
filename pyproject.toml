@@ -63,6 +63,9 @@ dev = [
     "mypy>=1.13",
     "pre-commit>=4.0",
     "pytest>=8.3",
+    "pytest-cov>=7.1.0",
+    "pytest-timeout>=2.4.0",
+    "pytest-xdist>=3.8.0",
     "respx>=0.22",
     "ruff>=0.8",
 ]
@@ -70,6 +73,13 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["-q"]
+# A test that hangs (a thread or an app waiting on input) fails instead of
+# holding the run; the slowest tests (daemons, node, e2e) take well under this.
+timeout = 120
+
+[tool.coverage.run]
+source = ["xllama_remote"]
+omit = ["src/xllama_remote/harness/evals/fixtures/*"]
 
 [tool.ruff]
 line-length = 100
@@ -79,7 +89,17 @@ src = ["src", "tests"]
 extend-exclude = ["src/xllama_remote/harness/evals/fixtures"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "TID"]
+select = ["E", "F", "I", "UP", "B", "TID", "SIM", "ASYNC", "PERF", "RUF"]
+ignore = [
+    # The UI and the docs use typographic characters on purpose (●, ⎿, –, ’).
+    "RUF001", "RUF002", "RUF003",
+    # A timeout argument is this code's style (asyncio.wait_for inside).
+    "ASYNC109",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests build their fixtures step by step; a comprehension would hide the steps.
+"tests/**" = ["PERF401"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"

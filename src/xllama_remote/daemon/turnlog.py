@@ -8,6 +8,7 @@ import asyncio
 import secrets
 import threading
 import time
+from contextlib import suppress
 
 from xllama_remote.daemon.turn_end import Event
 from xllama_remote.harness.permissions import ApprovalRequest, Decision
@@ -86,10 +87,8 @@ class TurnLog:
 
     def _wake(self) -> None:
         for loop, flag in self._waiters:
-            try:
+            with suppress(RuntimeError):  # that loop is closed: its reader is gone
                 loop.call_soon_threadsafe(flag.set)
-            except RuntimeError:  # that loop is closed: its reader is gone
-                pass
 
     def since(self, after: int) -> tuple[list[Event], bool]:
         with self._lock:
