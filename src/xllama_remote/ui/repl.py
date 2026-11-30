@@ -14,6 +14,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -37,7 +38,12 @@ from xllama_remote.harness.runtime import (
     SessionLike,
     SessionRuntime,
 )
-from xllama_remote.harness.sessions import Session, display_exchanges, display_timeline
+from xllama_remote.harness.sessions import (
+    Session,
+    SessionInfo,
+    display_exchanges,
+    display_timeline,
+)
 from xllama_remote.harness.tools.registry import PROFILES, known_profile
 from xllama_remote.ui import clipboard, output, render
 from xllama_remote.ui.commands import ALIASES, COMMANDS, help_text, starts_command, suggest_command
@@ -59,6 +65,23 @@ def _cache_reuse(usage: dict[str, int]) -> int | None:
 
 
 ReplState = ConversationState
+
+
+# (sessions, this chat's id, delete) → the chosen id; delete returns why it refused.
+SessionChooser = Callable[
+    [Sequence[SessionInfo], str | None, Callable[[SessionInfo], str | None]], str | None
+]
+
+
+@dataclass(frozen=True)
+class Relaunch:
+    """What /sessions or /new asked for when the REPL returns: the launcher
+    opens ``session_id``, or (None) a new session with these settings."""
+
+    session_id: str | None
+    model: str | None = None
+    tools: str | None = None
+    cwd: Path | None = None
 
 
 class Repl:
@@ -138,6 +161,11 @@ class Repl:
         self.on_state: Callable[[], None] | None = None  # e.g. redraw the header
         # Call lines waiting for their outputs, in order (Ctrl+O names each output).
         self._calls: deque[str] = deque(maxlen=64)
+        # /sessions and /new: the launcher reopens the REPL on another session.
+        self.relaunch: Relaunch | None = None
+        self.list_sessions: Callable[[], list[SessionInfo]] | None = None
+        self.delete_session: Callable[[str], None] | None = None
+        self.choose_session: SessionChooser | None = None
         # Sends text to the terminal's clipboard (OSC 52); False when it cannot.
         self.clipboard: Callable[[str], bool] | None = None
 
@@ -254,6 +282,7 @@ class Repl:
             lambda model: resolve(model, backend=self.backend_kind, database={})
         )
         self.pick_model = lambda rows: screen.choose_model(rows, self.state.model, profile_for)
+        self.choose_session = screen.choose_session
 
     def startup(self) -> None:
         # The fullscreen app has a persistent header. Both modes show startup notes.
@@ -360,6 +389,12 @@ class Repl:
                 self._say("history cleared", to_err=True)
         elif cmd == "/copy":
             self._copy(arg.strip())
+        elif cmd == "/sessions":
+            return self._sessions(arg.strip())
+        elif cmd == "/new" and not arg:
+            st = self.state
+            self.relaunch = Relaunch(None, model=st.model, tools=st.tools, cwd=st.cwd)
+            return "exit"
         elif cmd == "/compact" and arg in ("", "trim"):
             self._compact(trim=arg == "trim")
         else:
@@ -367,6 +402,55 @@ class Repl:
             what = "incomplete or invalid" if known else "unknown command"
             hint = f" (/help {cmd[1:]})" if known else suggest_command(cmd)
             self._error(f"{what}: {line}{hint}")
+        return None
+
+    def _sessions(self, arg: str) -> str | None:
+        """/sessions [ID]: "exit" with ``relaunch`` set when one was chosen."""
+        if self.list_sessions is None:
+            self._error("sessions are not available here")
+            return None
+        try:
+            sessions = self.list_sessions()
+        except XlrError as exc:
+            self._error(str(exc))
+            return None
+        current = self.session.id if self.session is not None else None
+        if arg:
+            matches = [s for s in sessions if s.id == arg] or [
+                s for s in sessions if s.id.startswith(arg)
+            ]
+            if len(matches) != 1:
+                what = "no session" if not matches else f"{len(matches)} sessions"
+                self._error(f"{what} matching {arg} (/sessions lists them)")
+                return None
+            chosen: str | None = matches[0].id
+        elif not sessions:
+            self._say("No saved sessions.")
+            return None
+        elif self.choose_session is None:
+            for item in sorted(sessions, key=lambda s: s.updated, reverse=True)[:20]:
+                when = time.strftime("%Y-%m-%d %H:%M", time.localtime(item.updated))
+                mark = "  [this chat]" if item.id == current else ""
+                self._say(f"{item.id}  {when}  {item.title}{mark}")
+            self._say("Open one with /sessions ID.")
+            return None
+        else:
+            chosen = self.choose_session(sessions, current, self._delete_saved)
+        if chosen is None:
+            return None
+        if chosen == current:
+            self._say("That is this chat's session.")
+            return None
+        self.relaunch = Relaunch(chosen)
+        return "exit"
+
+    def _delete_saved(self, item: SessionInfo) -> str | None:
+        if self.delete_session is None:
+            return "deleting is off"
+        try:
+            self.delete_session(item.id)
+        except XlrError as exc:
+            return str(exc)
         return None
 
     def _copy(self, arg: str) -> None:

@@ -43,6 +43,7 @@ from prompt_toolkit.widgets import SearchToolbar
 from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import ApprovalRequest
+from xllama_remote.harness.sessions import SessionInfo
 from xllama_remote.ui.clipboard import osc52
 from xllama_remote.ui.command_panel import CommandResultPanel
 from xllama_remote.ui.commands import starts_command
@@ -50,6 +51,7 @@ from xllama_remote.ui.dialogs import confirmation_layout, output_viewer_layout
 from xllama_remote.ui.model_picker import ModelDetails, model_picker_layout
 from xllama_remote.ui.output import literal, use_color
 from xllama_remote.ui.prompt import SlashCompleter, bind_editor_keys
+from xllama_remote.ui.session_picker import session_picker_layout
 from xllama_remote.ui.tool_picker import tools_layout, trust_layout
 from xllama_remote.ui.transcript import Transcript, WriteRole
 
@@ -677,6 +679,24 @@ class FullscreenChat:
             return model_picker_layout(rows, current, details.summary, close)
 
         return self._modal(picker, None, details.jobs)
+
+    def choose_session(
+        self,
+        sessions: Sequence[SessionInfo],
+        current: str | None,
+        delete: Callable[[SessionInfo], str | None],
+    ) -> str | None:
+        """/sessions: the chosen session's id, or None."""
+
+        def picker(close: Callable[[str | None], None]) -> Layout:
+            return session_picker_layout(
+                sessions,
+                lambda item: close(item.id if item is not None else None),
+                current=current,
+                delete=delete,
+            )
+
+        return self._modal(picker, None)
 
     def choose_tools(
         self, current: str, writes_allowed: bool, profiles: dict[str, tuple[str, ...]]

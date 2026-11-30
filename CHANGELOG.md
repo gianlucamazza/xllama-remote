@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`/sessions` and `/new` in the chat.** `/sessions` opens a picker of saved sessions (a list with `--plain-repl`): Enter reopens one in place of this chat, Del twice deletes one (never the open one). `/sessions ID` or an ID prefix opens it directly; `/new` starts a new session with the same tools and folder. Works in this process and through the daemon.
+
 - **Fullscreen chat: Ctrl+F finds text in the conversation** (Enter/↑ older match, ↓ newer, Esc back to the editor); **Home**, **Ctrl+↑/↓** scroll to the start and line by line; the idle status line shows **context and cache reuse** (`ctx 1.2k/8k · cache 75%`).
 - **`/copy [N]`** copies the last answer (or the Nth last) to the clipboard through the terminal (OSC 52, also over SSH), in both terminal editors.
 - **Ctrl+X Ctrl+E** edits the draft in `$VISUAL`/`$EDITOR`, in both terminal editors.

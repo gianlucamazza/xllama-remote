@@ -17,6 +17,8 @@ COMMANDS = {
     ),
     "/thinking": (" on|off", "show the reasoning of thinking models", "Model & tools"),
     "/lang": (" CODE|auto", "reply language (it, en, es…); auto = mirror you", "Model & tools"),
+    "/sessions": (" [ID]", "open another saved session, or pick one", "Session"),
+    "/new": ("", "start a new session with these tools and folder", "Session"),
     "/status": ("", "model, tools, context and the last turn's tokens", "Session"),
     "/help": (" [COMMAND]", "this list, or one command in detail", "Session"),
     "/exit": ("", "quit (Ctrl+D works too)", "Session"),
@@ -37,6 +39,11 @@ DETAILS = {
     "/thinking": "/thinking on shows the reasoning of thinking models; off hides it.",
     "/status": "/status shows model, tools, language, saving, context and token counts.",
     "/clear": "/clear forgets the conversation (and empties a saved session).",
+    "/sessions": "/sessions opens a picker of saved sessions (a list with --plain-repl); "
+    "Enter reopens one in place of this chat, Del twice deletes one (never this chat's). "
+    "/sessions ID (or the start of an ID) opens that session.",
+    "/new": "/new leaves this chat (it stays saved) and starts a new session with the same "
+    "tools and folder.",
     "/copy": "/copy copies the last answer, /copy N the Nth last, to the clipboard. The "
     "terminal sets it (OSC 52), so it works over SSH; a terminal without OSC 52 ignores it. "
     "To select text with the mouse in the fullscreen chat, hold Shift.",
