@@ -31,6 +31,7 @@ class Screen:
         self.roles: list[str] = []
         self.recorded: list[str] = []
         self.outputs: list[tuple[str, str]] = []
+        self.next_session: str | None = None
 
     def write(self, text: str, *, role: WriteRole = "system") -> None:
         self.transcript += text
@@ -63,6 +64,10 @@ class Screen:
 
     def phase(self, text: str) -> None:
         self.phases.append(text)
+
+    def choose_session(self, sessions, current, delete):  # type: ignore[no-untyped-def]
+        self.session_choice = (sessions, current, delete)
+        return self.next_session
 
     def choose_model(
         self,

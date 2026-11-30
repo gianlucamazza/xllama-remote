@@ -96,17 +96,25 @@ def picker_layout(
     initial: T | None = None,
     empty: str = "No matches",
     selectable: Callable[[T], bool] = lambda _item: True,
+    delete: Callable[[T], str | None] | None = None,
 ) -> Layout:
-    """Build the list and its key bindings for the host application's layout."""
+    """Build the list and its key bindings for the host application's layout.
+
+    With ``delete``, Del asks, a second Del on the same row deletes it: the
+    callback returns None when done, else why it was refused."""
+    items = list(items)
     initial_index = next((i for i, item in enumerate(items) if item == initial), 0)
     selected = initial_index
     found = items
+    pending: T | None = None  # the row a first Del asked about
+    notice = ""
 
     def filter_items(buffer: Buffer) -> None:
-        nonlocal found, selected
+        nonlocal found, selected, pending, notice
         term = buffer.text.strip().casefold()
         found = [item for item in items if term in search(item).casefold()] if term else items
         selected = 0 if term else initial_index
+        pending, notice = None, ""
 
     query = Buffer(multiline=False, on_text_changed=filter_items)
     editor = BufferControl(
@@ -119,8 +127,13 @@ def picker_layout(
         return f"{title}   {position}/{len(found)}"
 
     def hints() -> list[str]:
+        if pending is not None:
+            return [f"Del again deletes “{literal(label(pending))}”", "any other key keeps it"]
         instructions = header(found[selected] if found else None) if callable(header) else header
-        return instructions.split(" · ") + (["PgUp/PgDn details"] if found else [])
+        extra = ["PgUp/PgDn details"] if found else []
+        if delete is not None and found:
+            extra.append("Del deletes")
+        return ([notice] if notice else []) + instructions.split(" · ") + extra
 
     def first_visible() -> int:
         return max(0, selected - VISIBLE_ROWS + 1)
@@ -146,13 +159,37 @@ def picker_layout(
 
     @keys.add("up", eager=True)
     def previous(_event: KeyPressEvent) -> None:
-        nonlocal selected
+        nonlocal selected, pending, notice
         selected = max(0, selected - 1)
+        pending, notice = None, ""
 
     @keys.add("down", eager=True)
     def next_item(_event: KeyPressEvent) -> None:
-        nonlocal selected
+        nonlocal selected, pending, notice
         selected = max(0, min(selected + 1, len(found) - 1))
+        pending, notice = None, ""
+
+    if delete is not None:
+
+        @keys.add("delete", eager=True)
+        def remove(_event: KeyPressEvent) -> None:
+            nonlocal found, selected, pending, notice, initial_index
+            if not found:
+                return
+            item = found[selected]
+            if pending is not item:
+                pending, notice = item, ""
+                return
+            pending = None
+            refused = delete(item)
+            if refused is not None:
+                notice = refused
+                return
+            items.remove(item)
+            found = [row for row in found if row is not item]
+            initial_index = min(initial_index, max(0, len(items) - 1))
+            selected = max(0, min(selected, len(found) - 1))
+            notice = "deleted"
 
     @keys.add("enter", eager=True)
     def choose(event: KeyPressEvent) -> None:

@@ -64,7 +64,7 @@ from xllama_remote.harness.tools.registry import PROFILES, known_profile, profil
 from xllama_remote.harness.turn import chat_turn, fit_chat
 from xllama_remote.ui import output, render
 from xllama_remote.ui.render import OutputFormat
-from xllama_remote.ui.repl import Repl, ReplState
+from xllama_remote.ui.repl import Relaunch, Repl, ReplState
 
 if TYPE_CHECKING:
     from xllama_remote.api.client import XllamaClient
@@ -618,7 +618,48 @@ def launch_repl(
 ) -> None:
     """Interactive session (``xlr`` with no command, ``xlr sessions resume``,
     ``xlr attach``): through the running local daemon if there is one (#43),
-    otherwise in this process."""
+    otherwise in this process. ``/sessions`` and ``/new`` end the REPL with a
+    :class:`Relaunch`; it opens again on that session."""
+    while True:
+        nxt = _launch_once(
+            st,
+            model=model,
+            tools=tools,
+            cwd=cwd,
+            accept_edits=accept_edits,
+            cont=cont,
+            cid=cid,
+            save=save,
+            plain=plain,
+            no_agent_stream=no_agent_stream,
+            no_alt_screen=no_alt_screen,
+            no_daemon=no_daemon,
+            require_daemon=require_daemon,
+        )
+        if nxt is None:
+            return
+        # A saved session brings its own model, tools and folder; a new one
+        # keeps the ones of the chat it leaves. Edits are approved again.
+        cont, cid, accept_edits = False, nxt.session_id, False
+        model, tools, cwd = nxt.model, nxt.tools, nxt.cwd
+
+
+def _launch_once(
+    st: State,
+    *,
+    model: str | None,
+    tools: str | None,
+    cwd: Path | None,
+    accept_edits: bool,
+    cont: bool,
+    cid: str | None,
+    save: bool,
+    plain: bool,
+    no_agent_stream: bool,
+    no_alt_screen: bool,
+    no_daemon: bool,
+    require_daemon: bool,
+) -> Relaunch | None:
     store = SessionStore()
     if require_daemon:
         from xllama_remote.daemon import state as daemon_state
@@ -642,7 +683,7 @@ def launch_repl(
     if daemon is None and require_daemon:
         fail(ConfigError("No daemon is running: start one with `xlr daemon start`."))
     if daemon is not None:
-        _attached_repl(
+        return _attached_repl(
             st,
             daemon,
             session,
@@ -655,7 +696,6 @@ def launch_repl(
             no_agent_stream=no_agent_stream,
             no_alt_screen=no_alt_screen,
         )
-        return
     with st.client() as client, ExitStack() as stack:
         hub = stack.enter_context(mcp_hub(tools, cwd)) if tools != "none" else None
 
@@ -717,10 +757,11 @@ def launch_repl(
         )
         repl.accept_edits = accept_edits
         _run_repl(repl, no_alt_screen=no_alt_screen, cached_models=st.cached_model_ids)
-    if session and save:
+    if session and save and repl.relaunch is None:
         output.err().print(
             f"[dim]session {session.id} (resume: xlr sessions resume {session.id})[/]"
         )
+    return repl.relaunch
 
 
 def _daemon_for(*, no_daemon: bool, save: bool, session_id: str | None) -> DaemonClient | None:
@@ -779,7 +820,7 @@ def _attached_repl(
     plain: bool,
     no_agent_stream: bool,
     no_alt_screen: bool,
-) -> None:
+) -> Relaunch | None:
     """The REPL on a session of the running daemon: turns, approvals and
     slash commands go through its API; trust is still asked here."""
     from xllama_remote.daemon import folder_grant
@@ -868,7 +909,9 @@ def _attached_repl(
             # file stays, and the next attach opens it again.
             with suppress(XlrError):
                 daemon.close_session(sid)
-    output.err().print(f"[dim]session {sid} (resume: xlr sessions resume {sid})[/]")
+    if repl.relaunch is None:
+        output.err().print(f"[dim]session {sid} (resume: xlr sessions resume {sid})[/]")
+    return repl.relaunch
 
 
 def _build_repl(
@@ -945,6 +988,9 @@ def _build_repl(
 
     repl.on_language = on_language
     repl.on_model = st.remember_model
+    if save:
+        repl.list_sessions = lambda: SessionStore().list()
+        repl.delete_session = remove_session
     repl.default_model = st.saved_default_model
     return repl
 
@@ -1024,16 +1070,22 @@ def sessions_show(session_id: str, as_json: JsonOpt = False) -> None:
         con.print(f"[bold]{m.get('role')}[/]: {body}", highlight=False)
 
 
+def remove_session(session_id: str) -> None:
+    """Delete a saved session: through the running daemon if there is one, so
+    it never keeps a deleted session open."""
+    daemon = _daemon_for(no_daemon=False, save=True, session_id=session_id)
+    if daemon is None:
+        SessionStore().delete(session_id)
+    else:
+        with closing(daemon):
+            daemon.delete(session_id)
+
+
 @sessions_app.command("rm")
 def sessions_rm(session_id: str) -> None:
     """Delete a saved session."""
     try:
-        daemon = _daemon_for(no_daemon=False, save=True, session_id=session_id)
-        if daemon is None:
-            SessionStore().delete(session_id)
-        else:
-            with closing(daemon):
-                daemon.delete(session_id)
+        remove_session(session_id)
     except XlrError as exc:
         fail(exc)
     output.out().print(f"deleted {session_id}")
