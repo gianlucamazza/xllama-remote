@@ -108,3 +108,36 @@ def test_without_state_the_default_is_unchanged() -> None:
     assert fit(full, n_ctx=2048, reserve=64) == fit(full, n_ctx=2048, reserve=64, state=None)
     tool = [m for m in fit(full, n_ctx=2048, reserve=64) if m.get("role") == "tool"]
     assert all(m["content"] != ELIDED for m in tool[-3:])
+
+
+def test_breakdown_splits_the_history_by_part() -> None:
+    from xllama_remote.harness.context import breakdown
+
+    parts = breakdown(_history(2))
+    assert set(parts) == {"system", "conversation", "tool calls", "tool outputs", "environment"}
+    assert parts["tool outputs"] > parts["tool calls"] > 0
+    assert parts["environment"] == 0
+    assert breakdown([]) == dict.fromkeys(parts, 0)
+
+
+def test_status_shows_the_breakdown() -> None:
+    import io
+
+    from tests.conftest import BASE_URL
+    from xllama_remote.api.client import XllamaClient
+    from xllama_remote.ui.repl import Repl, ReplState
+
+    state = ReplState(model="m")
+    state.history = _history(2)
+    out = io.StringIO()
+    repl = Repl(
+        XllamaClient(BASE_URL),
+        state,
+        out=out,
+        err=io.StringIO(),
+        session=None,
+        agent_factory=lambda _: None,  # type: ignore[arg-type,return-value]
+    )
+    repl.process_line("/status")
+    assert "History by part (estimate): system ~" in out.getvalue()
+    assert "tool outputs ~" in out.getvalue()

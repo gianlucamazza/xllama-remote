@@ -1,4 +1,0 @@
-{"mode": "minimal", "step": 1, "sent": 4, "estimate": 894, "prompt": 662, "cached": 661, "seconds": 0.69}
-{"mode": "minimal", "step": 2, "sent": 6, "estimate": 1266, "prompt": 976, "cached": 662, "seconds": 7.22}
-{"mode": "minimal", "step": 3, "sent": 8, "estimate": 1638, "prompt": 1290, "cached": 976, "seconds": 7.37}
-{"mode": "minimal", "step": 4, "sent": 10, "estimate": 1698, "prompt": 1332, "cached": 378, "seconds": 19.97}
