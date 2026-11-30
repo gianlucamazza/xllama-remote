@@ -10,12 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **`/sessions` and `/new` in the chat.** `/sessions` opens a picker of saved sessions (a list with `--plain-repl`): Enter reopens one in place of this chat, Del twice deletes one (never the open one). `/sessions ID` or an ID prefix opens it directly; `/new` starts a new session with the same tools and folder. Works in this process and through the daemon.
-
 - **Fullscreen chat: Ctrl+F finds text in the conversation** (Enter/↑ older match, ↓ newer, Esc back to the editor); **Home**, **Ctrl+↑/↓** scroll to the start and line by line; the idle status line shows **context and cache reuse** (`ctx 1.2k/8k · cache 75%`).
 - **`/copy [N]`** copies the last answer (or the Nth last) to the clipboard through the terminal (OSC 52, also over SSH), in both terminal editors.
 - **Ctrl+X Ctrl+E** edits the draft in `$VISUAL`/`$EDITOR`, in both terminal editors.
 - **Sent drafts are kept across runs** for ↑ and Ctrl+R: the last 1000, in the user state folder, mode 0600; not with `--no-save`.
-
 - **Fullscreen chat: Ctrl+O shows a tool's whole output.** The transcript shows a result's first 4 lines; the viewer shows all of it for the latest call, ←/→ for the others (the last 50 are kept), with the call line as its title.
 - **Fullscreen chat: a resumed session shows its tool activity** (calls and results between the questions and answers, environment blocks hidden), and its outputs are behind Ctrl+O too.
 - **Fullscreen chat: code blocks are highlighted** by their fence's language, in the terminal's ANSI palette; prose keeps only bold, italic and the like, and `NO_COLOR` shows no colour.
@@ -31,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **The model picker is easier to read.** Rows are ordered this chat's model, the saved default (now marked `[default]`, also in the `--plain-repl` list), the loaded model, the other downloaded ones A–Z, then models not downloaded. Each row shows the backend's name (format and size on xllama) in a column after the id. The details pane lists languages and sampling as well, uses up to 8 rows, and explains `[this chat]` next to another model's `[active on backend]`: "Loads on the next reply (… is loaded now)".
+- **Fullscreen chat: long conversations stay responsive.** After a resize, a clear or a resume the transcript lays out only its newest rows, and older ones when you scroll, press Home or search; a streaming reply lays out each finished line once. Measured with `scripts/bench_transcript.py`: 200 exchanges resize in 29 ms instead of 601 ms and resume in 0.14 s instead of 1.0 s (2 000 exchanges: 0.15 s instead of 11 s); a 20 000-token reply costs 0.2 ms per frame instead of 26–46 ms. The first Ctrl+F step lays out the whole conversation once.
 
 ## [0.4.0] - 2026-11-30
 

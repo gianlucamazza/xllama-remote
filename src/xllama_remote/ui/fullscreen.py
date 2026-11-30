@@ -387,7 +387,7 @@ class FullscreenChat:
 
         @keys.add("home", filter=editing & empty_draft & overflowing)
         def oldest(_event: KeyPressEvent) -> None:
-            self._visible_page().top = 0
+            self._visible_page().to_start()
 
         @keys.add("c-up", filter=editing)
         def line_up(_event: KeyPressEvent) -> None:

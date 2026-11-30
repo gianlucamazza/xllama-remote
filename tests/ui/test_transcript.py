@@ -116,3 +116,66 @@ def test_clear_during_render_invalidates_history_preview_and_scroll(
     worker.join(2)
     assert lines(transcript, 32) == ["System", "History cleared"]
     assert transcript.top is None
+
+
+def _lines(page: object, width: int, height: int) -> list[str]:
+    content = page.create_content(width, height)  # type: ignore[attr-defined]
+    return ["".join(f[1] for f in content.get_line(i)) for i in range(content.line_count)]
+
+
+def _long_page(exchanges: int) -> Transcript:
+    page = Transcript()
+    for i in range(exchanges):
+        page.write_user(f"question {i}")
+        page.write_answer(f"answer **{i}**\n\n- a\n- b")
+    return page
+
+
+def test_lazy_layout_matches_a_full_one_wherever_the_reader_goes() -> None:
+    from xllama_remote.ui import transcript as transcript_mod
+
+    reference = _long_page(120)
+    reference.top = 0  # scrolled back: laid out whole
+    whole = _lines(reference, 50, 10_000)
+    lazy = _long_page(120)
+    assert _lines(lazy, 50, 8) == whole[-8:]
+    assert lazy._start > 0 and len(lazy._rows) < len(whole)  # only the newest rows
+    assert lazy.overflows
+    # Scrolling up lays out older entries and keeps the rows in order.
+    seen = _lines(lazy, 50, 8)
+    for _ in range(400):
+        lazy.scroll(-7)
+        seen = _lines(lazy, 50, 8)
+    assert seen == whole[:8]
+    # Home goes to the true start; End follows again.
+    other = _long_page(120)
+    _lines(other, 50, 8)
+    other.to_start()
+    assert _lines(other, 50, 8) == whole[:8]
+    # Find covers entries never laid out.
+    found = _long_page(120)
+    _lines(found, 50, 8)
+    assert found.find("question 0", 0) == (1, 1)
+    assert "question 0" in _lines(found, 50, 8)
+    assert transcript_mod.LAYOUT_AHEAD >= 100
+
+
+def test_streaming_preview_rows_match_a_full_wrap() -> None:
+    from rich.console import Console
+
+    from xllama_remote.ui.transcript import _Entry
+
+    page = Transcript()
+    page.write_user("go")
+    text = ""
+    for i in range(300):
+        text += "wörd " * 7 + ("\n" if i % 3 == 0 else "") + "試"
+        page.preview(text)
+        got = _lines(page, 23, 10_000)
+    expected = [
+        "".join(f[1] for f in row) for row in _Entry("stream", text).rows(Console(width=23), "user")
+    ]
+    assert got[-len(expected) :] == expected
+    # A preview that changes (not only grows) is laid out again from scratch.
+    page.preview("other\ntext")
+    assert _lines(page, 23, 10_000)[-2:] == ["other", "text"]
