@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The docs match xllama's LAN API again.** ARCHITECTURE no longer says xllama lacks `/api/chat` (served since xllama 1.11) or that `/health` has no version field (it reports `version` and `api`); the README says which routes have a command instead of claiming every one.
+
 ## [0.8.1] - 2026-11-30
 
 Since v0.8.0, tagged `v0.8.1`: `xlr train status` reports the retention gate of xllama #896 (#140).

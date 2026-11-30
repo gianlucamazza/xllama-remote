@@ -87,7 +87,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 - Streams: `chat.completion.chunk` events, a final chunk with `finish_reason` and `usage`, then `data: [DONE]`. No `[DONE]` → `StreamTruncatedError` (exit 5) with the partial text kept. A mid-stream `{"error":…}` event raises.
 - The parser is chosen by Content-Type: 1.7.0.0 answers a streamed tool proposal with one JSON completion; 1.8.0.0 with SSE after parsing, including indexed `delta.tool_calls[]`.
 - Errors: OpenAI routes `{"error":{"message","type","code"?,"param"?}}`, Ollama routes `{"error":"…"}`. `404 is not on this console` → missing model; any other 404 → wrong base URL or older server. `context_length_exceeded` → `ContextLengthError(param)`.
-- Capabilities come from `/health` `capabilities` and `/v1/models` metadata (`n_ctx`) when the server reports them (xllama #572), otherwise from the per-backend table and the catalogue. There is no version field yet.
+- Capabilities come from `/health` `capabilities` and `/v1/models` metadata (`n_ctx`) when the server reports them (xllama #572), otherwise from the per-backend table and the catalogue. `/health` also reports the build `version` and the contract version `api` (xllama `kApiContractVersion`); `xlr doctor` and `xlr discover` show them, and nothing branches on them: features follow `capabilities`.
 
 ## Interactive terminal
 
@@ -260,6 +260,6 @@ With a daemon running (its lock held, `daemon/state.read`), the CLI attaches to 
 
 ## Out of scope
 
-Inference, model conversion, MSIX packaging, the on-console UI, Ollama `/api/chat` (xllama does not implement it), exposing the console port publicly, and a baked-in console address.
+Inference, model conversion, MSIX packaging, the on-console UI, the Ollama-native routes (`/api/tags`, `/api/chat`, `/api/generate`, `/api/ps`, `/api/embed`, `/api/embeddings`: xllama serves them, and xlr reaches the same models, tool proposals and embeddings through the OpenAI routes), exposing the console port publicly, and a baked-in console address.
 
 What is done and what comes next: [`ROADMAP.md`](ROADMAP.md). Threat model: [`SECURITY.md`](../SECURITY.md).
