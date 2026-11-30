@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Pickers use the screen they have.** In the fullscreen chat, `/model`, `/sessions`, `/tools` and the folder-trust question now fill the screen's free rows, with the key hints on its last row (they stopped at 20 rows, leaving the rest blank). Standalone (`xlr model use`, the model choice at start, `--plain-repl`) they still open below the prompt at most 20 rows tall and are erased when done. Either way the list scrolls from its real height, keeping two rows of context around the selection.
+
 ### Fixed
 
+- **The mouse works in pickers.** The fullscreen chat captures the mouse, but the lists ignored it: the wheel now moves the selection, a click selects a row and a click on the selected row picks it.
 - **The docs match xllama's LAN API again.** ARCHITECTURE no longer says xllama lacks `/api/chat` (served since xllama 1.11) or that `/health` has no version field (it reports `version` and `api`); the README says which routes have a command instead of claiming every one.
 
 ## [0.8.1] - 2026-11-30

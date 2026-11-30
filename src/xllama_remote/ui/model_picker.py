@@ -95,6 +95,8 @@ def model_picker_layout(
     current: str | None,
     summary_for: Callable[[str], str],
     finish: Callable[[str | None], None],
+    *,
+    fill: bool = False,
 ) -> Layout:
     initial = next((row for row in rows if row.id == current and row.on_backend), None)
     if initial is None:
@@ -136,5 +138,6 @@ def model_picker_layout(
         initial=initial,
         empty="No matching models",
         selectable=lambda row: row.on_backend,
+        fill=fill,
         finish=lambda chosen: finish(chosen.id if chosen is not None else None),
     )

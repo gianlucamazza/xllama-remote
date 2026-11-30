@@ -3,6 +3,13 @@
 
 Used for sessions (``sessions resume --pick``) and models (bare ``/model``).
 The same layout can be mounted inside the chat or run as a standalone application.
+
+Mounted in the fullscreen chat (``fill``), the list takes the screen's free
+rows and the key hints stay on its last row, as the chat's own layout does.
+Standalone, it opens below the prompt at most ``VISIBLE_ROWS`` tall and is
+erased when done, so the terminal's scrollback stays in view (fzf's
+``--height``). Either way the window scrolls to the selection from its real
+height, and the mouse, which the fullscreen chat captures, moves and picks.
 """
 
 from __future__ import annotations
@@ -16,18 +23,56 @@ from prompt_toolkit.data_structures import Point
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
-from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, VSplit, Window
+from prompt_toolkit.layout import (
+    ConditionalContainer,
+    HSplit,
+    Layout,
+    ScrollOffsets,
+    VSplit,
+    Window,
+)
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.layout.processors import BeforeInput
+from prompt_toolkit.mouse_events import MouseEvent, MouseEventType
 from prompt_toolkit.output import ColorDepth
 
 from xllama_remote.ui.dialogs import ReviewPane, action_bar
 from xllama_remote.ui.output import literal
 
 T = TypeVar("T")
-VISIBLE_ROWS = 20
+VISIBLE_ROWS = 20  # standalone: the list's most rows
 DETAIL_ROWS = 8  # the details pane grows to this many rows, then pages
+SCROLL_CONTEXT = 2  # rows kept visible above and below the selection
+
+
+class _Rows(FormattedTextControl):
+    """The list: the wheel moves the selection, a click selects a row and a
+    click on the selected row picks it."""
+
+    def __init__(
+        self,
+        text: Callable[[], FormattedText],
+        selected: Callable[[], int],
+        move: Callable[[int], None],
+        click: Callable[[int], None],
+    ) -> None:
+        super().__init__(
+            text,
+            get_cursor_position=lambda: Point(x=0, y=selected()),
+            show_cursor=False,
+        )
+        self._move = move
+        self._click = click
+
+    def mouse_handler(self, mouse_event: MouseEvent) -> None:
+        kind = mouse_event.event_type
+        if kind == MouseEventType.SCROLL_UP:
+            self._move(-1)
+        elif kind == MouseEventType.SCROLL_DOWN:
+            self._move(1)
+        elif kind == MouseEventType.MOUSE_UP:
+            self._click(mouse_event.position.y)
 
 
 def pick(
@@ -97,11 +142,13 @@ def picker_layout(
     empty: str = "No matches",
     selectable: Callable[[T], bool] = lambda _item: True,
     delete: Callable[[T], str | None] | None = None,
+    fill: bool = False,
 ) -> Layout:
     """Build the list and its key bindings for the host application's layout.
 
     With ``delete``, Del asks, a second Del on the same row deletes it: the
-    callback returns None when done, else why it was refused."""
+    callback returns None when done, else why it was refused. With ``fill``
+    (a fullscreen host), the list takes every row the rest leaves free."""
     items = list(items)
     initial_index = next((i for i, item in enumerate(items) if item == initial), 0)
     selected = initial_index
@@ -135,15 +182,11 @@ def picker_layout(
             extra.append("Del deletes")
         return ([notice] if notice else []) + instructions.split(" · ") + extra
 
-    def first_visible() -> int:
-        return max(0, selected - VISIBLE_ROWS + 1)
-
     def results() -> FormattedText:
         if not found:
             return FormattedText([("", empty)])
-        start = first_visible()
         lines: list[tuple[str, str]] = []
-        for index, item in enumerate(found[start : start + VISIBLE_ROWS], start=start):
+        for index, item in enumerate(found):
             active = selected == index
             if lines:
                 lines.append(("", "\n"))
@@ -157,17 +200,30 @@ def picker_layout(
     review = ReviewPane(detail, wrap_words=True)
     review.bind_paging(keys)
 
+    def move(delta: int) -> None:
+        nonlocal selected, pending, notice
+        selected = max(0, min(selected + delta, len(found) - 1))
+        pending, notice = None, ""
+
+    def click(row: int) -> None:
+        if not 0 <= row < len(found):
+            return
+        if row == selected:
+            pick_selected()
+        else:
+            move(row - selected)
+
+    def pick_selected() -> None:
+        if found and selectable(found[selected]):
+            finish(found[selected])
+
     @keys.add("up", eager=True)
     def previous(_event: KeyPressEvent) -> None:
-        nonlocal selected, pending, notice
-        selected = max(0, selected - 1)
-        pending, notice = None, ""
+        move(-1)
 
     @keys.add("down", eager=True)
     def next_item(_event: KeyPressEvent) -> None:
-        nonlocal selected, pending, notice
-        selected = max(0, min(selected + 1, len(found) - 1))
-        pending, notice = None, ""
+        move(1)
 
     if delete is not None:
 
@@ -193,8 +249,7 @@ def picker_layout(
 
     @keys.add("enter", eager=True)
     def choose(event: KeyPressEvent) -> None:
-        if found and selectable(found[selected]):
-            finish(found[selected])
+        pick_selected()
 
     @keys.add("escape", eager=True)
     @keys.add("c-c", eager=True)
@@ -207,14 +262,11 @@ def picker_layout(
             Window(FormattedTextControl(heading), height=1, style="bold reverse"),
             Window(editor, height=1, wrap_lines=False),
             Window(
-                FormattedTextControl(
-                    results,
-                    get_cursor_position=lambda: Point(x=0, y=selected - first_visible()),
-                    show_cursor=False,
-                ),
-                height=Dimension(min=1, max=VISIBLE_ROWS),
-                dont_extend_height=True,
+                _Rows(results, lambda: selected, move, click),
+                height=Dimension(min=1, weight=1) if fill else Dimension(min=1, max=VISIBLE_ROWS),
+                dont_extend_height=not fill,
                 wrap_lines=False,
+                scroll_offsets=ScrollOffsets(top=SCROLL_CONTEXT, bottom=SCROLL_CONTEXT),
             ),
             ConditionalContainer(
                 VSplit(
