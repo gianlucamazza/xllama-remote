@@ -260,6 +260,6 @@ With a daemon running (its lock held, `daemon/state.read`), the CLI attaches to 
 
 ## Out of scope
 
-Inference, model conversion, MSIX packaging, the on-console UI, the Ollama-native routes (`/api/tags`, `/api/chat`, `/api/generate`, `/api/ps`: xllama serves them since 1.11, and xlr reaches the same models and tool proposals through the OpenAI routes), exposing the console port publicly, and a baked-in console address.
+Inference, model conversion, MSIX packaging, the on-console UI, the Ollama-native routes (`/api/tags`, `/api/chat`, `/api/generate`, `/api/ps`, `/api/embed`, `/api/embeddings`: xllama serves them, and xlr reaches the same models, tool proposals and embeddings through the OpenAI routes), exposing the console port publicly, and a baked-in console address.
 
 What is done and what comes next: [`ROADMAP.md`](ROADMAP.md). Threat model: [`SECURITY.md`](../SECURITY.md).
