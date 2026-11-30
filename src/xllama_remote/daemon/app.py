@@ -30,6 +30,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
@@ -373,6 +374,23 @@ async def _service_error(_request: Request, exc: Exception) -> Response:
     return JSONResponse(body, status_code=status, headers=headers)
 
 
+async def _http_error(_request: Request, exc: Exception) -> Response:
+    """Starlette's own errors (no such route, wrong method) in the API's shape."""
+    if not isinstance(exc, HTTPException):  # registered for HTTPException only
+        return await _unexpected(_request, exc)
+    code = {404: codes.NOT_FOUND, 405: codes.METHOD_NOT_ALLOWED}.get(
+        exc.status_code, codes.BAD_REQUEST
+    )
+    body = {"error": {"code": code, "message": exc.detail}}
+    return JSONResponse(body, status_code=exc.status_code, headers=exc.headers)
+
+
+async def _unexpected(_request: Request, exc: Exception) -> Response:
+    """A bug: JSON for the client, the traceback for the daemon's log (Starlette
+    logs the exception after this answer)."""
+    return _error(500, codes.INTERNAL_ERROR, "Internal error; the daemon's log has the details.")
+
+
 def build(
     *,
     token: str,
@@ -422,6 +440,10 @@ def build(
     inner = Starlette(
         routes=routes,
         lifespan=lifespan,
-        exception_handlers={XlrError: _service_error},
+        exception_handlers={
+            XlrError: _service_error,
+            HTTPException: _http_error,
+            Exception: _unexpected,
+        },
     )
     return EndpointGuard(inner, token=token, allowed_hosts=allowed_hosts)
