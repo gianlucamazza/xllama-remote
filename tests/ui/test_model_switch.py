@@ -82,7 +82,7 @@ def test_bare_model_lists_or_picks(tmp_path: Path) -> None:
     out = io.StringIO()
     plain.out = out
     plain.run()
-    assert "lfm25-350m  LFM2.5 350M  [this chat]  [active on backend]" in out.getvalue()
+    assert "lfm25-350m  chat · loaded  LFM2.5 350M" in out.getvalue()
     assert "embed" not in out.getvalue()
 
     picked = _repl(tmp_path / "b", io.StringIO(), lines=["/model", "/exit"])

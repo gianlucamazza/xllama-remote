@@ -135,6 +135,51 @@ def ordered(
     return sorted(marked, key=rank)
 
 
+def row_status(row: ModelChoice, *, current: str | None = None) -> str:
+    """The short status words of a list row: ``chat · default``, ``loaded``,
+    ``not downloaded`` ('' for none)."""
+    words = []
+    if row.id == current:
+        words.append("chat")
+    if row.default:
+        words.append("default")
+    if row.active:
+        words.append("loaded")
+    if not row.on_backend:
+        words.append("not downloaded")
+    return " · ".join(words)
+
+
+def columns(cells: Sequence[tuple[str, str, str]]) -> list[str]:
+    """Rows of (id, status, name) as aligned lines: id and status in columns,
+    the name last, so a long name is what a narrow terminal cuts, never the
+    status. Empty trailing cells leave no spaces behind."""
+    id_width = max((len(c[0]) for c in cells), default=0)
+    status_width = max((len(c[1]) for c in cells), default=0)
+    lines = []
+    for model, status, name in cells:
+        parts = [model.ljust(id_width)]
+        if status_width:
+            parts.append(status.ljust(status_width))
+        parts.append(name)
+        lines.append("  ".join(parts).rstrip())
+    return lines
+
+
+def row_lines(rows: Sequence[ModelChoice], *, current: str | None = None) -> list[str]:
+    """The picker and ``--plain-repl`` list: id, status, the backend's name."""
+    return columns(
+        [
+            (
+                row.id,
+                row_status(row, current=current),
+                row.display if row.display and row.display != row.id else "",
+            )
+            for row in rows
+        ]
+    )
+
+
 def row_label(row: ModelChoice, *, current: str | None = None, show_name: bool = True) -> str:
     """Model identity and status in the plain list and interactive picker."""
     marks = []

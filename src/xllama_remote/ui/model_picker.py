@@ -10,7 +10,7 @@ from queue import SimpleQueue
 
 from prompt_toolkit.layout import Layout
 
-from xllama_remote.harness.model_choice import ModelChoice, row_label
+from xllama_remote.harness.model_choice import ModelChoice, row_label, row_lines
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.ui.picker import picker_layout, run_picker
 
@@ -100,16 +100,11 @@ def model_picker_layout(
     if initial is None:
         initial = next((row for row in rows if row.on_backend), None)
     loaded = next((row.id for row in rows if row.active), None)
-    # Ids in one column, so the names and marks after them line up.
-    id_width = max((len(row.id) for row in rows), default=0)
+    # Laid out once over all rows, so the columns stay put while filtering.
+    lines = dict(zip((row.id for row in rows), row_lines(rows, current=current), strict=True))
 
     def label(row: ModelChoice) -> str:
-        marked = row_label(row, current=current, show_name=False)
-        name = row.display if row.display and row.display != row.id else ""
-        if not name:
-            return marked
-        marks = marked[len(row.id) :].strip()
-        return "  ".join(part for part in (row.id.ljust(id_width), name, marks) if part)
+        return lines[row.id]
 
     def header(row: ModelChoice | None) -> str:
         if row is None:
