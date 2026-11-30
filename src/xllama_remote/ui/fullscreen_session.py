@@ -11,6 +11,7 @@ from xllama_remote.harness.cancel import CancelToken
 from xllama_remote.harness.tools.registry import ALIASES as TOOL_ALIASES
 from xllama_remote.ui import logfile, output
 from xllama_remote.ui.fullscreen import ChatHeader, FullscreenChat
+from xllama_remote.ui.history import draft_history
 from xllama_remote.ui.repl import Repl
 
 log = logging.getLogger(__name__)
@@ -33,6 +34,23 @@ def chat_header(repl: Repl) -> ChatHeader:
     )
 
 
+def _tokens(count: int) -> str:
+    return f"{count / 1000:.1f}k".replace(".0k", "k") if count >= 1000 else str(count)
+
+
+def chat_info(repl: Repl) -> tuple[str, ...]:
+    """Context used of the window and the last request's cache reuse, for the
+    idle status line (``~`` when the context is an estimate)."""
+    used, reported = repl.context_tokens()
+    capacity = repl.state.n_ctx
+    parts = []
+    if capacity > 0:
+        parts.append(f"ctx {'' if reported else '~'}{_tokens(used)}/{_tokens(capacity)}")
+    if (share := repl.cache_share()) is not None:
+        parts.append(f"cache {share}%")
+    return tuple(parts)
+
+
 def run_fullscreen(repl: Repl, model_ids: Callable[[], Sequence[str]]) -> None:
     with logfile.to_file() as log_file:
         _run(repl, model_ids, f" · details in {logfile.shown(log_file)}" if log_file else "")
@@ -40,16 +58,24 @@ def run_fullscreen(repl: Repl, model_ids: Callable[[], Sequence[str]]) -> None:
 
 def _run(repl: Repl, model_ids: Callable[[], Sequence[str]], error_hint: str) -> None:
     title = chat_header(repl)
+    info = chat_info(repl)
 
-    screen = FullscreenChat(header=lambda: title, models=model_ids)
+    screen = FullscreenChat(
+        header=lambda: title,
+        models=model_ids,
+        history=draft_history(saved=repl.session is not None),
+        info=lambda: info,
+    )
     screen.error_hint = error_hint
     repl.attach_screen(screen)
+    repl.clipboard = screen.copy
 
     def refresh_header() -> None:
         # On the turn worker, right after a change of model, tools or language:
         # the header shows it during the turn, not only when the turn ends.
-        nonlocal title
+        nonlocal title, info
         title = chat_header(repl)
+        info = chat_info(repl)
 
     repl.on_state = refresh_header
     repl.choose_trust = screen.choose_trust
@@ -63,7 +89,7 @@ def _run(repl: Repl, model_ids: Callable[[], Sequence[str]], error_hint: str) ->
         try:
             with output.diagnostics_to(repl.err):
                 keep_open = repl.process_line(line)
-                title = chat_header(repl)
+                refresh_header()
                 if not keep_open:
                     screen.stop()
         except Exception as exc:

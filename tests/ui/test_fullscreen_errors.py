@@ -23,6 +23,9 @@ class FakeScreen:
     def write(self, text: str, role: str = "") -> None:
         self.lines.append((role, text))
 
+    def copy(self, _text: str) -> bool:
+        return False
+
     def finish(self) -> None:
         self.finished.set()
 
@@ -38,6 +41,7 @@ class FakeScreen:
 
 class FakeRepl:
     cancel = None
+    session = None
     err = io.StringIO()
 
     def attach_screen(self, screen: FakeScreen) -> None:
@@ -61,6 +65,7 @@ def test_a_bug_in_a_turn_is_named_and_logged(
 
     monkeypatch.setattr(fullscreen_session, "FullscreenChat", make)
     monkeypatch.setattr(fullscreen_session, "chat_header", lambda _repl: "title")
+    monkeypatch.setattr(fullscreen_session, "chat_info", lambda _repl: ())
     monkeypatch.setattr(fullscreen_session.output, "diagnostics_to", lambda _err: nullcontext())
     with caplog.at_level(logging.ERROR, logger="xllama_remote.ui.fullscreen_session"):
         fullscreen_session.run_fullscreen(FakeRepl(), lambda: [])  # type: ignore[arg-type]

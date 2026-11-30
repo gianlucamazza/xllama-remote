@@ -11,7 +11,7 @@ from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 from prompt_toolkit.enums import DEFAULT_BUFFER
 from prompt_toolkit.filters import Condition, Filter, has_focus
-from prompt_toolkit.history import InMemoryHistory
+from prompt_toolkit.history import History, InMemoryHistory
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.key_binding.bindings.completion import generate_completions
 from prompt_toolkit.output import ColorDepth
@@ -84,6 +84,7 @@ def prompt_session(
     models: Callable[[], Sequence[str]] = tuple,
     color: bool = True,
     toolbar: Callable[[], str] | None = None,
+    history: History | None = None,
 ) -> PromptSession[str]:
     keys = KeyBindings()
     completer = SlashCompleter(models)
@@ -98,8 +99,9 @@ def prompt_session(
             event.app.exit(exception=KeyboardInterrupt())
 
     session: PromptSession[str] = PromptSession(
-        history=InMemoryHistory(),
+        history=history if history is not None else InMemoryHistory(),
         completer=completer,
+        enable_open_in_editor=True,  # Ctrl+X Ctrl+E
         # prompt_toolkit turns completion-while-typing off while prefix history
         # search is on, so the two take turns: the menu for "/…", Up searches
         # history for anything else (Ctrl+R works either way).

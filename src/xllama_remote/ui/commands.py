@@ -8,6 +8,7 @@ COMMANDS = {
     "/history": (" [N]", "show the last N exchanges (default 5)", "Conversation"),
     "/compact": (" [trim]", "summarize older turns, or drop them with trim", "Conversation"),
     "/clear": ("", "forget the conversation", "Conversation"),
+    "/copy": (" [N]", "copy the last answer (or the Nth last) to the clipboard", "Conversation"),
     "/model": (" [ID]", "switch model, or pick one from a list", "Model & tools"),
     "/tools": (
         " [PROFILE|ask]",
@@ -36,8 +37,15 @@ DETAILS = {
     "/thinking": "/thinking on shows the reasoning of thinking models; off hides it.",
     "/status": "/status shows model, tools, language, saving, context and token counts.",
     "/clear": "/clear forgets the conversation (and empties a saved session).",
+    "/copy": "/copy copies the last answer, /copy N the Nth last, to the clipboard. The "
+    "terminal sets it (OSC 52), so it works over SSH; a terminal without OSC 52 ignores it. "
+    "To select text with the mouse in the fullscreen chat, hold Shift.",
 }
-KEYS = "Keys: Enter sends · Alt+Enter new line · Tab completes · ↑ history · Ctrl+R search"
+KEYS = (
+    "Keys: Enter sends · Alt+Enter new line · Tab completes · ↑ history · Ctrl+R search"
+    " · Ctrl+X Ctrl+E editor · in fullscreen: Ctrl+F find · Ctrl+O tool output"
+    " · PgUp/PgDn, Ctrl+↑↓, Home/End scroll · Shift+drag selects text"
+)
 
 
 def help_text(topic: str = "") -> str:

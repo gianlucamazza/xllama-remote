@@ -39,7 +39,7 @@ from xllama_remote.harness.runtime import (
 )
 from xllama_remote.harness.sessions import Session, display_exchanges, display_timeline
 from xllama_remote.harness.tools.registry import PROFILES, known_profile
-from xllama_remote.ui import output, render
+from xllama_remote.ui import clipboard, output, render
 from xllama_remote.ui.commands import ALIASES, COMMANDS, help_text, starts_command, suggest_command
 from xllama_remote.ui.fullscreen_render import (
     ReplScreen,
@@ -138,6 +138,8 @@ class Repl:
         self.on_state: Callable[[], None] | None = None  # e.g. redraw the header
         # Call lines waiting for their outputs, in order (Ctrl+O names each output).
         self._calls: deque[str] = deque(maxlen=64)
+        # Sends text to the terminal's clipboard (OSC 52); False when it cannot.
+        self.clipboard: Callable[[str], bool] | None = None
 
     # The conversation lives in the runtime; these read and set it there.
     @property
@@ -356,6 +358,8 @@ class Repl:
                 if self.screen is not None:
                     self.screen.clear_transcript()
                 self._say("history cleared", to_err=True)
+        elif cmd == "/copy":
+            self._copy(arg.strip())
         elif cmd == "/compact" and arg in ("", "trim"):
             self._compact(trim=arg == "trim")
         else:
@@ -364,6 +368,29 @@ class Repl:
             hint = f" (/help {cmd[1:]})" if known else suggest_command(cmd)
             self._error(f"{what}: {line}{hint}")
         return None
+
+    def _copy(self, arg: str) -> None:
+        """/copy [N]: an answer to the clipboard, through the terminal."""
+        try:
+            back = int(arg) if arg else 1
+        except ValueError:
+            back = 0
+        if back < 1:
+            self._error("usage: /copy [N] (N = 1 for the last answer)")
+            return
+        answers = [answer for _q, answer in display_exchanges(self.state.history) if answer]
+        if back > len(answers):
+            self._say("No answer to copy." if not answers else f"Only {len(answers)} answers.")
+            return
+        text = answers[-back]
+        if len(text) > clipboard.LIMIT:
+            self._error(f"the answer is too long to copy ({len(text)} characters)")
+            return
+        if self.clipboard is None or not self.clipboard(text):
+            self._error("no terminal to copy through")
+            return
+        which = "the last answer" if back == 1 else f"answer {back} from the end"
+        self._say(f"copied {which} ({len(text)} characters) through the terminal")
 
     @property
     def writes_allowed(self) -> bool:
@@ -480,6 +507,10 @@ class Repl:
 
     def _note_context(self, usage: dict[str, int] | None) -> None:
         self.runtime.note_context(usage)
+
+    def cache_share(self) -> int | None:
+        """Percent of the last request's prompt the backend reused, if reported."""
+        return _cache_reuse(self.last_usage[1] if self.last_usage else {})
 
     def status_details(self) -> tuple[str, ...]:
         """Session metadata for the line editor."""

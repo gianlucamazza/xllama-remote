@@ -189,6 +189,7 @@ class Transcript(UIControl):
         self.top: int | None = None  # None follows the newest output.
         self._last_top = self._bottom = 0
         self.page_size = 1
+        self._found: int | None = None  # the row of the current Ctrl+F match
 
     def _flush_tail(self) -> None:
         if self._tail:
@@ -237,6 +238,7 @@ class Transcript(UIControl):
             pending = self._tail_role, self._tail, self._preview
             self._rendered_generation = self._generation
         if reflow:
+            self._found = None  # rows move: the next search step finds it again
             self._console = Console(width=width)
             self._rows.clear()
             self._rendered = 0
@@ -268,7 +270,45 @@ class Transcript(UIControl):
         rows += self._pending_rows[
             max(0, self._last_top - len(self._rows)) : max(0, end - len(self._rows))
         ]
+        if self._found is not None and self._last_top <= self._found < end:
+            at = self._found - self._last_top
+            rows = list(rows)
+            marked: StyleAndTextTuples = []
+            for fragment in rows[at]:
+                marked.append((f"{fragment[0]} class:find-match", fragment[1]))
+            rows[at] = marked
         return UIContent(get_line=rows.__getitem__, line_count=len(rows), show_cursor=False)
+
+    def find(self, term: str, step: int) -> tuple[int, int]:
+        """Ctrl+F on the rows laid out at the current width: ``step`` 0 goes to
+        the newest match, -1 to the one before the current match, 1 after it.
+        Scrolls it into view and returns (its position from 1, matches); (0, 0)
+        when nothing matches."""
+        wanted = term.casefold()
+        rows = self._rows + self._pending_rows
+        hits = (
+            [i for i, row in enumerate(rows) if wanted in "".join(f[1] for f in row).casefold()]
+            if wanted
+            else []
+        )
+        if not hits:
+            self._found = None
+            return 0, 0
+        if step == 0 or self._found is None:
+            index = len(hits) - 1
+        else:
+            before = [i for i, row in enumerate(hits) if row < self._found]
+            after = [i for i, row in enumerate(hits) if row > self._found]
+            if step < 0:
+                index = before[-1] if before else 0
+            else:
+                index = after[0] if after else len(hits) - 1
+        self._found = hits[index]
+        self.top = max(0, self._found - self.page_size // 2)
+        return index + 1, len(hits)
+
+    def end_find(self) -> None:
+        self._found = None
 
     @property
     def overflows(self) -> bool:
