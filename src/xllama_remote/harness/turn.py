@@ -46,23 +46,10 @@ def retrieval_query(text: str, history: list[Message] | None = None) -> str:
     return text
 
 
-# A profile this much over max_tools is offered whole by ``all_when_small``.
-SMALL_PROFILE_MARGIN = 3
-
-
 def offered_tools(
-    profile: list[Tool],
-    text: str,
-    *,
-    max_tools: int,
-    history: list[Message] | None = None,
-    all_when_small: bool = False,
+    profile: list[Tool], text: str, *, max_tools: int, history: list[Message] | None = None
 ) -> list[Tool]:
-    """The tools sent with this turn. ``all_when_small``: a profile at most
-    ``SMALL_PROFILE_MARGIN`` over ``max_tools`` is sent whole, the same set
-    every turn."""
-    if all_when_small and len(profile) <= max_tools + SMALL_PROFILE_MARGIN:
-        return list(profile)
+    """The tools sent with this turn."""
     return select(profile, retrieval_query(text, history), max_tools)
 
 

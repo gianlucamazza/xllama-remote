@@ -219,7 +219,7 @@ VARIANT_HELP = (
     "Harness variant: base, extra-tools, web, lang, lang-full, mirror, "
     "env-user, env-history, env-system, env-off, protocol-auto, protocol-required, "
     "protocol-after-call, protocol-after-call-env-off, ctx-minimal, "
-    "env-history-env-first, env-history-compact, tools-all-small, compact."
+    "compact."
 )
 
 

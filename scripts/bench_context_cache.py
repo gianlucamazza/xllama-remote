@@ -148,22 +148,14 @@ CHAT: list[tuple[str, list[dict[str, Any]]]] = [
         )
     ),
 ]
-CHAT_MODES = {
-    "base": {},
-    "env-first": {"drop_old_env": True},
-    "compact": {"compact_env": True},
-    "all-tools": {"all_tools": True},
-    "combined": {"drop_old_env": True, "compact_env": True, "all_tools": True},
-}
 
 
 def chat_run(model: str, mode: str) -> list[dict[str, Any]]:
-    """One pass over CHAT as the REPL would send it, with the ``mode`` candidate."""
+    """One pass over CHAT as the REPL sends it (``mode`` only labels the rows)."""
     from xllama_remote.harness.agent import Agent
     from xllama_remote.harness.permissions import Permissions
     from xllama_remote.harness.turn import offered_tools
 
-    flags = CHAT_MODES[mode]
     st = State()
     rows = []
     with st.client() as client:
@@ -172,13 +164,7 @@ def chat_run(model: str, mode: str) -> list[dict[str, Any]]:
         state = FitState()
         history: list[dict[str, Any]] = []
         for step, (question, reply) in enumerate(CHAT, start=1):
-            tools = offered_tools(
-                pool,
-                question,
-                max_tools=prof.max_tools,
-                history=history,
-                all_when_small=bool(flags.get("all_tools")),
-            )
+            tools = offered_tools(pool, question, max_tools=prof.max_tools, history=history)
             agent = Agent(
                 client,
                 tools=tools,
@@ -186,8 +172,6 @@ def chat_run(model: str, mode: str) -> list[dict[str, Any]]:
                 model=model,
                 profile=prof,
                 fit_state=state,
-                drop_old_env=bool(flags.get("drop_old_env")),
-                compact_env=bool(flags.get("compact_env")),
             )
             base, block = agent._opening(history, "it")
             messages = [*base, *block, {"role": "user", "content": question}]
@@ -221,7 +205,7 @@ def main() -> None:
     parser.add_argument(
         "--chat",
         action="store_true",
-        help=f"replay a short multi-turn chat; --modes from {', '.join(CHAT_MODES)}",
+        help="replay a short multi-turn chat as the REPL sends it (--modes: labels)",
     )
     args = parser.parse_args()
     summary = {}

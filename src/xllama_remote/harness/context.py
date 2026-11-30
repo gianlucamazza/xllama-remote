@@ -20,7 +20,11 @@ cut, and when tool outputs must be stubbed they are stubbed down to
 ``LOW_WATER`` of the budget (all but the newest), so the next requests fit
 without moving the cut (Anthropic's ``clear_at_least``, opencode's
 ``PRUNE_MINIMUM``). Outputs can be read again; conversation turns cannot, so
-those are still dropped only as far as needed. Measured with
+those are still dropped only as far as needed, and only after the
+environment blocks of past turns (cwd, git, date, zone, OS: superseded by
+the current turn's block): on gemma4-e2b at n_ctx 2048 they were 456 of the
+~730 history tokens after five short turns, and leaving them out first
+took a replayed 15-turn chat from 18.4 s to 4.2 s per turn (median). Measured with
 ``scripts/bench_context_cache.py`` on gemma4-e2b (n_ctx 2048): 69% of the
 prompt reused from the console's cache instead of 42%, 7.8 s instead of
 20.3 s per request (median).
@@ -125,7 +129,6 @@ def fit(
     tools: list[dict[str, Any]] | None = None,
     keep_tool_results: int = 3,
     state: FitState | None = None,
-    drop_old_env: bool = False,
 ) -> list[Message]:
     """Return a copy of ``messages`` that fits ``n_ctx - reserve`` (best effort).
 
@@ -137,7 +140,7 @@ def fit(
         if m.get("role") == "tool" and isinstance(m.get("content"), str):
             m["content"] = truncate_text(m["content"])
     if state is not None:
-        return _fit_stable(out, budget, tools, state, drop_old_env)
+        return _fit_stable(out, budget, tools, state)
     if estimate_tokens(out, tools) <= budget:
         return out
 
@@ -174,10 +177,10 @@ def _fit_stable(
     budget: int,
     tools: list[dict[str, Any]] | None,
     state: FitState,
-    drop_old_env: bool = False,
 ) -> list[Message]:
     """Apply the cut in ``state``; when the result does not fit, extend it:
-    stubs down to ``LOW_WATER`` of the budget, then whole groups, oldest
+    stubs down to ``LOW_WATER`` of the budget, then the environment blocks of
+    past turns (the current one supersedes them), then whole groups, oldest
     first, only until it fits. The cut is remembered."""
     tool_idx = [i for i, m in enumerate(out) if m.get("role") == "tool"]
     # Results already stubbed stay stubbed. A new cut may stub every result
@@ -209,7 +212,7 @@ def _fit_stable(
     while state.elided < stubbable and estimate_tokens(fitted, tools) > target:
         state.elided += 1
         fitted = assemble()
-    if drop_old_env and not state.old_env_out and estimate_tokens(fitted, tools) > budget:
+    if not state.old_env_out and estimate_tokens(fitted, tools) > budget:
         state.old_env_out = True
         fitted = assemble()
     _system, droppable, _protected = _split(out)

@@ -76,28 +76,6 @@ def block(cwd: Path | None, *, now: datetime | None = None) -> str:
     return "\n".join(lines)
 
 
-def _fields(text: str) -> dict[str, str]:
-    """``{tag: line}`` of a block, its own tags only."""
-    return {
-        line.strip().split(">", 1)[0] + ">": line
-        for line in text.splitlines()[1:-1]
-        if line.strip().startswith("<")
-    }
-
-
-def compact(full: str, history: list[dict[str, object]]) -> str:
-    """``full`` with only the lines that changed since the blocks stored in
-    ``history`` (usually just the date); the whole block when there is none."""
-    known: dict[str, str] = {}
-    for entry in history:
-        if is_block(entry):
-            known.update(_fields(str(entry["content"])))
-    if not known:
-        return full
-    changed = [line for tag, line in _fields(full).items() if known.get(tag) != line]
-    return "\n".join([TAG, *changed, "</environment_context>"])
-
-
 def message(cwd: Path | None) -> dict[str, str]:
     """The block as the user message stored before a turn."""
     return {"role": "user", "content": block(cwd)}
