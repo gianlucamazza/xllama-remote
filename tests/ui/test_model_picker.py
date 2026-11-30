@@ -74,11 +74,9 @@ def test_picker_rows_align_names_and_details_explain_marks(
         ModelChoice("qwen3-1.7b", "Qwen3 1.7B", False, True, False),
     ]
     labels, details = _captured(monkeypatch, rows, "gemma4-e2b")
-    assert labels["gemma4-e2b"] == (
-        "gemma4-e2b  Gemma 4 E2B (GGUF · 2.45 GB)  [this chat]  [default]"
-    )
-    assert labels["qwen3-1.7b"] == "qwen3-1.7b  Qwen3 1.7B  [not downloaded]"
-    assert labels["lfm25-350m"] == "lfm25-350m  [active on backend]"
+    assert labels["gemma4-e2b"] == ("gemma4-e2b  chat · default  Gemma 4 E2B (GGUF · 2.45 GB)")
+    assert labels["qwen3-1.7b"] == "qwen3-1.7b  not downloaded  Qwen3 1.7B"
+    assert labels["lfm25-350m"] == "lfm25-350m  loaded"
     assert "Loads on the next reply (lfm25-350m is loaded now)" in details["gemma4-e2b"]
     assert "Default for new sessions" in details["gemma4-e2b"]
     assert "Loads on the next reply" not in details["lfm25-350m"]
@@ -111,7 +109,7 @@ def test_plain_model_list_is_ordered_and_marks_the_default() -> None:
         repl.default_model = lambda: "b"
         repl.process_line("/model")
     assert out.getvalue().splitlines() == [
-        "chat  [this chat]",
-        "b  [default]",
-        "a  [active on backend]",
+        "chat  chat",
+        "b     default",
+        "a     loaded",
     ]

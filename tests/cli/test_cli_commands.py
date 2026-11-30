@@ -623,7 +623,7 @@ def test_doctor_and_model_pick_skip_an_active_embedding_model(
     assert result.exit_code == 0, cli_output(result)
     assert json.loads(chat.calls.last.request.content)["model"] == "lfm25-350m"
     shown = runner.invoke(app, ["model", "ls"])
-    assert "embed-bge-m3  [active, embedding]" in shown.stdout
+    assert "embed-bge-m3  loaded · embedding  BGE-M3" in shown.stdout
 
 
 @respx.mock

@@ -29,15 +29,25 @@ def register(app: typer.Typer) -> None:
     app.add_typer(model_app, name="model")
 
 
-def format_model_line(model: ModelInfo, *, default: str | None = None) -> str:
-    """One list line. The loaded model is marked active, the configured one
-    default; non-chat models say so."""
-    marks = ["active"] if model.active else []
+def model_status(model: ModelInfo, *, default: str | None = None) -> str:
+    """Status words of a ``model ls`` row: ``loaded``, ``default``, and the
+    role of a model that is not for chat."""
+    words = ["loaded"] if model.active else []
     if default is not None and model.id == default:
-        marks.append("default")
+        words.append("default")
     if not catalog.is_chat(model.id, model.raw):
-        marks.append(catalog.facts(model.id, model.raw)["role"] or "not for chat")
-    return f"{model.id}  [{', '.join(marks)}]" if marks else model.id
+        words.append(catalog.facts(model.id, model.raw)["role"] or "not for chat")
+    return " · ".join(words)
+
+
+def format_model_lines(models: list[ModelInfo], *, default: str | None = None) -> list[str]:
+    """``xlr model ls``: id and status in columns, then the backend's name, as
+    the ``/model`` picker shows them."""
+    cells = []
+    for m in models:
+        name = catalog.facts(m.id, m.raw)["display"] or ""
+        cells.append((m.id, model_status(m, default=default), name if name != m.id else ""))
+    return model_choice.columns(cells)
 
 
 def _info(
@@ -73,9 +83,7 @@ def ls(ctx: typer.Context, as_json: JsonOpt = False) -> None:
     con = output.out()
     if not entries:
         con.print("No models on this backend.")
-    default = st.cfg().model
-    for m in entries:
-        line = format_model_line(m, default=default)
+    for m, line in zip(entries, format_model_lines(entries, default=st.cfg().model), strict=True):
         con.print(line, markup=False, style="bold" if m.active else None)
 
 
