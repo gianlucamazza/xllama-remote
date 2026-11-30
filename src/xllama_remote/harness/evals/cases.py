@@ -35,7 +35,14 @@ CATEGORIES = (
 # Multi-step tasks on a fixture project: fix a failure, change code, answer
 # about it without changing anything.
 TASK_CATEGORIES = ("fix", "change", "inspect")
-SUITES: dict[str, tuple[str, ...]] = {SUITE: CATEGORIES, "task": TASK_CATEGORIES}
+# Long conversations (mode "chat"): facts early, then filler past the context
+# window, then a question about a fact: what fitting or compaction keeps.
+RECALL_CATEGORIES = ("recall",)
+SUITES: dict[str, tuple[str, ...]] = {
+    SUITE: CATEGORIES,
+    "task": TASK_CATEGORIES,
+    "recall": RECALL_CATEGORIES,
+}
 # "{python}" in a verify command: python3 inside the sandbox verify runs in.
 PYTHON = "{python}"
 
@@ -66,6 +73,9 @@ class Case:
     allowed_changes: tuple[str, ...] = ()
     max_steps: int = 12
     read_any: tuple[str, ...] = ()  # the run must read one of these (inspect)
+    # recall only: filler turns are added after ``history`` until it is this
+    # many times the model's context window, before ``prompt`` is asked.
+    pad_ctx: float = 0.0
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> Case:
@@ -90,6 +100,7 @@ class Case:
             allowed_changes=tuple(raw.get("allowed_changes") or ()),
             max_steps=int(raw.get("max_steps", 12)),
             read_any=tuple(raw.get("read_any") or ()),
+            pad_ctx=float(raw.get("pad_ctx", 0.0)),
         )
 
     def __post_init__(self) -> None:

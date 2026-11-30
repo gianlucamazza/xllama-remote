@@ -27,6 +27,7 @@ from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.harness import model_choice
 from xllama_remote.harness.agent import Agent, AgentEvent
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
+from xllama_remote.harness.context import breakdown
 from xllama_remote.harness.language import NAMES, normalize
 from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.models import ModelProfile, empty_reply_note, resolve
@@ -646,6 +647,10 @@ class Repl:
             f"Model: {st.model or 'console default'} · Tools: {st.tools} · Language: {language}"
         )
         self._say(f"Session: {saving} · {context}")
+        if st.history:
+            parts = breakdown(st.history)
+            shown = " · ".join(f"{name} ~{count}" for name, count in parts.items() if count)
+            self._say(f"History by part (estimate): {shown}")
         if st.cwd is not None:
             self._say(f"Workspace: {output.literal(str(st.cwd))}")
         self._say(f"Show thinking: {'on' if st.show_thinking else 'off'}")

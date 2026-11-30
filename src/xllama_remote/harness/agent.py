@@ -33,6 +33,7 @@ from xllama_remote.api.wire import Completion, StreamEvent, ToolCall
 from xllama_remote.harness import environment
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.context import (
+    FitState,
     estimate_tokens,
     fit,
     plain_messages,
@@ -377,7 +378,12 @@ class Agent:
         web: Web | None = None,
         seed: int | None = None,
         protocol: Protocol | None = None,
+        fit_state: FitState | None = None,
+        informative_stubs: bool = False,
     ) -> None:
+        # A stable context cut (harness/context.py); None = each request on its own.
+        self.fit_state = fit_state
+        self.informative_stubs = informative_stubs
         # Only where the server enforces "required" for this model (point 3).
         enforced = profile is None or profile.tool_choice_required
         self.protocol: Protocol = (protocol or DEFAULT_PROTOCOL) if enforced else "auto"
@@ -643,10 +649,10 @@ class Agent:
             return True
         smaller = int(run.n_ctx * 0.7)
         offered = [*run.tools, *run.controls]
-        now = self._fitted(run.messages, offered, run.n_ctx)
+        now = self._fitted(run.messages, offered, run.n_ctx, probe=True)
         # Retry only if a tighter budget actually drops something;
         # the current exchange is protected and cannot shrink.
-        if run.ctx_retries > 3 or self._fitted(run.messages, offered, smaller) == now:
+        if run.ctx_retries > 3 or self._fitted(run.messages, offered, smaller, probe=True) == now:
             return False
         run.n_ctx = smaller
         self._emit("retry", f"context full: compacting history to ~{run.n_ctx} tokens")
@@ -763,12 +769,23 @@ class Agent:
         argument = control.ARGUMENT[call.name]
         return f"error: {call.name} needs one non-empty {argument!r} string argument"
 
-    def _fitted(self, messages: list[Message], tools: list[Tool], n_ctx: int) -> list[Message]:
+    def _fitted(
+        self, messages: list[Message], tools: list[Tool], n_ctx: int, *, probe: bool = False
+    ) -> list[Message]:
+        """``probe``: a what-if fit that must not extend a stable cut."""
         schemas = [t.schema() for t in tools]
         if not schemas:  # plain path: the server rejects tool turns there
             messages = plain_messages(messages)
+        state = self.fit_state
+        if state is not None and probe:
+            state = replace(state)
         return fit(
-            messages, n_ctx=n_ctx, reserve=reply_reserve(self.max_tokens), tools=schemas or None
+            messages,
+            n_ctx=n_ctx,
+            reserve=reply_reserve(self.max_tokens),
+            tools=schemas or None,
+            state=state,
+            informative_stubs=self.informative_stubs,
         )
 
     def _execute(self, call: ToolCall, offered: list[Tool]) -> tuple[str, bool]:

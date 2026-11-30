@@ -27,8 +27,9 @@ from typing import Any
 
 from xllama_remote import __version__
 from xllama_remote.api.client import XllamaClient
-from xllama_remote.harness import environment, sandbox
+from xllama_remote.harness import compaction, environment, sandbox
 from xllama_remote.harness.agent import DEFAULT_N_CTX, SUCCEEDED, Agent
+from xllama_remote.harness.context import FitState, estimate_tokens, reply_reserve
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT
 from xllama_remote.harness.evals.cases import PYTHON, SUITE, Case, fixture_folder, load_cases
 from xllama_remote.harness.evals.checks import Outcome, score
@@ -75,6 +76,23 @@ VARIANTS: dict[str, dict[str, Any]] = {
         "protocol": "after-call",
     },
     # Both axes at once: does the environment block still cost anything under the protocol?
+    # Context fitting (harness/context.py): a stable cut kept for the whole run,
+    # so the prompt cache keeps its prefix; with stubs that name their call.
+    "ctx-stable": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "stable": True},
+    "ctx-stable-stubs": {
+        "environment": DEFAULT_PLACEMENT,
+        "explicit_language": False,
+        "stable": True,
+        "stubs": True,
+    },
+    # Auto-compaction for the recall suite: summarize when the history passes
+    # AUTO_COMPACT of its budget, with today's prompt or the sectioned one.
+    "compact": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "compact": "plain"},
+    "compact-structured": {
+        "environment": DEFAULT_PLACEMENT,
+        "explicit_language": False,
+        "compact": "structured",
+    },
     "protocol-after-call-env-off": {
         "environment": "off",
         "explicit_language": False,
@@ -229,6 +247,8 @@ def _run_agent(s: _Setup) -> _Run:
         language_style=s.variant.get("style"),
         language_mirror=s.variant.get("mirror"),
         protocol=s.variant.get("protocol"),
+        fit_state=FitState() if s.variant.get("stable") else None,
+        informative_stubs=bool(s.variant.get("stubs")),
         **s.options,
     )
     _check_protocol(agent, s.variant)
@@ -369,6 +389,8 @@ def _run_task(s: _Setup) -> _Run:
         language_style=s.variant.get("style"),
         language_mirror=s.variant.get("mirror"),
         protocol=s.variant.get("protocol"),
+        fit_state=FitState() if s.variant.get("stable") else None,
+        informative_stubs=bool(s.variant.get("stubs")),
         **s.options,
     )
     _check_protocol(agent, s.variant)
@@ -391,9 +413,89 @@ def _run_task(s: _Setup) -> _Run:
     )
 
 
+AUTO_COMPACT = 0.85  # share of the history budget that triggers a summary
+FILLER = (
+    (
+        "What is a good way to keep a houseplant alive in winter?",
+        "Water it less, keep it away "
+        "from radiators and give it as much daylight as you can; check the soil before watering.",
+    ),
+    (
+        "Can you suggest a quick pasta dinner?",
+        "Spaghetti aglio e olio: garlic, olive oil, chili "
+        "flakes and parsley, ready in about fifteen minutes.",
+    ),
+    (
+        "How long should I boil an egg for a soft yolk?",
+        "About six minutes in boiling water, "
+        "then cool it in cold water for a minute before peeling.",
+    ),
+    (
+        "Any tips to sleep better?",
+        "Keep a regular schedule, avoid screens for an hour before bed, "
+        "keep the room cool and dark, and limit caffeine after lunch.",
+    ),
+    (
+        "What is the difference between weather and climate?",
+        "Weather is the short-term state "
+        "of the atmosphere; climate is the average pattern over many years in a region.",
+    ),
+    (
+        "How do I remove a coffee stain from a shirt?",
+        "Rinse it with cold water from the back, "
+        "dab a little dish soap on it, wait a few minutes and wash as usual.",
+    ),
+)
+
+
+def _padded(history: list[dict[str, Any]], case: Case, n_ctx: int) -> list[dict[str, Any]]:
+    """``history`` plus filler exchanges until it is ``case.pad_ctx`` × ``n_ctx``."""
+    out = list(history)
+    turn = 0
+    while estimate_tokens(out) < case.pad_ctx * n_ctx:
+        question, answer = FILLER[turn % len(FILLER)]
+        out += [
+            {"role": "user", "content": f"{question} (#{turn + 1})"},
+            {"role": "assistant", "content": answer},
+        ]
+        turn += 1
+    return out
+
+
+def _recall_history(s: _Setup, n_ctx: int) -> list[dict[str, Any]]:
+    """The history a long conversation reaches: grown turn by turn and, under a
+    compact variant, summarized each time it passes ``AUTO_COMPACT`` of its
+    budget (as a REPL would after each turn)."""
+    padded = _padded(s.history, s.case, n_ctx)
+    style = s.variant.get("compact")
+    if not style:
+        return padded
+    prompt = compaction.PROMPT_STRUCTURED if style == "structured" else compaction.PROMPT
+    prof = s.profile
+    budget = n_ctx - reply_reserve(reply_budget(256, prof))
+    grown: list[dict[str, Any]] = []
+    for i in range(0, len(padded), 2):
+        grown += padded[i : i + 2]
+        if estimate_tokens(grown) > AUTO_COMPACT * budget:
+            done = compaction.compact(
+                s.client,
+                grown,
+                model=s.model,
+                n_ctx=n_ctx,
+                sampling=prof.sampling if prof is not None else None,
+                prompt=prompt,
+            )
+            grown = done.messages
+    return grown
+
+
 def _run_chat(s: _Setup) -> _Run:
+    history = s.history
+    if s.case.pad_ctx:
+        prof = s.profile
+        history = _recall_history(s, prof.n_ctx if prof is not None else DEFAULT_N_CTX)
     messages, _ = chat_turn(
-        s.history,
+        history,
         s.case.prompt,
         language=s.language,
         cwd=s.root,
