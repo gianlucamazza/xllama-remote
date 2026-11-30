@@ -396,9 +396,12 @@ class Transcript(UIControl):
         return self._bottom > 0 or self._start > 0
 
     def scroll(self, amount: int) -> None:
-        if self._last_top + amount < 0 and self._start:
-            self._extend_up(max(LAYOUT_AHEAD, -(self._last_top + amount)))
-        target = max(0, self._last_top + amount)
+        # From where the view is now: ``top`` may have changed (Home, a find)
+        # since the last paint set ``_last_top``, when keys arrive together.
+        current = self._bottom if self.top is None else min(self.top, self._bottom)
+        if current + amount < 0 and self._start:
+            current += self._extend_up(max(LAYOUT_AHEAD, -(current + amount)))
+        target = max(0, current + amount)
         self.top = None if target >= self._bottom else target
 
     def mouse_handler(self, mouse_event: MouseEvent) -> None:

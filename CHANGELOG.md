@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`deny` patterns reach the files `grep` and `list_dir` walk.** They applied only to the path a tool was given, so `deny = ["secrets/*"]` did not stop `grep path=.` from returning lines of `secrets/key.pem`; a denied entry is now withheld from `list_dir` too.
+- **`allow_shell` can no longer be steered outside the working folder.** The path check looked for `/` or `~` only at the start of a word, so `cat "/etc/passwd"`, `cat \/etc/passwd`, `git diff --output=/tmp/x` or `grep -f/etc/passwd` matched `cat *`/`git *`/`grep *` and ran without asking. Words are now split as the shell does, and an absolute or home path (also after `=` or a short option), `..` or a variable sends the command to the user.
+- **A `pre_tool` hook that times out blocks the call**, as one that cannot start does; it used to let the call through with a warning.
+- **The stable context cut never stubs results the model has not read** (the latest calls' outputs), does not grow from a turn that is cancelled or fails, starts afresh after a model switch, and is not changed by the prompt warm-up.
+- **`grep` stops on a cancel** between files instead of finishing its walk.
+- **`/compact` uses the model's sampling** for the summary request, as turns do.
+- **Fullscreen chat: two scroll keys pressed together scroll from where the first left the view.** Scrolling started from the position of the last paint, so Home followed at once by Ctrl+↓ jumped back to the end.
+
 ## [0.6.0] - 2026-11-30
 
 Since v0.5.0, tagged `v0.6.0`: context management measured on the console (#129).

@@ -13,7 +13,7 @@ import logging
 import threading
 from collections.abc import Callable, Sequence
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Generic, Protocol, TypeVar
 
@@ -236,6 +236,8 @@ class SessionRuntime(RuntimeBase[S]):
             self.apply_profile(prof)
         st.model = model
         st.full_noted = False
+        if model != previous:
+            st.fit_state = FitState()  # another window and an empty cache: cut afresh
         self.context_reported = None  # the old model's count says nothing now
         notes = [verdict.note] if verdict.note else []
         resident = any(m.id == model and m.active for m in listed or ())
@@ -310,7 +312,9 @@ class SessionRuntime(RuntimeBase[S]):
         try:
             if st.agent:
                 agent = self.agent_factory(st)
-                agent.fit_state = st.fit_state
+                # A copy: the warm-up fits the history as it was, and must not
+                # move the cut a running turn or a /clear is working with.
+                agent.fit_state = replace(st.fit_state)
                 agent.tools = offered_tools(
                     agent.tools, "", max_tools=st.max_tools, history=history
                 )
@@ -368,6 +372,7 @@ class SessionRuntime(RuntimeBase[S]):
                     model=st.model,
                     n_ctx=st.n_ctx,
                     max_tokens=max(SUMMARY_TOKENS, st.max_tokens),
+                    sampling=st.sampling,
                     language=st.language,
                 )
             except (CompactionError, XlrError) as exc:
@@ -428,15 +433,22 @@ class SessionRuntime(RuntimeBase[S]):
             agent.on_stream_rejected = on_stream_rejected
         agent.tools = offered_tools(agent.tools, line, max_tools=st.max_tools, history=st.history)
         self._await_warm(cancel)
-        result = agent.run(line, history=st.history, language=st.language)
-        if cancel is not None:
-            cancel.check()  # the answer arrived, but the caller no longer wants it
-        if on_answer is not None:
-            on_answer(result.final)
+        # A turn that is cancelled or fails saves nothing; neither does the cut
+        # its requests grew, or later turns would leave out more than needed.
+        started = replace(st.fit_state)
+        try:
+            result = agent.run(line, history=st.history, language=st.language)
             if cancel is not None:
-                cancel.check()
-        model = result.model or st.model
-        self._save(result.new_messages, model)
+                cancel.check()  # the answer arrived, but the caller no longer wants it
+            if on_answer is not None:
+                on_answer(result.final)
+                if cancel is not None:
+                    cancel.check()
+            model = result.model or st.model
+            self._save(result.new_messages, model)
+        except BaseException:
+            st.fit_state = started
+            raise
         st.history = [*st.history, *result.new_messages]  # as saved: no system message
         # A truncated turn is saved too, and its usage still measures the context.
         answered = result.stopped in REPLIED

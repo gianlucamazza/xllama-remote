@@ -158,3 +158,81 @@ def test_agents_cut_stably_by_default_and_the_runtime_keeps_it_across_turns() ->
     kept.elided = 4
     runtime.clear()
     assert state.fit_state is not kept and state.fit_state == FitState()
+
+
+def test_results_of_the_latest_calls_are_never_stubbed() -> None:
+    history = _history(3)
+    # Three results from one reply: the model has not read any of them yet.
+    calls = history[2]
+    calls["tool_calls"] = [
+        {"id": f"c{i}", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}
+        for i in range(3)
+    ]
+    one_reply = [*history[:3], *(dict(history[3], tool_call_id=f"c{i}") for i in range(3))]
+    state = FitState()
+    fitted = fit(one_reply, n_ctx=1200, reserve=64, state=state)
+    assert state.elided == 0
+    assert all(m["content"] != ELIDED for m in fitted if m.get("role") == "tool")
+
+
+def _runtime() -> tuple[Any, Any]:
+    from pathlib import Path
+
+    from tests.conftest import BASE_URL
+    from xllama_remote.api.client import XllamaClient
+    from xllama_remote.api.wire import ModelInfo
+    from xllama_remote.harness.agent import Agent
+    from xllama_remote.harness.permissions import Permissions
+    from xllama_remote.harness.runtime import ConversationState, SessionRuntime
+
+    client = XllamaClient(BASE_URL)
+    state = ConversationState(model="a", tools="read")
+
+    def make(_state: ConversationState) -> Agent:
+        return Agent(client, tools=[], permissions=Permissions(cwd=Path(".")))
+
+    runtime = SessionRuntime(client, state, session=None, agent_factory=make, save=False)
+    runtime.list_models = lambda: [ModelInfo("a"), ModelInfo("b")]
+    runtime.backend_kind = "openai"
+    return runtime, state
+
+
+def test_a_model_switch_starts_a_new_cut() -> None:
+    runtime, state = _runtime()
+    state.fit_state.elided = 5
+    assert runtime.switch_model("b").ok
+    assert state.fit_state == FitState()
+
+
+def test_a_failed_turn_leaves_the_cut_as_it_was(monkeypatch: Any) -> None:
+    import pytest
+
+    from xllama_remote.harness.agent import Agent
+
+    runtime, state = _runtime()
+    state.fit_state.elided = 2
+
+    def failing_run(self: Agent, *_a: Any, **_k: Any) -> Any:
+        assert self.fit_state is state.fit_state
+        self.fit_state.elided = 9  # the turn's requests grew the cut
+        raise RuntimeError("backend went away")
+
+    monkeypatch.setattr(Agent, "run", failing_run)
+    with pytest.raises(RuntimeError):
+        runtime.agent_turn("hi")
+    assert state.fit_state.elided == 2
+
+
+def test_the_warm_up_does_not_move_the_shared_cut(monkeypatch: Any) -> None:
+    from xllama_remote.harness.agent import Agent
+
+    runtime, state = _runtime()
+    seen: list[Any] = []
+
+    def warm(self: Agent, *_a: Any, **_k: Any) -> None:
+        seen.append(self.fit_state)
+        self.fit_state.elided = 7
+
+    monkeypatch.setattr(Agent, "warm", warm)
+    runtime._warm_once()
+    assert seen and seen[0] is not state.fit_state and state.fit_state.elided == 0

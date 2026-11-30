@@ -70,7 +70,10 @@ def run(
                 hook.command, shell=True, input=data, cwd=cwd, timeout=HOOK_TIMEOUT_S, cancel=cancel
             )
         except subprocess.TimeoutExpired:
-            warnings.append(f"hook {hook.command!r} timed out")
+            reason = f"hook {hook.command!r} timed out"
+            if event == "pre_tool":  # a guard that did not answer lets nothing through
+                return HookResult(True, reason, tuple(warnings))
+            warnings.append(reason)
             continue
         except OSError as exc:  # the folder is gone, or no shell to start
             reason = f"hook {hook.command!r} could not start: {exc}"

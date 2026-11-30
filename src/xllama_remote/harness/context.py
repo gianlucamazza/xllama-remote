@@ -145,16 +145,8 @@ def fit(
     if estimate_tokens(out, tools) <= budget:
         return out
 
-    system = [m for m in out[:1] if m.get("role") == "system"]
-    groups = _groups(out[len(system) :])
     # Keep the final user turn and everything after it (the current exchange).
-    last_user = max(
-        (i for i, g in enumerate(groups) if g[0].get("role") == "user"), default=len(groups) - 1
-    )
-    if last_user > 0 and environment.is_block(groups[last_user - 1][0]):
-        last_user -= 1  # the current turn's environment block belongs to it
-    protected = groups[last_user:]
-    droppable = groups[:last_user]
+    system, droppable, protected = _split(out)
     while droppable:
         candidate = system + [m for g in droppable + protected for m in g]
         if estimate_tokens(candidate, tools) <= budget:
@@ -185,10 +177,15 @@ def _fit_stable(
     stubs down to ``LOW_WATER`` of the budget, then whole groups, oldest
     first, only until it fits. The cut is remembered."""
     tool_idx = [i for i, m in enumerate(out) if m.get("role") == "tool"]
-    # Results already stubbed stay stubbed. A new cut may stub down to the
-    # newest result: keeping the newest ``keep_tool_results`` would move the
-    # boundary on every new result, which is the cache miss this avoids.
-    stubbable = max(len(tool_idx) - 1, 0)
+    # Results already stubbed stay stubbed. A new cut may stub every result
+    # but those of the latest calls, which the model has not read yet: keeping
+    # the newest ``keep_tool_results`` would move the boundary on every new
+    # result, which is the cache miss this avoids.
+    latest_calls = max(
+        (i for i, m in enumerate(out) if m.get("role") == "assistant" and m.get("tool_calls")),
+        default=-1,
+    )
+    stubbable = sum(1 for i in tool_idx if i < latest_calls)
     state.elided = min(state.elided, stubbable)
 
     def assemble() -> list[Message]:

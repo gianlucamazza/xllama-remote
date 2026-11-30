@@ -8,6 +8,7 @@ import io
 import stat
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,17 @@ from xllama_remote.ui.fullscreen import FullscreenChat
 from xllama_remote.ui.fullscreen_session import chat_info
 from xllama_remote.ui.repl import Repl, ReplState
 from xllama_remote.ui.transcript import Transcript
+
+
+def _until(condition: Callable[[], object], timeout: float = 10.0) -> bool:
+    """Wait for ``condition`` instead of a fixed sleep: keys reach the app
+    when its loop runs, which a loaded test machine delays."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return False
 
 
 def _status(chat: FullscreenChat, width: int = 160) -> str:
@@ -61,16 +73,16 @@ def test_ctrl_f_finds_in_the_chat_and_esc_returns_to_the_draft() -> None:
         chat._transcript.write("".join(f"row {i}\n" for i in range(80, 160)))
 
         def drive() -> None:
-            time.sleep(0.2)
+            _until(lambda: chat._app.is_running)
             inp.send_text("\x06")  # Ctrl+F
-            time.sleep(0.1)
+            _until(lambda: chat._finding)
             inp.send_text("special")
-            time.sleep(0.2)
+            _until(lambda: chat._find_result == "1/1")
             seen["result"] = chat._find_result
             seen["status"] = _status(chat)
             seen["top"] = chat._transcript.top
             inp.send_text("\x1b")
-            time.sleep(0.3)
+            _until(lambda: not chat._finding)
             seen["finding"] = chat._finding
             inp.send_text("typed\r")
 
@@ -96,12 +108,13 @@ def test_home_and_ctrl_arrows_scroll_and_idle_status_shows_context() -> None:
         positions: list[int | None] = []
 
         def drive() -> None:
-            time.sleep(0.2)
+            # Home needs the transcript laid out once (it overflows only then).
+            _until(lambda: chat._app.is_running and chat._transcript.overflows)
             inp.send_text("\x1b[H")  # Home
-            time.sleep(0.1)
+            _until(lambda: chat._transcript.top == 0)
             positions.append(chat._transcript.top)
             inp.send_text("\x1b[1;5B")  # Ctrl+Down
-            time.sleep(0.1)
+            _until(lambda: chat._transcript.top == 1)
             positions.append(chat._transcript.top)
             inp.send_text("\x04")
 

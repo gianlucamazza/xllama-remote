@@ -98,7 +98,7 @@ def list_dir(args: dict[str, Any], ctx: ToolContext) -> str:
     entries, hidden, withheld = [], 0, 0
     for p in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name)):
         dot = p.name.startswith(".") and not show_hidden
-        if not ctx.permissions.readable(p):
+        if not ctx.permissions.readable(p, "list_dir"):
             # Secret stores, symlinks out of cwd: not even the name. A home's
             # other dotfiles are off-limits too, but are reported as hidden.
             if dot and not protected_part((p.name,), NO_READ_NAMES):
@@ -134,9 +134,11 @@ def grep(args: dict[str, Any], ctx: ToolContext) -> str:
             files.extend(Path(dirpath) / f for f in filenames)
     hits: list[str] = []
     for file in sorted(files):
-        # Each file is checked on its own: the walk must not reach secrets or
-        # follow a symlink out of cwd that the root-path check never saw.
-        if not ctx.permissions.readable(file):
+        if ctx.cancel is not None:
+            ctx.cancel.check()  # a long walk stops on a cancel, between files
+        # Each file is checked on its own: the walk must not reach secrets, a
+        # denied path, or follow a symlink out of cwd the root check never saw.
+        if not ctx.permissions.readable(file, "grep"):
             continue
         found: list[str] = []
         try:

@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+import shlex
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -64,7 +65,23 @@ Risk = Literal["read", "write", "exec", "mcp", "web"]
 NO_WRITE_NAMES = (".git", ".ssh", ".aws", ".gnupg", ".env", ".netrc", ".xlr", ".direnv")
 NO_READ_NAMES = (".ssh", ".aws", ".gnupg", ".env", ".netrc")
 SHELL_META = re.compile(r"[;&|`<>]|\$\(|\n")
-PATHLIKE_ARG = re.compile(r"(^|\s)(/|~)|\.\.|\$")
+# A word that names a path outside cwd: absolute or home, also after "=" or a
+# short option (--output=/x, -f/etc/x). Words are split as the shell would,
+# so quotes and backslashes ("/etc", \/etc) do not hide the slash.
+OUTSIDE_WORD = re.compile(r"(?:^|=|^-+\w+)[/~]")
+
+
+def reaches_outside(command: str) -> bool:
+    """True when an ``allow_shell`` command may name something outside cwd:
+    an absolute or home path, ``..``, a variable, or words the shell would
+    split differently than :func:`shlex.split` (then it is not judged here)."""
+    if "$" in command or ".." in command:
+        return True
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return True
+    return any(OUTSIDE_WORD.search(word) for word in words)
 
 
 def _web_host(url: str) -> str | None:
@@ -191,13 +208,17 @@ class Permissions:
         first = path.relative_to(home).parts[0]
         return first if first.startswith(".") else None
 
-    def readable(self, path: Path) -> bool:
-        """For tools that walk directories: may this file be read?"""
+    def readable(self, path: Path, tool: str = "") -> bool:
+        """For tools that walk directories (``grep``, ``list_dir``): may this
+        file be read? The same rules as a direct read, ``deny`` patterns
+        included (matched on the path relative to cwd, and as ``tool:path``)."""
         try:
             resolved = path.resolve()
             if resolved != self.cwd and self.cwd not in resolved.parents:
                 return False
         except OSError:
+            return False
+        if self._denied_by_pattern(tool, self.relative(resolved)):
             return False
         return self.check_path(resolved, "read") is None
 
@@ -241,7 +262,7 @@ class Permissions:
                 return Decision(True, "mode yolo")
             if (
                 not SHELL_META.search(raw)
-                and not PATHLIKE_ARG.search(raw)
+                and not reaches_outside(raw)
                 and any(fnmatch.fnmatchcase(raw, p) for p in self.allow_shell)
             ):
                 return Decision(True, "matches allow_shell")
