@@ -179,3 +179,15 @@ def test_streaming_preview_rows_match_a_full_wrap() -> None:
     # A preview that changes (not only grows) is laid out again from scratch.
     page.preview("other\ntext")
     assert _lines(page, 23, 10_000)[-2:] == ["other", "text"]
+
+
+def test_scroll_starts_from_the_current_view_not_the_last_paint() -> None:
+    page = Transcript()
+    page.write("".join(f"row {i}\n" for i in range(100)), role="plain")
+    page.create_content(40, 10)  # painted at the bottom
+    page.to_start()
+    page.scroll(1)  # no paint in between: from the start, not from the bottom
+    assert page.top == 1
+    page.top = 5
+    page.scroll(-2)
+    assert page.top == 3

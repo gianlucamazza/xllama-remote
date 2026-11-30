@@ -100,10 +100,18 @@ def test_a_hook_that_times_out_leaves_nothing_behind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(hooks, "HOOK_TIMEOUT_S", 1)
-    spec = HookSpec("pre_tool", "sleep 300 & echo $! > hook.pid; wait")
-    result = hooks.run("pre_tool", {"tool": "read_file"}, [spec], cwd=tmp_path)
-    assert not result.block
-    assert result.warnings == ("hook 'sleep 300 & echo $! > hook.pid; wait' timed out",)
+    command = "sleep 300 & echo $! > hook.pid; wait"
+    # A guard that does not answer lets nothing through, as one that cannot start.
+    guard = hooks.run(
+        "pre_tool", {"tool": "read_file"}, [HookSpec("pre_tool", command)], cwd=tmp_path
+    )
+    assert guard.block and guard.message == f"hook {command!r} timed out"
+    assert _gone(_pid(tmp_path / "hook.pid"))
+    # After the call, a hook that times out is only a warning.
+    after = hooks.run(
+        "post_tool", {"tool": "read_file"}, [HookSpec("post_tool", command)], cwd=tmp_path
+    )
+    assert not after.block and after.warnings == (f"hook {command!r} timed out",)
     assert _gone(_pid(tmp_path / "hook.pid"))
 
 
