@@ -20,7 +20,11 @@ cut, and when tool outputs must be stubbed they are stubbed down to
 ``LOW_WATER`` of the budget (all but the newest), so the next requests fit
 without moving the cut (Anthropic's ``clear_at_least``, opencode's
 ``PRUNE_MINIMUM``). Outputs can be read again; conversation turns cannot, so
-those are still dropped only as far as needed. Measured with
+those are still dropped only as far as needed, and only after the
+environment blocks of past turns (cwd, git, date, zone, OS: superseded by
+the current turn's block): on gemma4-e2b at n_ctx 2048 they were 456 of the
+~730 history tokens after five short turns, and leaving them out first
+took a replayed 15-turn chat from 18.4 s to 4.2 s per turn (median). Measured with
 ``scripts/bench_context_cache.py`` on gemma4-e2b (n_ctx 2048): 69% of the
 prompt reused from the console's cache instead of 42%, 7.8 s instead of
 20.3 s per request (median).
@@ -49,6 +53,7 @@ class FitState:
 
     elided: int = 0  # the oldest tool results replaced by a stub
     dropped: int = 0  # the oldest droppable turn groups left out
+    old_env_out: bool = False  # environment blocks before the current turn left out
 
 
 def estimate_tokens(messages: list[Message], tools: list[dict[str, Any]] | None = None) -> int:
@@ -174,7 +179,8 @@ def _fit_stable(
     state: FitState,
 ) -> list[Message]:
     """Apply the cut in ``state``; when the result does not fit, extend it:
-    stubs down to ``LOW_WATER`` of the budget, then whole groups, oldest
+    stubs down to ``LOW_WATER`` of the budget, then the environment blocks of
+    past turns (the current one supersedes them), then whole groups, oldest
     first, only until it fits. The cut is remembered."""
     tool_idx = [i for i, m in enumerate(out) if m.get("role") == "tool"]
     # Results already stubbed stay stubbed. A new cut may stub every result
@@ -194,8 +200,10 @@ def _fit_stable(
             stubbed[i]["content"] = ELIDED
         system, droppable, protected = _split(stubbed)
         state.dropped = min(state.dropped, len(droppable))
-        kept = droppable[state.dropped :] + protected
-        return system + [m for g in kept for m in g]
+        kept = droppable[state.dropped :]
+        if state.old_env_out:  # superseded by the current turn's block
+            kept = [g for g in kept if not environment.is_block(g[0])]
+        return system + [m for g in kept + protected for m in g]
 
     fitted = assemble()
     if estimate_tokens(fitted, tools) <= budget:
@@ -203,6 +211,9 @@ def _fit_stable(
     target = int(budget * LOW_WATER)
     while state.elided < stubbable and estimate_tokens(fitted, tools) > target:
         state.elided += 1
+        fitted = assemble()
+    if not state.old_env_out and estimate_tokens(fitted, tools) > budget:
+        state.old_env_out = True
         fitted = assemble()
     _system, droppable, _protected = _split(out)
     while state.dropped < len(droppable) and estimate_tokens(fitted, tools) > budget:

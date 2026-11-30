@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Long chats on a small context stay fast.** When the history no longer fits, the environment blocks of past turns now go first (the current turn's block supersedes them), before any question or answer. On gemma4-e2b (n_ctx 2048, console 1.12.0.2948) five short turns had filled the context, 456 of ~730 history tokens being those blocks; from then on every turn dropped its oldest exchange and re-read the whole history. Replaying that session (`scripts/bench_context_cache.py --chat`, 15 turns): 67% of the prompt from the console's cache instead of 42%, 4.2 s per turn instead of 18.4 s (median).
+
 ## [0.7.0] - 2026-11-30
 
 Since v0.6.0, tagged `v0.7.0`: a code review in six steps (#131–#136): security and correctness fixes, one plain-chat path, a clearer organization, stricter tests and CI.
