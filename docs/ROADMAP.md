@@ -1,5 +1,13 @@
 # Roadmap
 
+## v0.7.0 (released 2026-11-30)
+
+A code review in six steps (#131–#136):
+- **security**: `deny` reaches the files `grep`/`list_dir` walk, `allow_shell` cannot be steered outside the working folder, a timed-out `pre_tool` hook blocks;
+- **correctness**: stable-cut edge cases, an update/clear race in the daemon, one plain-chat path for `xlr run` and the REPL, JSON for every daemon error, a bounded web reconnect, unwrapped output;
+- **organization**: `cli/run.py` split, `agent_types`, daemon codes and turn log, one atomic writer, dead code removed;
+- **tests and CI**: `tests/support/`, no fixed sleeps, timeouts, parallel CI with coverage, stricter lint, no `type: ignore`/`noqa`.
+
 ## v0.6.0 (released 2026-11-30)
 
 Context management, adopted only where measured on the console (#129): a stable context cut once a history overflows (gemma4-e2b: 69% of the prompt from the cache instead of 42%, 7.8 s per request instead of 20.3 s), `/status` history size by part, and the `recall` eval suite, which ruled out automatic summaries (1/8 against 0/8, at 20 times the time).

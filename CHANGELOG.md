@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-30
+
+Since v0.6.0, tagged `v0.7.0`: a code review in six steps (#131–#136): security and correctness fixes, one plain-chat path, a clearer organization, stricter tests and CI.
+
 ### Fixed
 - **Daemon: every error is JSON in the API's shape**, as documented: an unknown route (404 `not_found`), a wrong method (405 `method_not_allowed`) and a bug in a handler (500 `internal_error`, the traceback in the daemon's log) were Starlette's plain text.
 - **Web client: a stream that keeps closing without events stops reconnecting** after 5 tries and says it lost the connection; a clean close used to reset the count, so it could reconnect every half second forever.
@@ -339,7 +343,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.3.2...v0.4.0
