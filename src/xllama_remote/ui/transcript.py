@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -136,6 +137,25 @@ class _Markdown(Markdown):
         return rows if any(text.strip() for row in rows for _, text, *_ in row) else []
 
 
+# Rows laid out above the viewport ahead of a scroll. A resize or a resumed
+# session lays out from the newest entry up to this, not the whole history:
+# Markdown layout costs milliseconds per answer (scripts/bench_transcript.py).
+LAYOUT_AHEAD = 200
+
+
+def _label_rows(role: _Role, previous: _Role | None, console: Console) -> list[StyleAndTextTuples]:
+    """The speaker line (after a blank row) when the speaker changes."""
+    if role not in _LABELS or (role == previous and role not in {"user", "assistant", "partial"}):
+        return []
+    rows: list[StyleAndTextTuples] = [[]] if previous is not None else []
+    style = role if role != "stream" else "assistant"
+    rows.extend(
+        [(f"class:{style}", line.plain)]
+        for line in Text(_LABELS[role]).wrap(console, console.width)
+    )
+    return rows
+
+
 @dataclass
 class _Entry:
     role: _Role
@@ -144,17 +164,7 @@ class _Entry:
 
     def rows(self, console: Console, previous: _Role | None) -> list[StyleAndTextTuples]:
         width = console.width
-        rows: list[StyleAndTextTuples] = []
-        if self.role in _LABELS and (
-            self.role != previous or self.role in {"user", "assistant", "partial"}
-        ):
-            if previous is not None:
-                rows.append([])
-            label_style = self.role if self.role != "stream" else "assistant"
-            rows.extend(
-                [(f"class:{label_style}", line.plain)]
-                for line in Text(_LABELS[self.role]).wrap(console, width)
-            )
+        rows = _label_rows(self.role, previous, console)
         if self.role == "assistant" and width >= 12 and self.text.strip():
             if self.document is None:
                 self.document = _Markdown(self.text)
@@ -190,6 +200,11 @@ class Transcript(UIControl):
         self._last_top = self._bottom = 0
         self.page_size = 1
         self._found: int | None = None  # the row of the current Ctrl+F match
+        # Rows cover entries[_start:_rendered] of _laid, the list they came from.
+        self._start = 0
+        self._laid: list[_Entry] = self._entries
+        # The streaming preview's finished lines, laid out once: (key, text, rows).
+        self._stream: tuple[tuple[_Role | None, int], str, list[StyleAndTextTuples]] | None = None
 
     def _flush_tail(self) -> None:
         if self._tail:
@@ -223,47 +238,112 @@ class Transcript(UIControl):
 
     def clear(self) -> None:
         with self._lock:
-            self._entries.clear()
+            # A new list: a layout still reading the old one is never cut short.
+            self._entries = []
             self._tail = self._preview = ""
             self._generation += 1
 
     def row_count(self, width: int) -> int:
-        """Lay out pending changes and measure the result without moving the viewport."""
+        """Lay out pending changes and measure the result without moving the viewport.
+
+        After a resize or a clear only the newest rows are laid out (``LAYOUT_AHEAD``
+        above the end); ``_extend_up`` adds older ones when a scroll needs them."""
         width = max(1, width)
         # Snapshot under the lock. Markdown layout never blocks a worker's writes.
         with self._lock:
             cleared = self._rendered_generation != self._generation
             reflow = cleared or self._console.width != width
-            entries = self._entries[0 if reflow else self._rendered :]
+            entries = self._entries
+            count = len(entries)
             pending = self._tail_role, self._tail, self._preview
             self._rendered_generation = self._generation
+        if cleared:
+            self.top = None
         if reflow:
             self._found = None  # rows move: the next search step finds it again
             self._console = Console(width=width)
-            self._rows.clear()
-            self._rendered = 0
-            self._previous = self._pending_key = None
-        if cleared:
-            self.top = None
-        for entry in entries:
+            self._rows = []
+            self._laid = entries
+            self._start = self._rendered = count
+            self._previous = entries[count - 1].role if count else None
+            self._pending_key = None
+            self._stream = None
+            # Following the newest output (the usual case, and a resumed
+            # session) needs only the last rows. A reader scrolled back keeps
+            # the old behaviour: everything, so their row index still means
+            # the same place.
+            kept = self.top
+            self._extend_up(LAYOUT_AHEAD if kept is None else sys.maxsize)
+            self.top = kept
+        added = count - self._rendered
+        for entry in entries[self._rendered : count]:
             self._rows.extend(entry.rows(self._console, self._previous))
             self._previous = entry.role
-        self._rendered += len(entries)
-        if entries or self._pending_key != pending:
+        self._rendered = count
+        if added or reflow or self._pending_key != pending:
             self._pending_rows = []
             role, tail, preview = pending
             if tail:
                 self._pending_rows.extend(_Entry(role, tail).rows(self._console, self._previous))
             if preview:
                 self._pending_rows.extend(
-                    _Entry("stream", preview).rows(self._console, role if tail else self._previous)
+                    self._stream_rows(preview, role if tail else self._previous)
                 )
             self._pending_key = pending
         return len(self._rows) + len(self._pending_rows)
 
+    def _stream_rows(self, preview: str, previous: _Role | None) -> list[StyleAndTextTuples]:
+        """The streaming preview's rows. Finished lines are laid out once and
+        kept while the preview only grows, so a long reply costs one line per
+        frame, not the whole reply (the preview is plain text)."""
+        width = self._console.width
+        cut = preview.rfind("\n") + 1
+        head = preview[:cut]
+        key = (previous, width)
+        if self._stream is None or self._stream[0] != key or not head.startswith(self._stream[1]):
+            self._stream = (key, "", _label_rows("stream", previous, self._console))
+        _key, done, rows = self._stream
+        if len(head) > len(done):
+            for line in head[len(done) : -1].split("\n"):
+                rows.extend([("", row)] for row in _wrap(line, width))
+            self._stream = (key, head, rows)
+        return rows + [[("", row)] for row in _wrap(preview[cut:], width)]
+
+    def _extend_up(self, wanted: int) -> int:
+        """Lay out older entries above the rows until ``wanted`` more rows (or
+        the first entry); keep the viewport, a find mark and bounds in place."""
+        chunks: list[list[StyleAndTextTuples]] = []
+        added = 0
+        index = self._start
+        while index > 0 and added < wanted:
+            index -= 1
+            previous = self._laid[index - 1].role if index else None
+            chunk = self._laid[index].rows(self._console, previous)
+            chunks.append(chunk)
+            added += len(chunk)
+        if not chunks:
+            return 0
+        self._rows[0:0] = [row for chunk in reversed(chunks) for row in chunk]
+        self._start = index
+        if self.top is not None:
+            self.top += added
+        if self._found is not None:
+            self._found += added
+        self._last_top += added
+        self._bottom += added
+        return added
+
+    def to_start(self) -> None:
+        """Home: lay out everything and show the first row."""
+        self._extend_up(sys.maxsize)
+        self.top = 0
+
     def create_content(self, width: int, height: int) -> UIContent:
         self.page_size = max(1, height - 1)
-        self._bottom = max(0, self.row_count(width) - height)
+        total = self.row_count(width)
+        if self._start and (total < 2 * height or (self.top is not None and self.top < height)):
+            total += self._extend_up(max(LAYOUT_AHEAD, 2 * height))
+        self._bottom = max(0, total - height)
         self._last_top = self._bottom if self.top is None else min(self.top, self._bottom)
         end = self._last_top + height
         rows = self._rows[self._last_top : end]
@@ -285,6 +365,7 @@ class Transcript(UIControl):
         Scrolls it into view and returns (its position from 1, matches); (0, 0)
         when nothing matches."""
         wanted = term.casefold()
+        self._extend_up(sys.maxsize)  # a search covers the whole conversation
         rows = self._rows + self._pending_rows
         hits = (
             [i for i, row in enumerate(rows) if wanted in "".join(f[1] for f in row).casefold()]
@@ -312,9 +393,11 @@ class Transcript(UIControl):
 
     @property
     def overflows(self) -> bool:
-        return self._bottom > 0
+        return self._bottom > 0 or self._start > 0
 
     def scroll(self, amount: int) -> None:
+        if self._last_top + amount < 0 and self._start:
+            self._extend_up(max(LAYOUT_AHEAD, -(self._last_top + amount)))
         target = max(0, self._last_top + amount)
         self.top = None if target >= self._bottom else target
 

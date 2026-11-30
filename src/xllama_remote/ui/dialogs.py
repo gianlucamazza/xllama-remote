@@ -69,7 +69,7 @@ class ReviewPane(UIControl):
         self._body.scroll(rows)
 
     def to_top(self) -> None:
-        self._body.top = 0
+        self._body.to_start()
 
     def to_end(self) -> None:
         self._body.top = None
