@@ -13,8 +13,7 @@ from urllib.parse import urlsplit
 
 import typer
 
-from xllama_remote.api.errors import ConfigError, StreamTruncatedError, XlrError
-from xllama_remote.api.sampling import Sampling
+from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.cli.agent import (
     interactive_tools,
     language_note,
@@ -53,6 +52,7 @@ from xllama_remote.harness.models import (
     reply_budget,
 )
 from xllama_remote.harness.permissions import ApprovalRequest, Mode
+from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.runtime import (
     REPLY_TOKENS,
     ConversationState,
@@ -61,13 +61,13 @@ from xllama_remote.harness.runtime import (
 )
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.tools.registry import PROFILES, known_profile, profile_names
-from xllama_remote.harness.turn import chat_turn, fit_chat
 from xllama_remote.ui import output, render
 from xllama_remote.ui.render import OutputFormat
 from xllama_remote.ui.repl import Relaunch, Repl, ReplState
 
 if TYPE_CHECKING:
     from xllama_remote.api.client import XllamaClient
+    from xllama_remote.api.wire import StreamEvent
     from xllama_remote.daemon.client import DaemonClient
 
 sessions_app = typer.Typer(help="Saved conversations.", no_args_is_help=True)
@@ -240,22 +240,18 @@ def run(
     )
     warn_language(model, prof, language)
     if tools == "none":
-        sampling = prof.sampling
-        max_tokens = reply_budget(max_tokens, prof)
-        _chat(
+        _local_chat_run(
             st,
             text,
             session,
             fmt,
-            model,
-            system,
-            stream,
-            sampling,
-            max_tokens,
-            prof.n_ctx,
+            model=model,
+            prof=prof,
+            max_tokens=reply_budget(max_tokens, prof),
             language=language,
             cwd=cwd.resolve(),
-            reasoning=prof.reasoning,
+            system=system,
+            stream=stream,
         )
         return
     _local_agent_run(
@@ -406,7 +402,7 @@ def _attached_run(
     from xllama_remote.daemon.remote import RemoteRuntime
 
     here = str(cwd.resolve())
-    mode = "accept-edits" if accept_edits else "default"
+    mode = mode_for(accept_edits, False)
     sid: str | None = None
     temporary = False
     warnings: list[str] = []  # -o json reports them in the result object
@@ -495,101 +491,84 @@ def _emit_result(fmt: OutputFormat, fields: dict[str, Any], *, printed: bool = F
         output.out().print(fields["final"] or "", markup=False)
 
 
-def _chat(
+def _no_agent(_state: ConversationState) -> Agent:
+    raise AssertionError("plain chat runs no agent")  # pragma: no cover
+
+
+def _local_chat_run(
     st: State,
     text: str,
     session: Session | None,
     fmt: OutputFormat,
-    model: str | None,
-    system: str | None,
-    stream: bool | None,
-    sampling: Sampling,
-    max_tokens: int,
-    n_ctx: int,
     *,
+    model: str,
+    prof: ModelProfile,
+    max_tokens: int,
     language: str | None,
     cwd: Path,
-    reasoning: bool = False,
+    system: str | None,
+    stream: bool | None,
 ) -> None:
-    # The system message is rebuilt per request; the environment block is
-    # stored with the turn (append-only history, see harness/environment.py).
-    built, added = chat_turn(
-        session.messages if session else [],
-        text,
-        language=language,
-        cwd=cwd,
-        placement=environment.DEFAULT_PLACEMENT,
-    )
-    if system:
-        built[0] = {"role": "system", "content": system}
-    # max_tokens already went through reply_budget() in run().
-    try:
-        messages, max_tokens = fit_chat(
-            built, n_ctx=n_ctx, max_tokens=max_tokens, reasoning=reasoning
-        )
-    except XlrError as exc:
-        fail(exc)
-    opts: dict[str, Any] = {"model": model, "max_tokens": max_tokens, "sampling": sampling}
+    """``xlr run -t none``: one plain-chat turn of a :class:`SessionRuntime`,
+    the same path as the REPL's (fitting, reasoning split, saving). A reply
+    that ends early saves nothing, as there."""
+    conversation = ConversationState(model=model, tools="none", language=language, cwd=cwd)
     use_stream = fmt == "stream-json" or (
         fmt == "text" and (stream if stream is not None else output.is_tty())
     )
+    shown = ThinkSplitter()  # what is printed while it streams: the answer only
+
+    def show(parts: list[tuple[bool, str]]) -> None:
+        for thinking, piece in parts:
+            if thinking or not piece:
+                continue
+            if fmt == "stream-json":
+                output.emit_jsonl({"type": "text", "text": piece})
+            else:
+                sys.stdout.write(piece)
+                sys.stdout.flush()
+
+    def on_event(event: StreamEvent) -> None:
+        if use_stream and event.text:
+            show(shown.feed(event.text))
+
     try:
         with st.client() as client:
-            if use_stream:
-                on_text = (
-                    (lambda t: output.emit_jsonl({"type": "text", "text": t}))
-                    if fmt == "stream-json"
-                    else None
-                )
-                done = render.stream_text(client.stream(messages, **opts), on_text=on_text)
-                content, finish, usage, used_model = (
-                    done.text,
-                    done.finish_reason,
-                    done.usage,
-                    done.model,
-                )
-            else:
-                reply = client.complete(messages, **opts)
-                content, finish, usage, used_model = (
-                    reply.content or "",
-                    reply.finish_reason,
-                    reply.usage,
-                    reply.model,
-                )
-    except StreamTruncatedError as exc:
-        if session:
+            runtime = SessionRuntime(client, conversation, session=session, agent_factory=_no_agent)
+            runtime.apply_profile(prof)
+            conversation.max_tokens = max_tokens  # --max-tokens, through reply_budget()
+            before = len(conversation.history)
             try:
-                session.extend(added)
-            except XlrError as save_error:
-                output.err().print(str(save_error), markup=False)
-        fail(exc)
+                reply = runtime.chat_turn(text, on_event=on_event, system=system)
+            finally:
+                if use_stream:
+                    show(shown.flush())
+                    if fmt == "text":
+                        sys.stdout.write("\n")
+                        sys.stdout.flush()
     except XlrError as exc:
         fail(exc)
-    assistant = {"role": "assistant", "content": content}
-    if session:
-        try:
-            session.extend([*added, assistant])
-        except XlrError as exc:
-            fail(exc)
+    added = conversation.history[before:]
+    finish, content = reply.finish_reason, reply.text
     note: str | None = None
     if finish == "length":
         note = (
-            f"reply stopped at max_tokens {max_tokens} (--max-tokens); it may be cut off."
+            f"reply stopped at max_tokens {reply.budget} (--max-tokens); it may be cut off."
             if content.strip()
-            else empty_reply_note(max_tokens, reasoning=reasoning)
+            else empty_reply_note(reply.budget, reasoning=prof.reasoning)
         )
-    step = StepTrace(1, finish, dict(usage or {}), 0, empty=is_blank(content))
+    step = StepTrace(1, finish, dict(reply.usage or {}), 0, empty=is_blank(content))
     fields: dict[str, Any] = {
         "final": content,
         "stopped": "truncated" if finish == "length" else "done",
         "steps": 1,
-        "model": used_model or model,
+        "model": reply.model or model,
         "finish_reason": finish,
-        "usage": usage,
+        "usage": reply.usage,
         "trace": [step.as_dict()],
         "warnings": [note] if note else [],
         "session": session.id if session else None,
-        "messages": [*added, assistant],
+        "messages": added,
     }
     _emit_result(fmt, fields, printed=use_stream)
     if note and fmt == "text":  # json and stream-json carry it in warnings
@@ -827,7 +806,7 @@ def _attached_repl(
     from xllama_remote.daemon.remote import RemoteRuntime
 
     here = str(cwd.resolve())
-    mode = "accept-edits" if accept_edits else "default"
+    mode = mode_for(accept_edits, False)
     with st.client() as client, closing(daemon), ExitStack() as grants:
         folder_allowed = False
 

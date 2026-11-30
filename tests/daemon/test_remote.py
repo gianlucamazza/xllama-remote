@@ -199,3 +199,15 @@ def test_session_preferences_survive_close_and_reopen(tmp_path: Path) -> None:
     reopened.set_show_thinking(False)
     saved = store.load(sid)
     assert saved.language == "auto" and not saved.show_thinking
+
+
+def test_the_clients_profile_does_not_overwrite_the_daemons_settings() -> None:
+    from xllama_remote.daemon.remote import RemoteRuntime
+    from xllama_remote.harness.models import resolve
+    from xllama_remote.harness.runtime import ConversationState
+
+    remote = RemoteRuntime.__new__(RemoteRuntime)
+    remote.state = ConversationState(model="m", n_ctx=8192, max_tokens=1536, max_tools=9)
+    remote.apply_profile(resolve("lfm25-350m", backend="xllama", database={}))
+    st = remote.state
+    assert (st.n_ctx, st.max_tokens, st.max_tools) == (8192, 1536, 9)

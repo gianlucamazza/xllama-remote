@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`xlr run -t none` takes the same path as the REPL's plain chat.** It had its own copy, which saved the reasoning of a model that writes it inline as part of the answer (without streaming), and saved the question of a reply cut off mid-stream; now the reasoning is left out and a reply that ends early saves nothing, as in the REPL. The request always streams; `--stream/--no-stream` (and a terminal or not) decide only whether the answer is printed as it arrives or once at the end.
+- **Daemon: a clear or a compaction no longer runs while an update rewrites the session** (it answers `session_busy`), and the terminal client attached to the daemon keeps the daemon's context and reply budget instead of overwriting them with its own model profile.
+
 - **`deny` patterns reach the files `grep` and `list_dir` walk.** They applied only to the path a tool was given, so `deny = ["secrets/*"]` did not stop `grep path=.` from returning lines of `secrets/key.pem`; a denied entry is now withheld from `list_dir` too.
 - **`allow_shell` can no longer be steered outside the working folder.** The path check looked for `/` or `~` only at the start of a word, so `cat "/etc/passwd"`, `cat \/etc/passwd`, `git diff --output=/tmp/x` or `grep -f/etc/passwd` matched `cat *`/`git *`/`grep *` and ran without asking. Words are now split as the shell does, and an absolute or home path (also after `=` or a short option), `..` or a variable sends the command to the user.
 - **A `pre_tool` hook that times out blocks the call**, as one that cannot start does; it used to let the call through with a warning.

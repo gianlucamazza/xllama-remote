@@ -93,14 +93,16 @@ def test_chat_non_stream(runner: CliRunner, configured_env: str) -> None:
         assert body["messages"][1]["content"].startswith("<environment_context>")
         assert body["messages"][2:] == [{"role": "user", "content": "Say hi"}]
         assert body["max_tokens"] == 512
-        assert body["stream"] is False
+        # The REPL's path: the request streams; without a terminal the answer
+        # is printed once, when it is complete.
+        assert body["stream"] is True
         assert body["model"] == "lfm25-350m"  # always explicit: model-agnostic
         return httpx.Response(200, json=COMPLETION)
 
     respx.post(CHAT_URL).mock(side_effect=_check)
     result = runner.invoke(app, ["run", "-t", "none", "Say hi"], catch_exceptions=False)
     assert result.exit_code == 0
-    assert "Hello from the console." in result.output
+    assert result.output.count("Hello from the console.") == 1
 
 
 @respx.mock

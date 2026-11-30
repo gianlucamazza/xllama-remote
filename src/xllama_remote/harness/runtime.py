@@ -465,14 +465,19 @@ class SessionRuntime(RuntimeBase[S]):
         on_progress: Callable[[RequestProgress], None] | None = None,
         on_end: Callable[[bool], None] | None = None,
         cancel: CancelToken | None = None,
+        system: str | None = None,
     ) -> ChatReply:
         """One plain-chat turn, streamed. ``on_event`` gets each piece with text
         or reasoning; ``on_end(complete)`` runs when the stream ends, also on an
-        error, before anything is saved. Nothing is saved when the stream fails."""
+        error, before anything is saved. Nothing is saved when the stream fails.
+        ``system`` replaces the system message for this request (``xlr run
+        --system``)."""
         st = self.state
         self.check_current()
         self._await_warm(cancel)
         built, added = chat_turn(st.history, line, language=st.language, cwd=st.cwd)
+        if system:
+            built[0] = {"role": "system", "content": system}
         messages, budget = fit_chat(
             built, n_ctx=st.n_ctx, max_tokens=st.max_tokens, reasoning=st.reasoning
         )

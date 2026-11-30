@@ -22,7 +22,7 @@ from typing import Any, TypeVar
 from xllama_remote.api.client import RequestProgress, XllamaClient
 from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import ModelInfo, StreamEvent
-from xllama_remote.daemon import turn_end
+from xllama_remote.daemon import codes, turn_end
 from xllama_remote.daemon.client import DaemonClient, DaemonError, StreamLost
 from xllama_remote.harness.agent import REPLIED, AgentEvent, AgentResult, TurnLimits
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
@@ -85,6 +85,12 @@ class RemoteRuntime(RuntimeBase[S]):
         return self._session.id
 
     # -- state ----------------------------------------------------------------
+
+    def apply_profile(self, prof: ModelProfile) -> None:
+        """Nothing here: the daemon applies the profile to the session it runs,
+        and :meth:`sync` reads its context, reply budget and tool count. The
+        client's own profile (another config, another models.dev cache) must
+        not overwrite them."""
 
     def _apply(self, remote: dict[str, Any]) -> None:
         st = self.state
@@ -159,7 +165,7 @@ class RemoteRuntime(RuntimeBase[S]):
         try:
             done = self.daemon.compact(self.id, trim=trim)
         except DaemonError as exc:
-            if exc.code == "not_compacted":
+            if exc.code == codes.NOT_COMPACTED:
                 raise NotCompacted(str(exc)) from exc
             raise
         self._reload()
@@ -276,10 +282,10 @@ class RemoteRuntime(RuntimeBase[S]):
                 self.daemon.post(self.id, line, **(limits.fields() if limits else {}))
                 return
             except DaemonError as exc:
-                if exc.code == "turn_running" and time.monotonic() < deadline:
+                if exc.code == codes.TURN_RUNNING and time.monotonic() < deadline:
                     time.sleep(0.25)
                     continue
-                if exc.code == "busy":
+                if exc.code == codes.BUSY:
                     raise XlrError(f"{exc} Try again in a moment.") from exc
                 raise
 
@@ -320,7 +326,7 @@ class RemoteRuntime(RuntimeBase[S]):
                 try:
                     self.daemon.answer(self.id, str(event["approval"]), allowed, reason)
                 except DaemonError as exc:
-                    if exc.code != "approval_resolved":  # it timed out meanwhile
+                    if exc.code != codes.APPROVAL_RESOLVED:  # it timed out meanwhile
                         raise
             elif kind in END:
                 end = event
