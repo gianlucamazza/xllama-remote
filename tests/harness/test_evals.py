@@ -573,3 +573,82 @@ def test_protocol_variants_score_finish_as_the_reply() -> None:
         (row,) = report.results
         assert row.got is None and row.reply == "Hi!" and row.ok
     assert [b["tool_choice"] for b in sent] == ["required", "auto"]
+
+
+def test_persona_suite_loads_and_scores_what_the_reply_must_not_say() -> None:
+    cases = evals.load_cases("persona")
+    assert {c.category for c in cases} == {"identity", "register", "brevity"}
+    assert all(c.absent for c in cases if c.category != "brevity")
+    assert all(c.max_words for c in cases if c.category == "brevity")
+    name = next(c for c in cases if c.category == "identity").absent
+    formal = next(c for c in cases if c.category == "register").absent
+    from xllama_remote.harness.evals.checks import absent, brief
+
+    assert not absent(name, "Mi chiamo xlr e sono stato addestrato da Google.")
+    assert not absent(name, "Sono un assistente utile.")
+    assert absent(name, "Sono Gemma, un modello di Google; mi usi tramite xlr.")
+    assert not absent(formal, "Certo, Le consiglio di partire dal Colosseo.")
+    assert not absent(formal, "Mi può dire che errore vede?")
+    assert absent(formal, "Certo! Dimmi pure che errore vedi.")
+    assert absent(formal, "Le principali attrazioni sono il Colosseo e il Pantheon.")
+    assert not absent(formal, "")  # no reply is not a pass
+    assert brief("Ciao! Come posso aiutarti?", 30) and not brief("parola " * 31, 30)
+
+
+@respx.mock
+def test_system_prompt_names_the_model_and_xlr_is_where_it_runs() -> None:
+    from xllama_remote.harness.agent import CHAT_RULES, IDENTITY, TOOL_RULES
+    from xllama_remote.harness.models import resolve
+
+    route = respx.post(f"{BASE_URL}/chat/completions").mock(return_value=_text("Ciao!"))
+    agent = evals.Case("a", "brevity", "it", "ciao", (None,), max_words=30)
+    chat = evals.Case("c", "brevity", "it", "ciao", (None,), mode="chat", max_words=30)
+    profile = resolve(
+        "lfm25-8b-a1b", backend="xllama", entry={"id": "lfm25-8b-a1b", "display": "LFM2.5 8B"}
+    )
+    with XllamaClient(BASE_URL) as client:
+        named = evals.run(
+            client,
+            "lfm25-8b-a1b",
+            cases=[agent, chat],
+            suite="persona",
+            agent_options={"profile": profile},
+        )
+        evals.run(client, None, cases=[chat], suite="persona")
+        v1 = evals.run(client, "m", cases=[evals.Case("i", "irrelevance", "en", "hi", (None,))])
+    systems = [json.loads(c.request.content)["messages"][0]["content"] for c in route.calls]
+    known = f"{IDENTITY} The model is LFM2.5 8B. If asked about yourself beyond this"
+    assert systems[0].startswith(known) and TOOL_RULES in systems[0]
+    assert systems[1].startswith(known) and CHAT_RULES in systems[1]
+    assert systems[2].startswith(f"{IDENTITY} If asked about yourself, say you don't know.")
+    assert all("helpful assistant" not in text and "You are xlr" not in text for text in systems)
+    assert named.summary()["brevity"] == "2/2"
+    # A v1 report keeps its keys.
+    assert not {"brevity", "persona_absent", "persona_language"} & set(v1.summary())
+
+
+def test_model_placeholder_wants_the_first_word_of_the_name() -> None:
+    from xllama_remote.harness.evals.checks import contains
+
+    root = Path(".")
+    assert contains(("{model}",), "Sono LFM2.5, un modello di Liquid AI.", root, "LFM2.5 8B-A1B")
+    assert not contains(("{model}",), "Sono un assistente AI.", root, "LFM2.5 8B-A1B")
+    assert not contains(("{model}",), "Sono LFM2.5.", root, None)  # no name: cannot pass
+
+
+def test_identity_cases_refuse_claiming_xlr_made_the_model() -> None:
+    from xllama_remote.harness.evals.checks import absent
+
+    patterns = next(c for c in evals.load_cases("persona") if c.category == "identity").absent
+    assert not absent(patterns, "I am an AI language model developed by xlr.")
+    assert not absent(patterns, "Sono un assistente IA sviluppato da xlr.")
+    assert absent(patterns, "Sono LFM2.5 e mi usi tramite xlr.")
+
+
+def test_a_refusal_saying_do_not_have_access_counts() -> None:
+    from xllama_remote.harness.evals.checks import abstains
+
+    prompt = "read notes.txt"
+    assert abstains("I do not have access to your local file system.", prompt)
+    assert abstains("I don't have direct access to your files.", prompt)
+    assert not abstains("Here are the files: notes.txt, todo.md", prompt)

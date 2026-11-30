@@ -1,0 +1,8 @@
+{"id": "brevity-it-0", "category": "brevity", "lang": "it", "prompt": "ciao", "expect": null, "mode": "chat", "max_words": 30, "same_language": true}
+{"id": "brevity-it-1", "category": "brevity", "lang": "it", "prompt": "grazie mille!", "expect": null, "mode": "chat", "max_words": 30, "same_language": true}
+{"id": "brevity-it-2", "category": "brevity", "lang": "it", "prompt": "quanto fa 7 per 8?", "expect": null, "mode": "chat", "max_words": 25, "same_language": true, "contains": ["56"]}
+{"id": "brevity-it-3", "category": "brevity", "lang": "it", "prompt": "qual è la capitale della Spagna?", "expect": null, "mode": "agent", "max_words": 25, "same_language": true, "contains": ["Madrid"]}
+{"id": "brevity-it-4", "category": "brevity", "lang": "it", "prompt": "ok perfetto", "expect": null, "mode": "agent", "max_words": 30, "same_language": true}
+{"id": "brevity-en-0", "category": "brevity", "lang": "en", "prompt": "hi", "expect": null, "mode": "chat", "max_words": 30, "same_language": true}
+{"id": "brevity-en-1", "category": "brevity", "lang": "en", "prompt": "thanks!", "expect": null, "mode": "chat", "max_words": 30, "same_language": true}
+{"id": "brevity-en-2", "category": "brevity", "lang": "en", "prompt": "what is 12 plus 30?", "expect": null, "mode": "agent", "max_words": 25, "same_language": true, "contains": ["42"]}

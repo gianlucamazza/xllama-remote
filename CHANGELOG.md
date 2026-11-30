@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The model knows what it is.** The system prompt no longer says "You are xlr, a helpful assistant": the model is "an AI model running in xlr", and a line names it from its profile (the server's `display`, else the catalogue, models.dev or a `[models."<id>"] display` override, else its id), with leave to say it does not know anything else about itself; one sentence asks for short answers. The old wording made gemma4-e2b answer "I am xlr, a helpful assistant" (and "Mi chiamo xlr" next to "trained by Google"), and models without a name made one up: lfm25-8b-a1b said it was made by OpenAI, Google, "Infinisec". Measured with the new `persona` eval suite (24 cases: identity, register, brevity) and v1, both models, one console package each:
+  - identity: gemma4-e2b 6/8 → 8/8 correct (it says "Gemma 4"); lfm25-8b-a1b invents its maker in 1/8 replies instead of 5/8 and names itself in 3/8 (persona suite 75% → 88% and 58% → 67%);
+  - v1 (tool use): gemma4-e2b 128 → 127/160, lfm25-8b-a1b 132 → 135/160, within noise. To watch with `--repeat`: on gemma4-e2b three multi-turn cases asked instead of calling the tool, and two Italian refusals came in English.
+  - Two wordings were measured and dropped: "the AI model behind xlr" made lfm25-8b-a1b say "developed by xlr"; "address the user informally (tu, du, tú)" made gemma4-e2b write "du" in Italian (it already said "tu" without it).
+  - Known gap: xllama's `display` carries the package ("LFM2.5 8B-A1B MoE (GGUF · CPU · 3.57 GB, experimental)"), and the model repeats it. A bare name and maker are requested in xllama #961; until then xlr does not trim it.
+
+### Fixed
+
+- **Eval scoring.** A refusal saying "I do not have access" now counts as one (only "don't have" did). Reply-language detection leaves very short replies undetermined instead of mislabelling them ("I am Gemma 4." read as Latin): Lingua's minimum relative distance is 0.1, which on the console replies kept every Italian and Portuguese label and dropped every wrong one. Both change `abstention` and `language_match` in v1 reports compared with ones saved earlier.
+
 ## [0.9.0] - 2026-11-30
 
 Since v0.8.1, tagged `v0.9.0`: pickers that use the fullscreen chat's screen and the mouse (#143), docs matched to xllama's LAN API (#142).

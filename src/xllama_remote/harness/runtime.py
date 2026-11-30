@@ -22,7 +22,7 @@ from xllama_remote.api.errors import XlrError
 from xllama_remote.api.sampling import Sampling
 from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.harness import model_choice
-from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.agent import Agent, model_name
 from xllama_remote.harness.agent_types import REPLIED, AgentEvent, AgentResult, TurnLimits
 from xllama_remote.harness.cancel import CancelToken
 from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
@@ -46,6 +46,9 @@ class ConversationState:
 
     model: str | None
     tools: str = "read"
+    # What the system prompt calls the model (its profile's display name);
+    # None until a profile is applied, then the id stands in.
+    model_name: str | None = None
     max_tokens: int = 512
     history: list[Message] = field(default_factory=list)
     language: str | None = None
@@ -125,6 +128,7 @@ class RuntimeBase(Generic[S]):
         st.max_tokens = reply_budget(REPLY_TOKENS, prof)
         st.reasoning = prof.reasoning
         st.sampling = prof.sampling
+        st.model_name = model_name(prof, prof.id)
 
     def model_choices(self) -> list[ModelChoice]:
         """The models a switch can pick from ([] when the backend lists none)."""
@@ -235,6 +239,8 @@ class SessionRuntime(RuntimeBase[S]):
                 return ModelSwitch(previous, previous, error=f"{exc} (model unchanged)")
         if prof is not None:
             self.apply_profile(prof)
+        else:
+            st.model_name = None  # the new model's id stands in, never the old name
         st.model = model
         st.full_noted = False
         if model != previous:
@@ -321,7 +327,9 @@ class SessionRuntime(RuntimeBase[S]):
                 )
                 agent.warm(history, language=st.language)
             else:
-                built, _ = chat_turn(history, "", language=st.language, cwd=st.cwd)
+                built, _ = chat_turn(
+                    history, "", language=st.language, cwd=st.cwd, model=st.model_name or st.model
+                )
                 messages, _ = fit_chat(
                     built, n_ctx=st.n_ctx, max_tokens=st.max_tokens, reasoning=st.reasoning
                 )
@@ -476,7 +484,9 @@ class SessionRuntime(RuntimeBase[S]):
         st = self.state
         self.check_current()
         self._await_warm(cancel)
-        built, added = chat_turn(st.history, line, language=st.language, cwd=st.cwd)
+        built, added = chat_turn(
+            st.history, line, language=st.language, cwd=st.cwd, model=st.model_name or st.model
+        )
         if system:
             built[0] = {"role": "system", "content": system}
         messages, budget = fit_chat(

@@ -28,7 +28,7 @@ from typing import Any
 from xllama_remote import __version__
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness import compaction, environment, sandbox
-from xllama_remote.harness.agent import DEFAULT_N_CTX, Agent
+from xllama_remote.harness.agent import DEFAULT_N_CTX, Agent, model_name
 from xllama_remote.harness.agent_types import SUCCEEDED
 from xllama_remote.harness.context import estimate_tokens, reply_reserve
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT
@@ -113,7 +113,14 @@ class _LanguageJudge:
         except ImportError:
             self._detector: Any = None
             return
-        self._detector = LanguageDetectorBuilder.from_all_languages().build()
+        # Below this distance between the two likeliest languages the reply is
+        # undetermined (None), not a mismatch. Measured on console replies
+        # (2026-11-30): at 0 "I am Gemma 4." read as Latin and "12 plus 30
+        # equals 42." as Catalan; at 0.1 every wrong label of the sample became
+        # None, while Italian and Portuguese sentences kept their language.
+        self._detector = (
+            LanguageDetectorBuilder.from_all_languages().with_minimum_relative_distance(0.1).build()
+        )
 
     def __call__(self, text: str) -> str | None:
         if self._detector is None or len(text.strip()) < 8:
@@ -221,6 +228,10 @@ def _check_protocol(agent: Agent, variant: dict[str, Any]) -> None:
             f"this model's profile has tool_choice_required = false, so the {wanted!r} "
             'protocol cannot run (see [models."<id>"] tool_choice_required)'
         )
+
+
+def _model_name(s: _Setup) -> str | None:
+    return model_name(s.profile, s.model)
 
 
 def _run_agent(s: _Setup) -> _Run:
@@ -487,6 +498,7 @@ def _run_chat(s: _Setup) -> _Run:
         placement=s.variant["environment"],
         style=s.variant.get("style"),
         mirror=s.variant.get("mirror"),
+        model=_model_name(s),
     )
     prof = s.profile
     messages, budget = fit_chat(
@@ -548,7 +560,9 @@ def _one(
         done = _Run()
     seconds = time.monotonic() - start
     reply_lang = judge(done.reply) if done.reply and done.got is None else None
-    outcome = Outcome(case, root, done.got, done.got_args, done.reply, reply_lang)
+    outcome = Outcome(
+        case, root, done.got, done.got_args, done.reply, reply_lang, model=_model_name(setup)
+    )
     offered = {t.name for t in tools}
     wanted = [name for name in case.expect if name]
     return _case_result(
