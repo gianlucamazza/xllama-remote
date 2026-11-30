@@ -44,13 +44,11 @@ from __future__ import annotations
 
 import math
 import os
-import stat
 import tomllib
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import Any, Literal
 from urllib.parse import urlparse
 
@@ -58,6 +56,7 @@ import tomli_w
 from filelock import FileLock, Timeout
 from platformdirs import user_config_dir
 
+from xllama_remote.api.atomic import replace_file
 from xllama_remote.api.errors import ConfigError
 
 APP_NAME = "xlr"
@@ -127,42 +126,24 @@ def load_file(path: Path | None = None) -> dict[str, Any]:
 
 
 @contextmanager
-def _edit_file(path: Path | None, *, replace: bool = False) -> Iterator[dict[str, Any]]:
+def _edit_file(path: Path | None) -> Iterator[dict[str, Any]]:
     """Serialize read/modify/write and publish a complete TOML file to lock-free readers.
 
     The new file keeps the old one's permission bits; a file created here is
     private to the user (0600), like the temporary file it starts as."""
     target = (path if path is not None else config_file_path()).resolve()
-    temp: Path | None = None
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(
             target.with_suffix(target.suffix + ".lock"), timeout=2, preserve_lock_file=True
         ):
-            data = {} if replace else load_file(target)
+            data = load_file(target)
             yield data
-            with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
-                temp = Path(stream.name)
-                tomli_w.dump(data, stream)
-                stream.flush()
-                os.fsync(stream.fileno())
-            if target.exists():
-                os.chmod(temp, stat.S_IMODE(target.stat().st_mode))
-            os.replace(temp, target)
+            replace_file(target, tomli_w.dumps(data).encode("utf-8"))
     except Timeout as exc:
         raise ConfigError("Configuration is busy. Try again.") from exc
     except OSError as exc:
         raise ConfigError(f"Cannot write configuration {target}: {exc}") from exc
-    finally:
-        if temp is not None:
-            temp.unlink(missing_ok=True)
-
-
-def save_file(data: Mapping[str, Any], path: Path | None = None) -> Path:
-    path = path if path is not None else config_file_path()
-    with _edit_file(path, replace=True) as target:
-        target.update(data)
-    return path
 
 
 def _profiles(data: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -257,16 +238,6 @@ def resolve(
     if isinstance(file_url, str) and file_url.strip():
         return done(file_url, "file")
     raise ConfigError(MISSING_BASE_URL)
-
-
-def resolve_base_url(
-    cli_base_url: str | None = None,
-    *,
-    environ: Mapping[str, str] | None = None,
-    config_path: Path | None = None,
-) -> ResolvedConfig:
-    """Back-compatible wrapper: resolve without an explicit profile."""
-    return resolve(cli_base_url, None, environ=environ, config_path=config_path)
 
 
 def write_base_url(url: str, *, config_path: Path | None = None) -> Path:

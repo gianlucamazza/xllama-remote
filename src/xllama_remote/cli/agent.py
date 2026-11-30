@@ -20,7 +20,8 @@ from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.cli.state import fail
 from xllama_remote.harness import mcp as mcp_mod
 from xllama_remote.harness import sandbox
-from xllama_remote.harness.agent import DEFAULT_MAX_STEPS, Agent, AgentEvent
+from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.agent_types import DEFAULT_MAX_STEPS, AgentEvent
 from xllama_remote.harness.hooks import HookSpec
 from xllama_remote.harness.language import NAMES
 from xllama_remote.harness.models import ModelProfile

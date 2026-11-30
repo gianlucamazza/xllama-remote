@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Code organization (no change in behaviour):** `cli/run.py` split into `cli/run.py`, `cli/repl_launch.py` and `cli/sessions.py`; a turn's result types moved to `harness/agent_types.py`; the daemon's turn log to `daemon/turnlog.py`; one atomic file write (`api/atomic.py`) for the config, the draft history (no more shared `.tmp` name between two chats) and the models.dev cache (no longer written in place); unused code removed (`XllamaClient.chat`/`iter_chat`, `ChatResult`, the SSE helpers only tests used, `config.save_file`/`resolve_base_url`, `EXIT_OK`, `PROTOCOLS`).
 - **Model lists keep the status in a column.** The `/model` picker, the `--plain-repl` list and `xlr model ls` show the id, then the status (`chat`, `default`, `loaded`, `not downloaded`, or a non-chat role), then the backend's name. The marks used to follow the name, so a long name pushed `[this chat]` and `[default]` off the right edge of the picker.
 
 ## [0.6.0] - 2026-11-30

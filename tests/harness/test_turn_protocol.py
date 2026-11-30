@@ -14,7 +14,8 @@ import respx
 from tests.conftest import BASE_URL
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness import models
-from xllama_remote.harness.agent import Agent, AgentEvent, Protocol
+from xllama_remote.harness.agent import Agent, Protocol
+from xllama_remote.harness.agent_types import AgentEvent
 from xllama_remote.harness.context import plain_messages
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.tools import Tool, ToolError, get_tools
@@ -339,7 +340,7 @@ def test_without_controls_keeps_text_and_other_calls() -> None:
 
 
 def test_stop_groups_cover_the_new_endings() -> None:
-    from xllama_remote.harness.agent import REPLIED, STOPS, SUCCEEDED
+    from xllama_remote.harness.agent_types import REPLIED, STOPS, SUCCEEDED
 
     assert {"asked", "invalid_reply"} <= set(REPLIED) <= set(STOPS)
     assert set(SUCCEEDED) == {"done", "asked"}

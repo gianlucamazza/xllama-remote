@@ -28,7 +28,8 @@ from typing import Any
 from xllama_remote import __version__
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness import compaction, environment, sandbox
-from xllama_remote.harness.agent import DEFAULT_N_CTX, SUCCEEDED, Agent
+from xllama_remote.harness.agent import DEFAULT_N_CTX, Agent
+from xllama_remote.harness.agent_types import SUCCEEDED
 from xllama_remote.harness.context import estimate_tokens, reply_reserve
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT
 from xllama_remote.harness.evals.cases import PYTHON, SUITE, Case, fixture_folder, load_cases

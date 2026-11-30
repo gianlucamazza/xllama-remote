@@ -14,7 +14,8 @@ import pytest
 pytest.importorskip("starlette", reason="the [daemon] extra")
 
 from xllama_remote.daemon import service as service_mod  # noqa: E402
-from xllama_remote.daemon.service import OpenSession, Service, TurnLog  # noqa: E402
+from xllama_remote.daemon.service import OpenSession, Service  # noqa: E402
+from xllama_remote.daemon.turnlog import TurnLog  # noqa: E402
 from xllama_remote.harness.sessions import SessionStore  # noqa: E402
 
 

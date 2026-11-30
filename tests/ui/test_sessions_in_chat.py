@@ -20,7 +20,7 @@ from typer.testing import CliRunner
 
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.cli import app
-from xllama_remote.cli import run as run_mod
+from xllama_remote.cli import repl_launch as run_mod
 from xllama_remote.harness.sessions import SessionInfo, SessionStore
 from xllama_remote.ui.picker import run_picker
 from xllama_remote.ui.repl import Relaunch, Repl, ReplState

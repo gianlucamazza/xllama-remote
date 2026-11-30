@@ -19,7 +19,7 @@ from tests.ui.test_fullscreen_repl import Screen
 
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.wire import ModelInfo
-from xllama_remote.harness.agent import AgentEvent
+from xllama_remote.harness.agent_types import AgentEvent
 from xllama_remote.ui.fullscreen import FullscreenChat
 from xllama_remote.ui.repl import Repl, ReplState
 from xllama_remote.ui.transcript import Transcript

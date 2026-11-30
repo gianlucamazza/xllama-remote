@@ -22,7 +22,8 @@ from xllama_remote.api.errors import XlrError
 from xllama_remote.api.sampling import Sampling
 from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.harness import model_choice
-from xllama_remote.harness.agent import REPLIED, Agent, AgentEvent, AgentResult, TurnLimits
+from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.agent_types import REPLIED, AgentEvent, AgentResult, TurnLimits
 from xllama_remote.harness.cancel import CancelToken
 from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
 from xllama_remote.harness.context import FitState, estimate_tokens, fit, reply_reserve

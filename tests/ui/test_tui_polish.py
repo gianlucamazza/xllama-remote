@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from xllama_remote.harness.agent import AgentEvent
+from xllama_remote.harness.agent_types import AgentEvent
 from xllama_remote.ui import render
 from xllama_remote.ui.commands import starts_command
 from xllama_remote.ui.repl import Repl, ReplState
@@ -57,7 +57,7 @@ def test_status_line_before_and_after_a_turn() -> None:
     assert repl.status_line().endswith("not saved")
     usage = {"prompt_tokens": 1676, "completion_tokens": 166, "cached_tokens": 778}
     repl.last_usage = ("lfm25-8b-a1b", usage)
-    repl._note_context(usage)  # what a completed turn does
+    repl.runtime.note_context(usage)  # what a completed turn does
     line = repl.status_line()
     assert "ctx 1842/8192" in line and "cache 46%" in line
 
@@ -150,7 +150,7 @@ def test_context_is_the_last_request_not_the_sum_of_steps() -> None:
     result = SimpleNamespace(
         stopped="done", usage=step_sum, last_usage=last, model="m", messages=[], new_messages=[]
     )
-    repl._note_context(result.last_usage)
+    repl.runtime.note_context(result.last_usage)
     assert repl.context_tokens() == (2220, True)
     repl.context_reported = None  # e.g. after /compact or a turn that stopped early
     assert repl.context_tokens()[1] is False

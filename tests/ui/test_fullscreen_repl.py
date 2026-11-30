@@ -14,7 +14,8 @@ from tests.conftest import BASE_URL
 
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.wire import ModelInfo
-from xllama_remote.harness.agent import Agent, AgentEvent
+from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.agent_types import AgentEvent
 from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import Permissions

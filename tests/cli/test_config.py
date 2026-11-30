@@ -12,7 +12,7 @@ from xllama_remote.api.config import (
     ENV_BASE_URL,
     MISSING_BASE_URL,
     normalize_base_url,
-    resolve_base_url,
+    resolve,
     write_base_url,
 )
 from xllama_remote.api.errors import ConfigError
@@ -26,7 +26,7 @@ FLAG_URL = "http://from-flag.invalid:11434/v1"
 def test_flag_beats_env_and_file(isolated_config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     isolated_config.write_text(f'base_url = "{FILE_URL}"\n', encoding="utf-8")
     monkeypatch.setenv(ENV_BASE_URL, ENV_URL)
-    resolved = resolve_base_url(FLAG_URL, config_path=isolated_config)
+    resolved = resolve(FLAG_URL, None, config_path=isolated_config)
     assert resolved.base_url == FLAG_URL
     assert resolved.source == "flag"
 
@@ -34,7 +34,7 @@ def test_flag_beats_env_and_file(isolated_config: Path, monkeypatch: pytest.Monk
 def test_env_beats_file(isolated_config: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     isolated_config.write_text(f'base_url = "{FILE_URL}"\n', encoding="utf-8")
     monkeypatch.setenv(ENV_BASE_URL, ENV_URL)
-    resolved = resolve_base_url(config_path=isolated_config)
+    resolved = resolve(config_path=isolated_config)
     assert resolved.base_url == ENV_URL
     assert resolved.source == "env"
 
@@ -44,14 +44,14 @@ def test_file_is_used_when_flag_and_env_are_absent(
 ) -> None:
     isolated_config.write_text(f'base_url = "{FILE_URL}"\n', encoding="utf-8")
     monkeypatch.delenv(ENV_BASE_URL, raising=False)
-    resolved = resolve_base_url(config_path=isolated_config)
+    resolved = resolve(config_path=isolated_config)
     assert resolved.base_url == FILE_URL
     assert resolved.source == "file"
 
 
 def test_missing_base_url_raises_without_default_host(isolated_config: Path) -> None:
     with pytest.raises(ConfigError, match="No LAN API base URL") as exc:
-        resolve_base_url(config_path=isolated_config)
+        resolve(config_path=isolated_config)
     assert "<console-ip>" in str(exc.value)
     assert MISSING_BASE_URL in str(exc.value)
 
@@ -98,7 +98,7 @@ def test_cli_flag_beats_env(runner: CliRunner, monkeypatch: pytest.MonkeyPatch) 
 
 def test_write_base_url_roundtrip(isolated_config: Path) -> None:
     path = write_base_url("http://xbox.invalid:11434/v1", config_path=isolated_config)
-    resolved = resolve_base_url(config_path=path)
+    resolved = resolve(config_path=path)
     assert resolved.base_url == "http://xbox.invalid:11434/v1"
     assert resolved.source == "file"
 

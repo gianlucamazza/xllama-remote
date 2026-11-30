@@ -19,7 +19,7 @@ from rich.text import Text
 from xllama_remote.api.client import RequestProgress
 from xllama_remote.api.errors import StreamTruncatedError
 from xllama_remote.api.wire import StreamEvent
-from xllama_remote.harness.agent import AgentEvent
+from xllama_remote.harness.agent_types import AgentEvent
 from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.ui import output
 

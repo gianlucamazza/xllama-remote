@@ -7,7 +7,7 @@ import json
 from collections.abc import Iterable, Iterator
 from typing import Any
 
-from xllama_remote.api.errors import ApiError, StreamTruncatedError, map_error_payload
+from xllama_remote.api.errors import ApiError, map_error_payload
 
 DONE = "[DONE]"
 
@@ -36,14 +36,6 @@ class SseReader:
                 yield data
 
 
-def iter_sse_data(lines: Iterable[str]) -> Iterator[str]:
-    """Yield ``data:`` payloads until ``data: [DONE]``; raise if it never comes."""
-    reader = SseReader(lines)
-    yield from reader
-    if not reader.done:
-        raise StreamTruncatedError()
-
-
 def iter_ndjson(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
     """Yield NDJSON records (``/api/pull``); an ``{"error": ...}`` record raises."""
     for raw in lines:
@@ -54,29 +46,6 @@ def iter_ndjson(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
         if "error" in record:
             raise map_error_payload(record["error"])
         yield record
-
-
-def _first_choice(payload: dict[str, Any]) -> dict[str, Any]:
-    if "error" in payload:
-        raise map_error_payload(payload["error"])
-    choices = payload.get("choices") or []
-    if not choices or not isinstance(choices[0], dict):
-        return {}
-    return choices[0]
-
-
-def delta_content(payload: dict[str, Any]) -> str:
-    """Return ``choices[0].delta.content`` from a ``chat.completion.chunk`` object."""
-    delta = _first_choice(payload).get("delta") or {}
-    content = delta.get("content") if isinstance(delta, dict) else None
-    return content if isinstance(content, str) else ""
-
-
-def message_content(payload: dict[str, Any]) -> str:
-    """Return ``choices[0].message.content`` from a non-stream ``chat.completion``."""
-    message = _first_choice(payload).get("message") or {}
-    content = message.get("content") if isinstance(message, dict) else None
-    return content if isinstance(content, str) else ""
 
 
 def parse_json_object(raw: str) -> dict[str, Any]:

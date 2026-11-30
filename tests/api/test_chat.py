@@ -5,14 +5,13 @@ from __future__ import annotations
 import json
 
 import httpx
-import pytest
 import respx
 from typer.testing import CliRunner
 
 from tests.conftest import BASE_URL, cli_output
 from xllama_remote.api.client import XllamaClient
-from xllama_remote.api.errors import STREAM_CLOSED_WITHOUT_DONE, StreamTruncatedError
-from xllama_remote.api.sse import delta_content, iter_sse_data, message_content
+from xllama_remote.api.errors import STREAM_CLOSED_WITHOUT_DONE
+from xllama_remote.api.sampling import Sampling
 from xllama_remote.cli import app
 
 CHAT_URL = f"{BASE_URL}/chat/completions"
@@ -74,17 +73,6 @@ def sse_body(*contents: str, done: bool = True) -> str:
     return "".join(frames)
 
 
-def test_sse_parser_stops_at_done_and_reads_delta_content() -> None:
-    body = sse_body("Hel", "lo")
-    payloads = [json.loads(item) for item in iter_sse_data(body.splitlines())]
-    assert [delta_content(item) for item in payloads] == ["Hel", "lo", ""]
-    assert payloads[0]["object"] == "chat.completion.chunk"
-
-
-def test_message_content_from_completion() -> None:
-    assert message_content(COMPLETION) == "Hello from the console."
-
-
 @respx.mock
 def test_chat_non_stream(runner: CliRunner, configured_env: str) -> None:
     def _check(request: httpx.Request) -> httpx.Response:
@@ -117,13 +105,13 @@ def test_chat_non_stream_sends_options(configured_env: str) -> None:
         return httpx.Response(200, json=COMPLETION)
 
     respx.post(CHAT_URL).mock(side_effect=_check)
+    messages = [
+        {"role": "system", "content": "Be brief."},
+        {"role": "user", "content": "Ping"},
+    ]
     with XllamaClient(BASE_URL) as client:
-        result = client.chat(
-            "Ping",
-            model="lfm25-350m",
-            max_tokens=64,
-            temperature=0,
-            system="Be brief.",
+        result = client.complete(
+            messages, model="lfm25-350m", max_tokens=64, sampling=Sampling(temperature=0)
         )
     assert result.content == "Hello from the console."
     assert result.finish_reason == "stop"
@@ -159,14 +147,8 @@ def test_chat_stream_json_body_uses_content_type(
         )
     )
     with XllamaClient(BASE_URL) as client:
-        pieces = list(client.iter_chat("Ping"))
-    assert [piece.content for piece in pieces] == ["Hello from the console."]
-
-
-def test_sse_parser_errors_when_stream_omits_done() -> None:
-    body = sse_body("Hel", "lo", done=False)
-    with pytest.raises(StreamTruncatedError, match="data: \\[DONE\\]"):
-        list(iter_sse_data(body.splitlines()))
+        pieces = list(client.stream([{"role": "user", "content": "Ping"}]))
+    assert "".join(piece.text for piece in pieces) == "Hello from the console."
 
 
 @respx.mock

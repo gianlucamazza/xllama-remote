@@ -168,7 +168,7 @@ def test_language_styles_mirror_and_system_locale() -> None:
 def test_reasoning_model_gets_its_budget_and_an_empty_cutoff_is_truncated(
     tmp_path: Path,
 ) -> None:
-    from xllama_remote.harness.agent import AgentEvent
+    from xllama_remote.harness.agent_types import AgentEvent
     from xllama_remote.harness.context import estimate_tokens
 
     msg = {"role": "assistant", "content": None, "reasoning_content": "Let me recall the hymn"}

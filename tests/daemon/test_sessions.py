@@ -366,7 +366,7 @@ def test_a_post_right_after_done_is_never_refused(tmp_path: Path) -> None:
 def test_event_readers_wait_on_the_loop_not_on_threads() -> None:
     import asyncio
 
-    from xllama_remote.daemon.service import TurnLog
+    from xllama_remote.daemon.turnlog import TurnLog
 
     turn = TurnLog("e", 1)
 

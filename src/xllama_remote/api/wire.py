@@ -75,15 +75,6 @@ class StreamEvent:
     from_json: bool = False
 
 
-@dataclass(frozen=True)
-class ChatResult:
-    """Assistant text from a single-prompt chat (kept for the simple API)."""
-
-    content: str
-    model: str | None = None
-    finish_reason: str | None = None
-
-
 def _as_int(value: object) -> int | None:
     if isinstance(value, bool):
         return None

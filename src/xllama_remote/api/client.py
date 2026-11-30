@@ -47,7 +47,6 @@ from xllama_remote.api.sse import (
     parse_json_object,
 )
 from xllama_remote.api.wire import (
-    ChatResult,
     Completion,
     Message,
     ModelInfo,
@@ -551,58 +550,6 @@ class XllamaClient:
         if not reader.done:
             raise StreamTruncatedError("".join(partial))
         yield StreamEvent(finish_reason=finish, model=model, usage=usage, tool_calls=calls.calls())
-
-    # Simple single-prompt wrappers (scaffold API).
-
-    @staticmethod
-    def _prompt_messages(prompt: str, system: str | None) -> list[Message]:
-        messages: list[Message] = []
-        if system:
-            messages.append({"role": "system", "content": system})
-        messages.append({"role": "user", "content": prompt})
-        return messages
-
-    def chat(
-        self,
-        prompt: str,
-        *,
-        model: str | None = None,
-        max_tokens: int = 512,
-        temperature: float | None = None,
-        system: str | None = None,
-        stream: bool = False,
-    ) -> ChatResult:
-        messages = self._prompt_messages(prompt, system)
-        opts: dict[str, Any] = {
-            "model": model,
-            "max_tokens": max_tokens,
-            "sampling": Sampling(temperature=temperature),
-        }
-        if not stream:
-            done = self.complete(messages, **opts)
-            return ChatResult(done.content or "", done.model, done.finish_reason)
-        pieces: list[str] = []
-        last = StreamEvent()
-        for event in self.stream(messages, **opts):
-            pieces.append(event.text)
-            last = event
-        return ChatResult("".join(pieces), last.model, last.finish_reason)
-
-    def iter_chat(
-        self,
-        prompt: str,
-        *,
-        model: str | None = None,
-        max_tokens: int = 512,
-        temperature: float | None = None,
-        system: str | None = None,
-    ) -> Iterator[ChatResult]:
-        messages = self._prompt_messages(prompt, system)
-        for event in self.stream(
-            messages, model=model, max_tokens=max_tokens, sampling=Sampling(temperature=temperature)
-        ):
-            if event.text or event.finish_reason:
-                yield ChatResult(event.text, event.model, event.finish_reason)
 
     # -- other endpoints -----------------------------------------------------------
 

@@ -25,7 +25,8 @@ from xllama_remote.api.client import RequestProgress, XllamaClient
 from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.harness import model_choice
-from xllama_remote.harness.agent import Agent, AgentEvent
+from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.agent_types import AgentEvent
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.context import breakdown
 from xllama_remote.harness.language import NAMES, normalize
@@ -589,9 +590,6 @@ class Repl:
     def context_tokens(self) -> tuple[int, bool]:
         """Tokens the conversation takes, and whether the backend reported them."""
         return self.runtime.context_tokens()
-
-    def _note_context(self, usage: dict[str, int] | None) -> None:
-        self.runtime.note_context(usage)
 
     def cache_share(self) -> int | None:
         """Percent of the last request's prompt the backend reused, if reported."""
