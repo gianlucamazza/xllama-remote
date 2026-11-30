@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.6.0 (released 2026-11-30)
+
+Context management, adopted only where measured on the console (#129): a stable context cut once a history overflows (gemma4-e2b: 69% of the prompt from the cache instead of 42%, 7.8 s per request instead of 20.3 s), `/status` history size by part, and the `recall` eval suite, which ruled out automatic summaries (1/8 against 0/8, at 20 times the time).
+
 ## v0.5.0 (released 2026-11-30)
 
 The fullscreen chat, completed in six measured steps:
