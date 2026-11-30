@@ -30,6 +30,7 @@ class Screen:
 
         self.roles: list[str] = []
         self.recorded: list[str] = []
+        self.outputs: list[tuple[str, str]] = []
 
     def write(self, text: str, *, role: WriteRole = "system") -> None:
         self.transcript += text
@@ -39,6 +40,9 @@ class Screen:
         self.transcript += text
         self.roles.append(role)
         self.recorded.append(text)
+
+    def keep_output(self, call: str, text: str) -> None:
+        self.outputs.append((call, text))
 
     def write_user(self, text: str) -> None:
         self.transcript += text + "\n"

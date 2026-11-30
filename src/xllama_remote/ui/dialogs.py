@@ -65,6 +65,15 @@ class ReviewPane(UIControl):
     def mouse_handler(self, mouse_event: MouseEvent) -> None:
         self._body.mouse_handler(mouse_event)
 
+    def scroll(self, rows: int) -> None:
+        self._body.scroll(rows)
+
+    def to_top(self) -> None:
+        self._body.top = 0
+
+    def to_end(self) -> None:
+        self._body.top = None
+
     def bind_paging(self, keys: KeyBindings) -> None:
         @keys.add("pageup")
         def previous(_event: KeyPressEvent) -> None:
@@ -135,3 +144,67 @@ def confirmation_layout(
         modal=True,
     )
     return Layout(panel, focused_element=actions)
+
+
+def output_viewer_layout(outputs: Sequence[tuple[str, str]], close: Callable[[], None]) -> Layout:
+    """Ctrl+O: a tool's whole output, which the transcript cuts to a few lines.
+
+    Starts on the newest; ←/→ step through the others. ``outputs`` holds
+    (call line, output) pairs."""
+    index = len(outputs) - 1
+    pane = ReviewPane(lambda: outputs[index][1] or "(no output)")
+    keys = KeyBindings()
+    pane.bind_paging(keys)
+
+    def heading() -> str:
+        call = " ".join(outputs[index][0].split())
+        return f"Tool output   {index + 1}/{len(outputs)}   {call}"
+
+    def hints() -> list[str]:
+        moves = ["←→ other outputs"] if len(outputs) > 1 else []
+        return [*moves, "↑↓ PgUp/PgDn scroll", "Home/End", "Esc close"]
+
+    @keys.add("left", eager=True)
+    def older(_event: KeyPressEvent) -> None:
+        nonlocal index
+        index = max(0, index - 1)
+
+    @keys.add("right", eager=True)
+    def newer(_event: KeyPressEvent) -> None:
+        nonlocal index
+        index = min(len(outputs) - 1, index + 1)
+
+    @keys.add("up", eager=True)
+    def line_up(_event: KeyPressEvent) -> None:
+        pane.scroll(-1)
+
+    @keys.add("down", eager=True)
+    def line_down(_event: KeyPressEvent) -> None:
+        pane.scroll(1)
+
+    @keys.add("home", eager=True)
+    def top(_event: KeyPressEvent) -> None:
+        pane.to_top()
+
+    @keys.add("end", eager=True)
+    def bottom(_event: KeyPressEvent) -> None:
+        pane.to_end()
+
+    @keys.add("escape", eager=True)
+    @keys.add("q", eager=True)
+    @keys.add("c-o", eager=True)
+    @keys.add("c-c", eager=True)
+    def done(_event: KeyPressEvent) -> None:
+        close()
+
+    body = Window(pane, wrap_lines=False)
+    layout = HSplit(
+        [
+            Window(FormattedTextControl(heading), height=1, style="bold reverse", wrap_lines=False),
+            body,
+            action_bar(hints),
+        ],
+        key_bindings=keys,
+        modal=True,
+    )
+    return Layout(layout, focused_element=body)

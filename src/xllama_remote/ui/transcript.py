@@ -12,8 +12,11 @@ from prompt_toolkit.formatted_text import StyleAndTextTuples
 from prompt_toolkit.layout.controls import UIContent, UIControl
 from prompt_toolkit.mouse_events import MouseEvent, MouseEventType
 from prompt_toolkit.utils import get_cwidth
+from rich.color import Color, ColorType
 from rich.console import Console, ConsoleOptions, RenderResult
 from rich.markdown import CodeBlock, Markdown
+from rich.style import Style
+from rich.syntax import Syntax
 from rich.text import Text
 
 from xllama_remote.ui.output import literal
@@ -49,15 +52,42 @@ def _wrap(line: str, width: int) -> Iterator[str]:
     yield line[start:]
 
 
+# Code is the one place colour crosses from Rich: marked by this meta key, and
+# in the terminal's own ANSI palette (ansi_dark), so it suits light and dark
+# themes alike. NO_COLOR runs the chat at one bit of colour: none shows.
+_CODE = Style(meta={"xlr_code": True})
+
+
+def _fg(color: Color | None) -> str:
+    """A Rich colour as a prompt_toolkit foreground ('' for the default)."""
+    if color is None or color.is_default:
+        return ""
+    if color.type == ColorType.STANDARD and color.number is not None:
+        name = color.name.replace("bright_", "bright").replace("_", "")
+        return f"fg:ansi{name}"
+    red, green, blue = color.get_truecolor()
+    return f"fg:#{red:02x}{green:02x}{blue:02x}"
+
+
 class _CodeBlock(CodeBlock):
-    """Give code a visible gutter in both color and monochrome terminals."""
+    """Give code a visible gutter in both color and monochrome terminals, and
+    highlight it by its fence's language."""
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         gutter = "│ " if options.max_width > 2 else ""
         width = max(1, options.max_width - len(gutter))
-        for line in self.text.plain.removesuffix("\n").split("\n"):
-            for row in _wrap(line, width):
-                yield Text(gutter + row, no_wrap=True)
+        code = self.text.plain.removesuffix("\n")
+        highlighted = Syntax(code, self.lexer_name or "text", theme="ansi_dark").highlight(code)
+        if highlighted.plain.endswith("\n"):
+            highlighted.right_crop(1)
+        highlighted.stylize(_CODE)
+        for line in highlighted.split("\n", allow_blank=True):
+            cuts, offset = [], 0
+            for piece in _wrap(line.plain, width):
+                offset += len(piece)
+                cuts.append(offset)
+            for row in line.divide(cuts[:-1]) if cuts else [line]:
+                yield Text(gutter, no_wrap=True) + row
 
 
 class _Markdown(Markdown):
@@ -99,6 +129,8 @@ class _Markdown(Markdown):
                     for attr in ("bold", "italic", "underline", "strike")
                     if attrs is not None and getattr(attrs, attr)
                 )
+                if attrs is not None and attrs.meta.get("xlr_code"):
+                    style = f"{style} {_fg(attrs.color)}".strip()
                 fragments.append((style, literal(segment.text)))
             rows.append(fragments)
         return rows if any(text.strip() for row in rows for _, text, *_ in row) else []

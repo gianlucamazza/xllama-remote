@@ -84,7 +84,7 @@ def test_record_reaches_the_transcript_during_a_command() -> None:
     assert "Model details" in _text(chat._result.page)
     shown = _text(chat._transcript)
     assert "model: new" in shown and "Warning" in shown and "Model details" not in shown
-    assert chat._app.timeoutlen <= 0.2
+    assert chat._app.timeoutlen <= 0.2 and chat._app.ttimeoutlen <= 0.1
 
 
 def test_a_bug_in_a_key_handler_is_shown_and_the_chat_stays(

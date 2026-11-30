@@ -37,7 +37,7 @@ from xllama_remote.harness.runtime import (
     SessionLike,
     SessionRuntime,
 )
-from xllama_remote.harness.sessions import Session, display_exchanges
+from xllama_remote.harness.sessions import Session, display_exchanges, display_timeline
 from xllama_remote.harness.tools.registry import PROFILES, known_profile
 from xllama_remote.ui import output, render
 from xllama_remote.ui.commands import ALIASES, COMMANDS, help_text, starts_command, suggest_command
@@ -134,6 +134,8 @@ class Repl:
         # where it stays, not in the command panel that the next Enter closes.
         self._recording = False
         self.on_state: Callable[[], None] | None = None  # e.g. redraw the header
+        # Call lines waiting for their outputs, in order (Ctrl+O names each output).
+        self._calls: deque[str] = deque(maxlen=64)
 
     # The conversation lives in the runtime; these read and set it there.
     @property
@@ -259,12 +261,7 @@ class Repl:
             )
         if self.resumed:
             if self.screen is not None:
-                for question, answer in display_exchanges(self.state.history):
-                    self.screen.write_user(question)
-                    if answer:
-                        self.screen.write_answer(answer, complete=True)
-                    else:
-                        self.note("[no saved reply]")
+                self._replay(self.screen)
             self.note(f"resumed “{self.resumed.title}” ({self.resumed.id}) · /history")
         for note in self.startup_notes:
             self.note(note)
@@ -272,6 +269,22 @@ class Repl:
             # Plain chat cannot see files; say so, or a small model claims it can.
             self.note("File access is off · enable with /tools read")
         self.runtime.warm()  # while the first message is typed
+
+    def _replay(self, screen: ReplScreen) -> None:
+        """A resumed session's questions, answers and tool activity, drawn
+        as they were during the turns (tool outputs again behind Ctrl+O)."""
+        for kind, text, data in display_timeline(self.state.history):
+            if kind == "user":
+                screen.write_user(text)
+            elif kind == "assistant":
+                screen.write_answer(text, complete=True)
+            elif kind == "no_reply":
+                self.note("[no saved reply]")
+            elif kind == "tool_call":
+                self.agent_event(AgentEvent("tool_call", text, data))
+            elif kind == "tool_result":
+                self.agent_event(AgentEvent("tool_result", text, data))
+        self._calls.clear()
 
     def run(self) -> None:
         self.startup()
@@ -553,6 +566,7 @@ class Repl:
             )
 
     def _turn(self, line: str) -> None:
+        self._calls.clear()  # a call left without an output belongs to no later one
         self.runtime.check_current()
         start = time.monotonic()
         if self.screen is not None:
@@ -621,6 +635,11 @@ class Repl:
         elif self.screen is not None:
             if (formatted := render.format_event(event, self.state.cwd)) is not None:
                 text = output.literal(formatted[1]) + "\n"
+                if event.kind == "tool_call":
+                    self._calls.append(formatted[1])
+                elif event.kind == "tool_result":
+                    call = self._calls.popleft() if self._calls else ""
+                    self.screen.keep_output(call, event.message)
                 if event.kind in {"tool_call", "tool_result"}:
                     self.screen.write(text, role="tool")
                 elif event.kind == "denied":

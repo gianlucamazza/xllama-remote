@@ -8,6 +8,7 @@ import logging
 import signal
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass
@@ -43,7 +44,7 @@ from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import ApprovalRequest
 from xllama_remote.ui.command_panel import CommandResultPanel
 from xllama_remote.ui.commands import starts_command
-from xllama_remote.ui.dialogs import confirmation_layout
+from xllama_remote.ui.dialogs import confirmation_layout, output_viewer_layout
 from xllama_remote.ui.model_picker import ModelDetails, model_picker_layout
 from xllama_remote.ui.output import literal, use_color
 from xllama_remote.ui.prompt import SlashCompleter, bind_editor_keys
@@ -51,6 +52,7 @@ from xllama_remote.ui.tool_picker import tools_layout, trust_layout
 from xllama_remote.ui.transcript import Transcript, WriteRole
 
 T = TypeVar("T")
+OUTPUTS_KEPT = 50
 log = logging.getLogger(__name__)
 
 
@@ -132,6 +134,8 @@ class FullscreenChat:
         # One modal at a time: a second approval waits for the first to close.
         self._modal_lock = threading.Lock()
         self.error_hint = ""  # " · details in <log file>", set by the session
+        # Whole tool outputs (call line, text) for Ctrl+O; the transcript shows a few lines.
+        self._outputs: deque[tuple[str, str]] = deque(maxlen=OUTPUTS_KEPT)
         self._submit: Callable[[str], None]
         self._interrupt: Callable[[], None]
 
@@ -235,6 +239,9 @@ class FullscreenChat:
         # Alt+Y is Esc then y. Esc alone (deny, close) waits this long for a
         # second key, not prompt_toolkit's default second.
         self._app.timeoutlen = 0.15
+        # A lone Esc byte is held this long to tell it from an escape sequence
+        # (arrow keys), which a terminal sends in one write: 0.5 s by default.
+        self._app.ttimeoutlen = 0.05
 
     def _visible_page(self) -> Transcript:
         return self._result.page if self._result.visible else self._transcript
@@ -275,6 +282,8 @@ class FullscreenChat:
             first, hints = "End latest", ["PgUp/PgDn scroll"]
         else:
             first, hints = "Enter sends", ["/help", "Alt+Enter new line", "PgUp scrolls"]
+            if self._outputs:
+                hints.insert(1, "Ctrl+O tool output")
         return _add_fields(FormattedText([("", _clip(first, width))]), width, hints)
 
     def _keys(self) -> KeyBindings:
@@ -344,11 +353,37 @@ class FullscreenChat:
                 self._cancel_turn()
             self.stop()
 
+        @keys.add("c-o", filter=editing & Condition(lambda: bool(self._outputs)))
+        def show_outputs(_event: KeyPressEvent) -> None:
+            self._open_outputs()
+
         @keys.add("c-z", filter=editing)
         def suspend(event: KeyPressEvent) -> None:
             event.app.suspend_to_background()
 
         return keys
+
+    def _open_outputs(self) -> None:
+        """On the UI thread. A worker's modal (an approval) may replace the
+        viewer; closing the viewer then leaves that modal in place."""
+        with self._state_lock:
+            outputs = list(self._outputs)
+        if not outputs or self._app.layout is not self._layout:
+            return
+        viewer: Layout
+
+        def close() -> None:
+            if self._app.layout is viewer:
+                self._app.layout = self._layout
+            self._app.invalidate()
+
+        viewer = output_viewer_layout(outputs, close)
+        self._app.layout = viewer
+
+    def keep_output(self, call: str, text: str) -> None:
+        """A tool's whole output, for Ctrl+O."""
+        with self._state_lock:
+            self._outputs.append((literal(call), literal(text)))
 
     def _cancel_turn(self) -> None:
         if not self._command:
@@ -444,6 +479,8 @@ class FullscreenChat:
         self._redraw()
 
     def clear_transcript(self) -> None:
+        with self._state_lock:
+            self._outputs.clear()
         self._transcript.clear()
         self._redraw()
 

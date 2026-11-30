@@ -7,12 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Fullscreen chat: Ctrl+O shows a tool's whole output.** The transcript shows a result's first 4 lines; the viewer shows all of it for the latest call, ←/→ for the others (the last 50 are kept), with the call line as its title.
+- **Fullscreen chat: a resumed session shows its tool activity** (calls and results between the questions and answers, environment blocks hidden), and its outputs are behind Ctrl+O too.
+- **Fullscreen chat: code blocks are highlighted** by their fence's language, in the terminal's ANSI palette; prose keeps only bold, italic and the like, and `NO_COLOR` shows no colour.
+
 ### Fixed
 
 - **Fullscreen chat: errors no longer garble the screen.** A traceback was written over the chat by Python's fallback logger and lost on exit, and a bug in a key handler or a paint stopped the chat behind a "Press ENTER" prompt. While the chat runs, records go to a rotating log file (`~/.local/state/xlr/log/xlr.log` on Linux); the error is named in the conversation with that path, and the chat keeps running.
 - **Fullscreen chat: a change of model, tools, language, thinking or history stays in the conversation.** It was written only in the command panel that the next Enter closes, so after `/model` the conversation still showed the previous model's notes. The header is also updated as soon as the change is made, not at the end of the command.
 - **Fullscreen chat: warnings are yellow and labelled `Warning`** (retries, empty or cut-off replies, a default that was not saved) instead of plain `System` lines.
-- **Fullscreen chat: Esc answers at once** in an approval or a picker, instead of after a one-second wait for an Alt key.
+- **Fullscreen chat: Esc answers at once** in an approval, a picker or the result panel (within 0.15 s), instead of after a wait of up to a second and a half for an escape sequence or an Alt key.
 - **Fullscreen chat: a second approval waits for the first** instead of being denied without being shown.
 
 ## [0.4.0] - 2026-11-30
