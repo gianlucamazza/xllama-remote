@@ -66,7 +66,7 @@ pip install 'xllama-remote[daemon]'
 On the console, with xllama sideloaded and running in the **foreground** in Developer Mode, enable **Settings → LAN API** (off by default). The panel shows the base URL in the form `http://<console-address>:<port>/v1`. The default port is **11434**.
 
 ```bash
-xlr config profile add xbox http://<console-address>:11434 --default
+xlr config profile add console http://<console-address>:11434 --default
 # or let xlr find it on this network:
 xlr discover --save
 xlr doctor                       # config, TCP, /health, models, a 1-token chat
@@ -105,9 +105,9 @@ xlr model ls
 There is no default console address in the client. The address is taken from `--base-url`, then `XLR_BASE_URL`, then a named profile, then `base_url` in `config.toml`.
 
 ```toml
-default_profile = "xbox"
+default_profile = "console"
 
-[profiles.xbox]
+[profiles.console]
 base_url = "http://<console-address>:11434/v1"
 ```
 
@@ -145,10 +145,7 @@ See [`SECURITY.md`](SECURITY.md).
 
 ## Disclaimer
 
-<!-- Legal reviewing -->
-
-Independent project, not affiliated with or endorsed by Microsoft.
-Not affiliated with or endorsed by Ollama Inc.
+Independent project, not affiliated with, nor authorized, sponsored, or approved by, Microsoft or Ollama Inc. Xbox, Xbox Series S and Xbox Series X are trademarks of the Microsoft group of companies. All other trademarks are the property of their respective owners.
 
 Maintained by Gianluca Mazza, Independent AI consultant.
 
