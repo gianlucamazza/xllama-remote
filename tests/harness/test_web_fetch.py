@@ -32,7 +32,7 @@ def test_is_public() -> None:
     for address in (
         "127.0.0.1",
         "10.1.2.3",
-        "192.168.0.10",
+        "192.0.2.20",
         "172.16.0.1",
         "169.254.169.254",  # cloud metadata
         "100.64.0.1",  # CGNAT / Tailscale
@@ -40,7 +40,7 @@ def test_is_public() -> None:
         "::1",
         "fe80::1",
         "fd00::1",
-        "::ffff:192.168.0.10",  # IPv4-mapped
+        "::ffff:192.0.2.21",  # IPv4-mapped
         "224.0.0.1",
         "::7f00:1",  # IPv4-compatible
         "fec0::1",  # site-local
