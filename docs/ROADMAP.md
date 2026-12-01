@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.11.0 (released 2026-12-01)
+
+Download suggestions come from the console's `GET /api/catalog` (size, whether a pull would pass now; none on older consoles, with the reason); the model picker shows what each model can do, models outside the catalogue, and where each sampling value comes from (#151).
+
 ## v0.10.0 (released 2026-12-01)
 
 The system prompt names the model and says it runs in xlr (#149): gemma4-e2b identity 6/8 → 8/8, lfm25-8b-a1b invented makers 5/8 → 1/8, v1 unchanged within noise. New `persona` eval suite.
