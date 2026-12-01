@@ -71,20 +71,48 @@ from xllama_remote.harness.web import Web
 Protocol = Literal["auto", "required", "after-call"]
 DEFAULT_PROTOCOL: Protocol = "auto"
 
+# Who the model is, measured with the persona suite and v1 (2026-11-30; see
+# CHANGELOG 0.10.0). xlr is where the model runs, not its name (Codex CLI: "a
+# coding agent running in the Codex CLI"): "You are xlr, a helpful assistant"
+# made gemma4-e2b answer "I am xlr, a helpful assistant" (and "Mi chiamo xlr"
+# next to "trained by Google"), and "the AI model behind xlr" made
+# lfm25-8b-a1b say "developed by xlr". The model's name goes in a line of its
+# own (opencode: "You are powered by the model named …"), with leave to say it
+# does not know the rest (Anthropic). An informal-address line was tried and
+# dropped: gemma4-e2b said "tu" without it (8/8) and with it wrote "du".
+IDENTITY = (
+    "You are an AI model running in xlr, a terminal app on the user's computer. "
+    "Keep answers short unless the user asks for more: they are read in a terminal."
+)
 # Measured on the console (lfm25-1.2b-instruct, Italian prompts, 2026-11-25):
 # this wording called list_dir in 6/8 cases; adding the absolute cwd or "you
 # can use the tools to look at files" dropped that to 0–4/8. The cwd is given
 # to the model through tool results (list_dir prints it) instead.
-SYSTEM_PROMPT = (
-    "You are xlr, a helpful assistant. Use tools only when the request needs files or "
-    "commands; otherwise just answer. Never claim you looked at files unless a tool "
-    "returned them."
+TOOL_RULES = (
+    "Use tools only when the request needs files or commands; otherwise just answer. "
+    "Never claim you looked at files unless a tool returned them."
 )
-CHAT_PROMPT = (
-    "You are xlr, a helpful assistant. No tools are available in this chat: you cannot "
-    "read files, list folders, browse the web or run commands. If asked to, say that tools "
-    "are off here and never invent their output."
+CHAT_RULES = (
+    "No tools are available in this chat: you cannot read files, list folders, browse the "
+    "web or run commands. If asked to, say that tools are off here and never invent their "
+    "output."
 )
+
+
+def base_prompt(model: str | None, rules: str = TOOL_RULES) -> str:
+    """The base system prompt: who the model is, naming ``model`` (its display
+    name, else its id) when known, then ``rules``."""
+    named = (
+        f"The model is {model}. If asked about yourself beyond this, say you don't know."
+        if model
+        else "If asked about yourself, say you don't know."
+    )
+    return f"{IDENTITY} {named} {rules}"
+
+
+def model_name(profile: ModelProfile | None, model: str | None) -> str | None:
+    """What the prompt calls the model: its profile's display name, else the id."""
+    return (profile.display if profile is not None else None) or model
 
 
 def chat_system(
@@ -94,9 +122,10 @@ def chat_system(
     *,
     style: Style | None = None,
     mirror: bool | None = None,
+    model: str | None = None,
 ) -> Message:
     """System message for the plain chat path (no tools offered)."""
-    text = CHAT_PROMPT
+    text = base_prompt(model, CHAT_RULES)
     if placement == "system":
         text += "\n\n" + environment.block(cwd)
     return {"role": "system", "content": text + instruction(language, style, mirror=mirror)}
@@ -250,7 +279,9 @@ class Agent:
         self.profile = profile
         self.environment = environment or DEFAULT_PLACEMENT
         self.system_prompt = (
-            system_prompt or (profile.system_prompt if profile else None) or SYSTEM_PROMPT
+            system_prompt
+            or (profile.system_prompt if profile else None)
+            or base_prompt(model_name(profile, model))
         )
         self.client = client
         self.tools = list(tools)

@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from xllama_remote.harness.evals import stats
-from xllama_remote.harness.evals.checks import CHECKS, TASK_CHECKS, passed
+from xllama_remote.harness.evals.checks import CHECKS, PERSONA_CHECKS, TASK_CHECKS, passed
 
 
 @dataclass
@@ -151,7 +151,7 @@ SHOWN = (
     "prompt_tokens_cached",
     "completion_tokens_reasoning",
     "empty_replies",
-    *(c.metric for c in CHECKS if c.metric and c.name not in TASK_CHECKS),
+    *(c.metric for c in CHECKS if c.metric and c.name not in TASK_CHECKS + PERSONA_CHECKS),
 )
 TASK_SHOWN = (
     "by_category",
@@ -164,15 +164,30 @@ TASK_SHOWN = (
 )
 # A recall report is a v1-style report of chat cases: the reply's content and language.
 RECALL_SHOWN = ("by_category", "language_match", "prompt_tokens_cached", "empty_replies")
-SHOWN_BY_SUITE = {"v1": SHOWN, "task": TASK_SHOWN, "recall": RECALL_SHOWN}
+PERSONA_SHOWN = (
+    "by_category",
+    *(c.metric for c in CHECKS if c.metric and c.name in PERSONA_CHECKS),
+    "language_match",
+    "empty_replies",
+)
+SHOWN_BY_SUITE = {
+    "v1": SHOWN,
+    "task": TASK_SHOWN,
+    "recall": RECALL_SHOWN,
+    "persona": PERSONA_SHOWN,
+}
 
 
 def check_metrics(results: list[CaseResult], suite: str = "v1") -> dict[str, str]:
     """One "passed/applicable" line per check of ``suite`` that declares a metric."""
-    task = suite == "task"
+    task, persona = suite == "task", suite == "persona"
     out: dict[str, str] = {}
     for check in CHECKS:
-        if check.metric and (check.name in TASK_CHECKS) == task:
+        if (
+            check.metric
+            and (check.name in TASK_CHECKS) == task
+            and (persona or check.name not in PERSONA_CHECKS)
+        ):
             verdicts = [r.checks.get(check.name) for r in results]
             judged = [v for v in verdicts if v is not None]
             out[check.metric] = f"{sum(judged)}/{len(judged)}"

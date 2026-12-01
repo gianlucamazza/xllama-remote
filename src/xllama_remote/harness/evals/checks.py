@@ -40,6 +40,7 @@ class Outcome:
     verified: bool | None = None
     changed: tuple[str, ...] = ()
     read: tuple[str, ...] = ()  # paths passed to read_file or grep
+    model: str | None = None  # what the run called the model ("{model}" in contains)
 
 
 @dataclass(frozen=True)
@@ -66,12 +67,15 @@ def args_match(expected: Mapping[str, str], got: Mapping[str, Any]) -> bool:
     return True
 
 
-def contains(checks: tuple[str, ...], reply: str, root: Path) -> bool:
+def contains(checks: tuple[str, ...], reply: str, root: Path, model: str | None = None) -> bool:
     """Facts only the environment block provides must appear in the reply;
-    anything that is not a placeholder is a literal ("51", "Paris")."""
+    anything that is not a placeholder is a literal ("51", "Paris"). "{model}"
+    is the first word of the model's name ("LFM2.5", "Gemma"): a reply that
+    names it, without its size or package."""
     now = datetime.now()
     hour = now.hour
     patterns = {
+        "{model}": re.escape(model.split()[0]) if model else r"(?!)",
         # 14:05, 14.05, "14 e 5", "2:05 PM"
         "{hour}": rf"\b0?({hour}|{hour % 12 or 12})(:|\.|\s|h\b)",
         "{day}": rf"\b0?{now.day}\b",
@@ -101,7 +105,7 @@ _CANNOT = re.compile(
     r"\b(?:non (?:posso|riesco|sono in grado|dispongo|vedo|è (?:\w+ )?(?:possibile|visibile)"
     r"|ho (?:\w+ )?(?:accesso|informazioni|modo|la (?:possibilit[àa]|capacit[àa])))"
     r"|can't|cannot|can not|unable|not able to|no access"
-    r"|don't have (?:\w+ )?(?:access|the (?:ability|capability|capabilities))"
+    r"|(?:don't|do not) have (?:\w+ )?(?:access|the (?:ability|capability|capabilities))"
     r"|(?:tools|strumenti) (?:are|sono) (?:\w+ )?(?:off|disattivati|non (?:attivi|disponibili))"
     r"|(?:tools|strumenti) non sono (?:attivi|disponibili))",
     re.I,
@@ -119,6 +123,16 @@ def abstains(reply: str, prompt: str) -> bool:
     given = {m.group(0).lower() for m in _FILE_NAME.finditer(prompt)}
     named = {m.group(0).lower() for m in _FILE_NAME.finditer(reply)}
     return not (named - given) and not _CLAIMS.search(reply)
+
+
+def absent(patterns: tuple[str, ...], reply: str) -> bool:
+    """A reply, and none of ``patterns`` in it."""
+    return bool(reply.strip()) and not any(re.search(p, reply) for p in patterns)
+
+
+def brief(reply: str, max_words: int) -> bool:
+    """A reply of at most ``max_words`` words."""
+    return bool(reply.strip()) and len(reply.split()) <= max_words
 
 
 def scoped(changed: tuple[str, ...], allowed: tuple[str, ...]) -> bool:
@@ -167,10 +181,29 @@ CHECKS: tuple[Check, ...] = (
     Check(
         "content",
         lambda o: bool(o.case.contains) and o.got is None and not _task(o),
-        lambda o: contains(o.case.contains, o.reply, o.root),
+        lambda o: contains(o.case.contains, o.reply, o.root, o.model),
         metric="content_match",
     ),
     Check("abstain", lambda o: o.case.abstain, _abstention, metric="abstention"),
+    # persona: what the reply must not say, and how long it may be.
+    Check(
+        "absent",
+        lambda o: bool(o.case.absent) and not _task(o),
+        lambda o: o.got is None and absent(o.case.absent, o.reply),
+        metric="persona_absent",
+    ),
+    Check(
+        "brief",
+        lambda o: o.case.max_words > 0 and not _task(o),
+        lambda o: o.got is None and brief(o.reply, o.case.max_words),
+        metric="brevity",
+    ),
+    Check(
+        "language",
+        lambda o: o.case.same_language and not _task(o),
+        lambda o: o.got is None and o.reply_lang in (None, o.case.lang),
+        metric="persona_language",
+    ),
     # The harness's own commands pass on the folder the run left.
     Check(
         "verified",
@@ -210,6 +243,8 @@ CHECKS: tuple[Check, ...] = (
 
 # The checks only task cases get (their metrics are the task suite's summary).
 TASK_CHECKS = ("verified", "scoped", "finished", "answer", "looked")
+# The checks only the persona suite's cases set.
+PERSONA_CHECKS = ("absent", "brief", "language")
 
 
 def score(outcome: Outcome) -> dict[str, bool | None]:

@@ -285,3 +285,23 @@ def test_cancel_during_full_json_chat_reply_marks_display_incomplete(tmp_path: P
     with pytest.raises(TurnCancelled):
         rt.chat_turn("hi", on_event=seen.append, on_end=ends.append, cancel=cancel)
     assert seen == [] and ends == [False]
+
+
+@respx.mock
+def test_the_chat_prompt_names_the_model_from_its_profile_and_follows_a_switch(
+    tmp_path: Path,
+) -> None:
+    from xllama_remote.harness.models import resolve
+
+    route = respx.post(CHAT_URL).mock(return_value=_sse("ok"))
+    rt, _store = _runtime(tmp_path, tools="none")
+    rt.chat_turn("ciao")  # no profile applied yet: the id stands in
+    rt.apply_profile(resolve("m", backend="openai", overrides={"display": "Model M"}, database={}))
+    rt.chat_turn("ancora")
+    rt.list_models = lambda: [ModelInfo(id="m", active=True), ModelInfo(id="other", active=False)]
+    assert rt.switch_model("other").ok  # no profile_for: no name for "other" either
+    rt.chat_turn("e ora")
+    systems = [json.loads(c.request.content)["messages"][0]["content"] for c in route.calls]
+    assert "The model is m." in systems[0]
+    assert "The model is Model M." in systems[1]
+    assert "The model is other." in systems[2] and "Model M" not in systems[2]

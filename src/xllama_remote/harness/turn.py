@@ -62,12 +62,18 @@ def chat_turn(
     placement: Placement = environment.DEFAULT_PLACEMENT,
     style: Style | None = None,
     mirror: bool | None = None,
+    model: str | None = None,
 ) -> tuple[list[Message], list[Message]]:
     """A plain-chat request (fresh system message, no tool turns) and the
     messages it adds to the history (the environment block, then ``text``)."""
     prior = [m for m in plain_messages(history) if m["role"] != "system"]
     system = chat_system(
-        language, cwd if placement == "system" else None, placement, style=style, mirror=mirror
+        language,
+        cwd if placement == "system" else None,
+        placement,
+        style=style,
+        mirror=mirror,
+        model=model,
     )
     added = [environment.message(cwd)] if placement == "user" else []
     added.append({"role": "user", "content": text})

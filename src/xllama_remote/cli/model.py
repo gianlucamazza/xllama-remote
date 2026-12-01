@@ -241,7 +241,8 @@ def eval_cmd(
             "--suite",
             help="v1: the first tool call (default); task: multi-step tasks on a fixture"
             " project, scored on the outcome; recall: a fact from early in a conversation"
-            " longer than the context window.",
+            " longer than the context window; persona: what the model says it is, how it"
+            " addresses the user, how long a reply to a small request is.",
         ),
     ] = "v1",
     only: Annotated[
