@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-01
+
+Since v0.9.0, tagged `v0.10.0`: a system prompt that names the model and keeps xlr as where it runs, measured with the new persona eval suite (#149); a test that waited a fixed 50 ms for an asynchronous load now waits for the load (#146, #148).
+
 ### Changed
 
 - **The model knows what it is.** The system prompt no longer says "You are xlr, a helpful assistant": the model is "an AI model running in xlr", and a line names it from its profile (the server's `display`, else the catalogue, models.dev or a `[models."<id>"] display` override, else its id), with leave to say it does not know anything else about itself; one sentence asks for short answers. The old wording made gemma4-e2b answer "I am xlr, a helpful assistant" (and "Mi chiamo xlr" next to "trained by Google"), and models without a name made one up: lfm25-8b-a1b said it was made by OpenAI, Google, "Infinisec". Measured with the new `persona` eval suite (24 cases: identity, register, brevity) and v1, both models, one console package each:
@@ -384,7 +388,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.7.0...v0.8.0
