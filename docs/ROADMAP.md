@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.11.2 (released 2026-12-01)
+
+Public-release preparation: PyPI upload allowed, releases from a `v*` tag through trusted publishing, `NOTICE`, docs for a public repository (#155, #156).
+
 ## v0.11.1 (released 2026-12-01)
 
 `xlr train status` shows the samples by origin and whether LAN samples train the console's model (xllama #929; #153).

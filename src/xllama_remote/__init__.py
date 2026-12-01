@@ -5,6 +5,6 @@ from importlib.metadata import PackageNotFoundError, version
 try:
     __version__ = version("xllama-remote")
 except PackageNotFoundError:  # pragma: no cover - editable/uninstalled fallback
-    __version__ = "0.11.1"
+    __version__ = "0.11.2"
 
 __all__ = ["__version__"]
