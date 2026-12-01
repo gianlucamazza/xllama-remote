@@ -408,7 +408,7 @@ function renderModels() {
   for (const row of state.models) {
     const marks = [];
     if (row.active) marks.push("active");
-    if (!row.on_backend) marks.push("not downloaded");
+    if (!row.on_backend) marks.push(row.pullable === false ? "cannot download now" : "not downloaded");
     let label = visible(row.id);
     if (row.display && row.display !== row.id) label += " · " + visible(row.display);
     if (marks.length) label += " (" + marks.join(", ") + ")";

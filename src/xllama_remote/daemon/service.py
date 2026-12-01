@@ -295,7 +295,13 @@ class Service:
         rows = self.model_choices() if self.model_choices is not None else []
         return {
             "models": [
-                {"id": r.id, "display": r.display, "active": r.active, "on_backend": r.on_backend}
+                {
+                    "id": r.id,
+                    "display": r.display,
+                    "active": r.active,
+                    "on_backend": r.on_backend,
+                    "pullable": r.pullable,
+                }
                 for r in rows
             ]
         }

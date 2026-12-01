@@ -23,6 +23,7 @@ from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.api.wire import ModelInfo
 from xllama_remote.harness import model_choice
 from xllama_remote.harness import models as models_mod
+from xllama_remote.harness.model_choice import Downloadable
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.ui import output
@@ -108,6 +109,17 @@ class State:
             self._models = client.list_models()
         return self._models
 
+    def catalog_or_empty(self, client: XllamaClient) -> Downloadable:
+        """What the console can download (``GET /api/catalog``), None when the
+        console predates it; [] when it cannot be read now or the backend is
+        not xllama (no suggestions, and no claim that the console is old)."""
+        if self.backend(client) != "xllama":
+            return []
+        try:
+            return client.catalog()
+        except Exception:  # best effort, like _safe_models: a hint never fails a command
+            return []
+
     def cached_model_ids(self) -> tuple[str, ...]:
         """Chat models for /model completion (embedding and image models left out)."""
         return tuple(m.id for m in self._models or () if catalog.is_chat(m.id, m.raw))
@@ -133,7 +145,9 @@ class State:
         ):
             if not candidate:
                 continue
-            verdict = model_choice.validate(candidate, listed, backend)
+            verdict = model_choice.validate(
+                candidate, listed, backend, lambda: self.catalog_or_empty(client)
+            )
             if verdict.ok and verdict.model:
                 if verdict.note:
                     output.err().print(f"[yellow]note:[/] {verdict.note}", highlight=False)

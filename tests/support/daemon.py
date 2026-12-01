@@ -18,7 +18,7 @@ from starlette.testclient import TestClient
 from tests.conftest import BASE_URL
 from tests.support.sse import _chunk, _sse
 from xllama_remote.api.client import XllamaClient
-from xllama_remote.api.wire import ModelInfo
+from xllama_remote.api.wire import CatalogItem, ModelInfo
 from xllama_remote.daemon import app as app_mod
 from xllama_remote.daemon.service import Service
 from xllama_remote.harness import model_choice
@@ -64,9 +64,11 @@ def _setup(
     models: Sequence[ModelInfo] | None = None,
     hooks: list[HookSpec] | None = None,
     backend_kind: str = "openai",
+    downloadable: Sequence[CatalogItem] | None = None,
 ) -> tuple[TestClient, Service, SessionStore, list[list[str]]]:
     """``models``: what the backend lists, wired as ``xlr daemon start`` does
-    (the runtimes' switch checks and ``GET /v1/models``); None lists nothing."""
+    (the runtimes' switch checks and ``GET /v1/models``); None lists nothing.
+    ``downloadable``: the console's ``/api/catalog`` (None: it has none)."""
     store = SessionStore(tmp_path / "sessions")
     client = XllamaClient(BASE_URL, transport=httpx.MockTransport(console))
     closed: list[str] = []
@@ -91,6 +93,7 @@ def _setup(
         runtime = SessionRuntime(client, state, session=session, agent_factory=factory)
         if models is not None:
             runtime.list_models = lambda: list(models)
+        runtime.list_catalog = lambda: downloadable
         runtime.backend_kind = backend_kind
         return runtime, lambda: closed.append(session.id)
 
@@ -102,7 +105,9 @@ def _setup(
         trusted=check,
         on_open=published.append,
         model_choices=(
-            None if models is None else lambda: model_choice.choices(list(models), backend_kind)
+            None
+            if models is None
+            else lambda: model_choice.choices(list(models), backend_kind, downloadable)
         ),
     )
     client.compute_gate = service.gate.hold  # as `xlr daemon start` wires it

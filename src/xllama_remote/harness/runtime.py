@@ -117,6 +117,7 @@ class RuntimeBase(Generic[S]):
 
     state: S
     list_models: Callable[[], Sequence[ModelInfo]] | None
+    list_catalog: Callable[[], model_choice.Downloadable] | None
     backend_kind: str
     context_reported: int | None
 
@@ -130,10 +131,13 @@ class RuntimeBase(Generic[S]):
         st.sampling = prof.sampling
         st.model_name = model_name(prof, prof.id)
 
-    def model_choices(self) -> list[ModelChoice]:
-        """The models a switch can pick from ([] when the backend lists none)."""
+    def model_choices(self) -> tuple[list[ModelChoice], str | None]:
+        """The models a switch can pick from ([] when the backend lists none),
+        and a note when xllama offers nothing to download because it is too old."""
         listed = list(self.list_models()) if self.list_models is not None else []
-        return model_choice.choices(listed, self.backend_kind)
+        downloadable = self.list_catalog() if listed and self.list_catalog is not None else []
+        rows = model_choice.choices(listed, self.backend_kind, downloadable)
+        return rows, model_choice.catalogue_note(self.backend_kind, downloadable, bool(listed))
 
     def context_tokens(self) -> tuple[int, bool]:
         """Tokens the conversation takes, and whether the backend reported them.
@@ -189,6 +193,9 @@ class SessionRuntime(RuntimeBase[S]):
         # The backend's model list (re-read: the active model changes) and
         # kind; None when the caller does not provide them (tests, scripts).
         self.list_models: Callable[[], Sequence[ModelInfo]] | None = None
+        # xllama's downloadable catalogue (GET /api/catalog; None: the console
+        # predates it); None here when the caller does not provide it.
+        self.list_catalog: Callable[[], model_choice.Downloadable] | None = None
         self.backend_kind = "openai"
         self.last_usage: tuple[str | None, dict[str, int]] | None = None
         # Context in use as the backend counted it: the last request's prompt +
@@ -222,7 +229,7 @@ class SessionRuntime(RuntimeBase[S]):
         st = self.state
         previous = st.model
         listed = self.list_models() if self.list_models is not None else None
-        verdict = model_choice.validate(requested, listed, self.backend_kind)
+        verdict = model_choice.validate(requested, listed, self.backend_kind, self.list_catalog)
         if not verdict.ok or verdict.model is None:
             return ModelSwitch(previous, previous, error=f"{verdict.note} (model unchanged)")
         model = verdict.model
@@ -548,6 +555,7 @@ class Runtime(Protocol[S]):
     context_reported: int | None
     profile_for: Callable[[str | None], ModelProfile] | None
     list_models: Callable[[], Sequence[ModelInfo]] | None
+    list_catalog: Callable[[], model_choice.Downloadable] | None
     backend_kind: str
 
     @property
@@ -557,7 +565,7 @@ class Runtime(Protocol[S]):
     def session(self) -> SessionLike | None: ...
 
     def apply_profile(self, prof: ModelProfile) -> None: ...
-    def model_choices(self) -> list[ModelChoice]: ...
+    def model_choices(self) -> tuple[list[ModelChoice], str | None]: ...
     def switch_model(self, requested: str) -> ModelSwitch: ...
     def set_tools(self, profile: str) -> None: ...
     def set_language(self, code: str | None) -> None: ...

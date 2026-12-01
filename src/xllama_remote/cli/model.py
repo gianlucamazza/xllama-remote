@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.api.wire import ModelInfo
 from xllama_remote.cli.state import JsonOpt, State, fail, state
 from xllama_remote.harness import model_choice
+from xllama_remote.harness.model_choice import Downloadable
 from xllama_remote.ui import output
 
 SAMPLING_FIELDS = ("temperature", "top_p", "top_k", "repetition_penalty")
@@ -155,7 +157,9 @@ def use(
         else:
             with st.client() as client:
                 listed = st.models_or_empty(client)
-                verdict = model_choice.validate(model_id, listed, st.backend(client))
+                verdict = model_choice.validate(
+                    model_id, listed, st.backend(client), lambda: st.catalog_or_empty(client)
+                )
             if not verdict.ok or verdict.model is None:
                 raise ConfigError(f"{verdict.note}.")
             if verdict.note:
@@ -164,6 +168,29 @@ def use(
     except XlrError as exc:
         fail(exc)
     output.out().print(said, markup=False)
+
+
+def _catalogue_id(items: Downloadable, model_id: str) -> str:
+    """``model_id`` as the console's catalogue spells it, with a note when it is
+    not there or cannot be downloaded now. The pull itself decides: these are
+    hints, and a console without ``/api/catalog`` gets none."""
+    if items is None:
+        return model_id
+    found = next((i for i in items if i.id.lower() == model_id.lower()), None)
+    if found is None:
+        close = difflib.get_close_matches(model_id.lower(), [i.id for i in items], n=3, cutoff=0.6)
+        hint = f" Did you mean: {', '.join(close)}?" if close else ""
+        output.err().print(
+            f"note: {model_id} is not in the console's catalogue.{hint}", markup=False
+        )
+        return model_id
+    if found.id != model_id:
+        output.err().print(f"using catalogue id {found.id}", markup=False)
+    if not found.pullable:
+        output.err().print(
+            f"note: the console reports {found.id} as not downloadable now", markup=False
+        )
+    return found.id
 
 
 @model_app.command("pull")
@@ -178,16 +205,7 @@ def pull(
     try:
         with st.client() as client:
             st.require(client, "pull", "xlr model pull")
-            fixed = catalog.canonical(model_id)
-            if fixed and fixed != model_id:
-                output.err().print(f"using catalogue id {fixed} (ids are lowercase)", markup=False)
-                model_id = fixed
-            elif fixed is None:
-                close = catalog.suggest(model_id)
-                hint = f" Did you mean: {', '.join(close)}?" if close else ""
-                output.err().print(
-                    f"note: {model_id} is not in xlr's copy of the catalogue.{hint}", markup=False
-                )
+            model_id = _catalogue_id(st.catalog_or_empty(client), model_id)
             if as_json:
                 for record in client.pull(model_id):
                     output.emit_jsonl(record)

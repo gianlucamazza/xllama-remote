@@ -29,6 +29,27 @@ class ModelInfo:
 
 
 @dataclass(frozen=True)
+class CatalogItem:
+    """One entry from xllama's ``GET /api/catalog``: a model the console can
+    download, installed or not (``docs/api-endpoint.md`` "Catalogue")."""
+
+    id: str
+    display: str | None = None
+    kind: str | None = None
+    role: str = ""
+    size_bytes: int = 0  # the approximate download; 0 when the catalogue gives none
+    installed: bool = False
+    pullable: bool = False  # POST /api/pull would pass its catalogue checks now
+    embedding: bool = False
+    reasoning: bool = False
+
+    @property
+    def chat(self) -> bool:
+        """A model a chat can use (not an embedder or a speech-to-text model)."""
+        return not self.embedding and self.role not in ("embedding", "transcription")
+
+
+@dataclass(frozen=True)
 class ToolCall:
     """One proposed call from ``choices[0].message.tool_calls``."""
 
@@ -140,6 +161,26 @@ def parse_model(entry: dict[str, Any]) -> ModelInfo:
         created=_as_int(entry.get("created")),
         active=entry.get("active") is True,
         raw=dict(entry),
+    )
+
+
+def parse_catalog_item(entry: dict[str, Any]) -> CatalogItem:
+    model_id = entry.get("id")
+    if not isinstance(model_id, str) or not model_id:
+        msg = "catalogue entry is missing an id"
+        raise ValueError(msg)
+    caps = entry.get("capabilities")
+    role = entry.get("role")
+    return CatalogItem(
+        id=model_id,
+        display=str_or_none(entry.get("display")),
+        kind=str_or_none(entry.get("kind")),
+        role=role if isinstance(role, str) else "",
+        size_bytes=_as_int(entry.get("size_bytes")) or 0,
+        installed=entry.get("installed") is True,
+        pullable=entry.get("pullable") is True,
+        embedding=isinstance(caps, dict) and caps.get("embedding") is True,
+        reasoning=isinstance(caps, dict) and caps.get("reasoning") is True,
     )
 
 

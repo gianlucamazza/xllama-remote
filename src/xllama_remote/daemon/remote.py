@@ -33,6 +33,7 @@ from xllama_remote.harness.agent_types import (
     event_kind,
 )
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
+from xllama_remote.harness.model_choice import Downloadable
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import ApprovalRequest, Decision
 from xllama_remote.harness.runtime import (
@@ -75,6 +76,7 @@ class RemoteRuntime(RuntimeBase[S]):
         self.context_reported: int | None = None
         self.profile_for: Callable[[str | None], ModelProfile] | None = None
         self.list_models: Callable[[], Sequence[ModelInfo]] | None = None
+        self.list_catalog: Callable[[], Downloadable] | None = None
         self.backend_kind = "openai"
         self._full = False
 

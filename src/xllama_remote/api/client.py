@@ -47,11 +47,13 @@ from xllama_remote.api.sse import (
     parse_json_object,
 )
 from xllama_remote.api.wire import (
+    CatalogItem,
     Completion,
     Message,
     ModelInfo,
     StreamEvent,
     ToolCallAssembler,
+    parse_catalog_item,
     parse_completion,
     parse_model,
     parse_usage,
@@ -332,6 +334,23 @@ class XllamaClient:
             raise ApiError("GET /v1/models is missing a data array.")
         return [
             parse_model(entry)
+            for entry in data
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"]
+        ]
+
+    def catalog(self) -> list[CatalogItem] | None:
+        """xllama's ``GET /api/catalog``: what the console can download, or
+        None when ``/health`` does not report ``capabilities.catalog`` (the
+        route does not exist there: no download suggestions)."""
+        caps = self.server_info().get("capabilities")
+        if not (isinstance(caps, dict) and caps.get("catalog") is True):
+            return None
+        body = self._json("GET", self._url("api/catalog", api=False))
+        data = body.get("data") or []
+        if not isinstance(data, list):
+            raise ApiError("GET /api/catalog is missing a data array.")
+        return [
+            parse_catalog_item(entry)
             for entry in data
             if isinstance(entry, dict) and isinstance(entry.get("id"), str) and entry["id"]
         ]

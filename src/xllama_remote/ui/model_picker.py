@@ -46,13 +46,37 @@ def profile_summary(prof: ModelProfile) -> str:
     if prof.languages:
         lines.append("Languages: " + ", ".join(prof.languages))
     sampling = [
-        f"{name} {value}"
+        f"{name} {value}{_origin(prof.sources.get(name, ''))}"
         for name in ("temperature", "top_p", "top_k")
         if (value := getattr(prof, name)) is not None
     ]
     if sampling:
         lines.append("Sampling: " + " · ".join(sampling))
     return "\n".join(lines)
+
+
+# Where a sampling value comes from (ModelProfile.sources), as the details say it.
+ORIGINS = {
+    "backend (model)": "model card",
+    "backend (default)": "server default",
+    "override": "your config",
+    "xllama": "xlr catalogue",
+    "models.dev": "models.dev",
+}
+
+
+def _origin(source: str) -> str:
+    said = ORIGINS.get(source)
+    return f" ({said})" if said else ""
+
+
+def download_size(size_bytes: int) -> str:
+    """``about 2.4 GB`` / ``about 350 MB`` for a catalogue size; '' when unknown."""
+    if size_bytes <= 0:
+        return ""
+    if size_bytes >= 1_000_000_000:
+        return f"about {size_bytes / 1_000_000_000:.1f} GB"
+    return f"about {max(1, round(size_bytes / 1_000_000))} MB"
 
 
 class ModelDetails:
@@ -119,7 +143,10 @@ def model_picker_layout(
     def details(row: ModelChoice) -> str:
         identity = row_label(row, current=current)
         if not row.on_backend:
-            return f"{identity}\nDownload: xlr model pull {row.id}"
+            size = download_size(row.size_bytes)
+            if not row.pullable:
+                return f"{identity}\nCannot be downloaded now: xlr model pull {row.id} says why"
+            return f"{identity}\nDownload: xlr model pull {row.id}" + (f" ({size})" if size else "")
         lines = [identity, summary_for(row.id)]
         if row.id == current and not row.active and loaded is not None:
             # xllama keeps one model resident; this chat's own loads on its next request.
