@@ -1,5 +1,7 @@
 # xllama-remote (`xlr`)
 
+<img src="https://raw.githubusercontent.com/gianlucamazza/xllama-remote/main/docs/media/social-xllama-remote.png" alt="xllama-remote: a terminal client for the xllama LAN API. Independent project, not affiliated with or endorsed by Microsoft." width="800">
+
 xllama-remote is a command-line client, terminal UI, and agent harness for the [xllama](https://github.com/gianlucamazza/xllama) LAN API. xllama runs local language models on Xbox Series X|S consoles in Developer Mode. With `xlr` you use that API from a laptop, a phone, or a script on a trusted network: inference stays on the console; when the model proposes a tool call, `xlr` runs it on your computer, and only with your permission.
 
 The command is `xlr`. It can also talk to other OpenAI-compatible servers. There is no console address baked into the client.
@@ -74,7 +76,7 @@ git diff | xlr run -t none "Write a commit message for this diff:" -
 xlr model ls
 ```
 
-<img src="docs/media/xlr-run-stream.gif" alt="xlr run streaming a one-shot reply in the terminal (xlr run -t none --stream)." width="720">
+<img src="https://raw.githubusercontent.com/gianlucamazza/xllama-remote/main/docs/media/xlr-run-stream.gif" alt="xlr run streaming a one-shot reply in the terminal (xlr run -t none --stream)." width="720">
 
 ## Commands
 
@@ -96,7 +98,7 @@ xlr model ls
 
 `xlr --help` and `xlr <command> --help` list options, environment variables, and exit codes.
 
-<img src="docs/media/xlr-help.png" alt="The xlr --help page from the installed 0.11.2 binary, including the project disclaimer and the LAN-trust note." width="600">
+<img src="https://raw.githubusercontent.com/gianlucamazza/xllama-remote/main/docs/media/xlr-help.png" alt="The xlr --help page from the installed 0.11.2 binary, including the project disclaimer and the LAN-trust note." width="600">
 
 ### Terminal UI
 

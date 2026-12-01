@@ -1,6 +1,6 @@
 [project]
 name = "xllama-remote"
-version = "0.11.2"
+version = "0.11.3"
 license = "MIT"
 license-files = ["LICENSE", "NOTICE"]
 description = "Thin remote CLI (xlr) for the xllama LAN API on Xbox Series X|S"
@@ -32,8 +32,11 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/gianlucamazza/xllama-remote"
-Issues = "https://github.com/gianlucamazza/xllama-remote/issues"
+Source = "https://github.com/gianlucamazza/xllama-remote"
 Documentation = "https://github.com/gianlucamazza/xllama-remote#readme"
+Changelog = "https://github.com/gianlucamazza/xllama-remote/blob/main/CHANGELOG.md"
+Releases = "https://github.com/gianlucamazza/xllama-remote/releases"
+Issues = "https://github.com/gianlucamazza/xllama-remote/issues"
 
 [project.scripts]
 xlr = "xllama_remote.cli:app"

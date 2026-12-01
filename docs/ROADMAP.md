@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.11.3 (released 2026-12-01)
+
+The README renders on PyPI: absolute image URLs, the project banner, and Source, Changelog and Releases links (#158).
+
 ## v0.11.2 (released 2026-12-01)
 
 Public-release preparation: PyPI upload allowed, releases from a `v*` tag through trusted publishing, `NOTICE`, docs for a public repository (#155, #156).
