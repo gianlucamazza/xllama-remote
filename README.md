@@ -74,6 +74,8 @@ git diff | xlr run -t none "Write a commit message for this diff:" -
 xlr model ls
 ```
 
+<img src="docs/media/xlr-run-stream.gif" alt="xlr run streaming a one-shot reply in the terminal (xlr run -t none --stream)." width="720">
+
 ## Commands
 
 | Command | What it does |
@@ -93,6 +95,8 @@ xlr model ls
 | `xlr attach [ID]` | Attach the terminal UI to a session on a running daemon |
 
 `xlr --help` and `xlr <command> --help` list options, environment variables, and exit codes.
+
+<img src="docs/media/xlr-help.png" alt="The xlr --help page from the installed 0.11.2 binary, including the project disclaimer and the LAN-trust note." width="600">
 
 ### Terminal UI
 
