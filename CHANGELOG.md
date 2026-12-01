@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`xlr train status` says whether your ratings train the model.** Since xllama #929 (PR #974; packages after v1.12.0), samples sent with `xlr train prefs` are stored but train the console's model only when the owner turns on "Also train on samples sent over the LAN API" in the console's Settings, and `usable samples` counts what the next run would take. The status now shows the samples by origin (console pad, LAN API), says when LAN samples are not used and where to turn them on, and shows the last run's outcome as the console reported it. Consoles before #929 show neither line.
+
 ## [0.11.0] - 2026-12-01
 
 Since v0.10.0, tagged `v0.11.0`: models to download come from the console's `/api/catalog`, and the model picker says more (#151).
