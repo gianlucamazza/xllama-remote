@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-01
+
+Since v0.11.0, tagged `v0.11.1`: `xlr train status` shows the samples by origin and whether LAN samples train (xllama #929; #153).
+
 ### Added
 
 - **`xlr train status` says whether your ratings train the model.** Since xllama #929 (PR #974; packages after v1.12.0), samples sent with `xlr train prefs` are stored but train the console's model only when the owner turns on "Also train on samples sent over the LAN API" in the console's Settings, and `usable samples` counts what the next run would take. The status now shows the samples by origin (console pad, LAN API), says when LAN samples are not used and where to turn them on, and shows the last run's outcome as the console reported it. Consoles before #929 show neither line.
@@ -401,7 +405,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.8.1...v0.9.0
