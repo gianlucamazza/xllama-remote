@@ -2,6 +2,7 @@
 name = "xllama-remote"
 version = "0.11.1"
 license = "MIT"
+license-files = ["LICENSE"]
 description = "Thin remote CLI (xlr) for the xllama LAN API on Xbox Series X|S"
 readme = "README.md"
 authors = [
@@ -18,6 +19,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Topic :: Utilities",
+    "Private :: Do Not Upload",
 ]
 dependencies = [
     "filelock>=4.3.1,<5",
@@ -53,7 +55,7 @@ web = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
