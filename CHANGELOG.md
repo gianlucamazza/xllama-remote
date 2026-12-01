@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.3] - 2026-12-01
+
+Since v0.11.2, tagged `v0.11.3`: the README renders on PyPI with its images and the project banner (#158).
+
+### Changed
+
+- **README images use absolute URLs.** The `docs/media/` images point at `raw.githubusercontent.com`, so they also show on the PyPI project page. The README opens with the project banner (`docs/media/social-xllama-remote.png`).
+- **More project links on PyPI.** `[project.urls]` adds Source, Changelog and Releases next to Homepage, Documentation and Issues.
+
 ## [0.11.2] - 2026-12-01
 
 Since v0.11.1, tagged `v0.11.2`: the repository is ready to be public and the package can be uploaded to PyPI (#155, #156).
@@ -420,7 +429,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.2...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.3...HEAD
+[0.11.3]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.10.0...v0.11.0
