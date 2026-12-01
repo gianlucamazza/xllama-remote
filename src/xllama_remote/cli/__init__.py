@@ -24,7 +24,7 @@ app = typer.Typer(
         "Remote CLI and agent harness for the xllama LAN API on Xbox Series X|S. "
         "Run `xlr` alone for the interactive REPL. " + MICROSOFT_DISCLAIMER
     ),
-    epilog=HELP_SECURITY,
+    epilog=HELP_SECURITY + " Shell completion: xlr --install-completion.",
     invoke_without_command=True,
     add_completion=True,
     pretty_exceptions_enable=False,
