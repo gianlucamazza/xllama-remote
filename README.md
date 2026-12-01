@@ -2,19 +2,19 @@
 
 Command-line client and agent harness for [xllama](https://github.com/gianlucamazza/xllama) (local LLM inference on Xbox Series X|S) and any OpenAI-compatible server. Use the console from a laptop, phone or script on a trusted network: generation stays on the backend, and when the model proposes tool calls, `xlr` runs them on your PC only with your permission. It follows the xllama LAN API contract and stays safe by default: no baked-in console address, and no fake authentication (the API has none). Why it exists: [`docs/MISSION.md`](docs/MISSION.md).
 
-**Status:** private, early (v0.11.1, 2026-12-01). Every OpenAI-compatible LAN API endpoint and xllama's pull, preference and training routes have a command (the Ollama-native routes are not used), plus sessions, a REPL and an agent harness; CI runs against a mocked API and, end to end, against a fake xllama (`tests/fakes`, `tests/e2e`); `tests/live` against a real console. The CLI is named `xlr` on purpose: `xllama-cli` is the host-inference binary in the xllama repo.
+**Status:** early (v0.11.1, 2026-12-01). Every OpenAI-compatible LAN API endpoint and xllama's pull, preference and training routes have a command (the Ollama-native routes are not used), plus sessions, a REPL and an agent harness; CI runs against a mocked API and, end to end, against a fake xllama (`tests/fakes`, `tests/e2e`); `tests/live` against a real console. The CLI is named `xlr` on purpose: `xllama-cli` is the host-inference binary in the xllama repo.
 
 Independent project, not affiliated with or endorsed by Microsoft. Maintained by Gianluca Mazza, Independent AI consultant. **License: MIT** ([`LICENSE`](LICENSE)).
 
 ## Install
 
-Requires Python 3.11 or newer. The repo is private, so GitHub access is required.
+Requires Python 3.11 or newer.
 
 With [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv tool install git+https://github.com/gianlucamazza/xllama-remote.git
-# with the MCP client (official SDK):
+# with the MCP client (MCP Python SDK):
 uv tool install 'xllama-remote[mcp] @ git+https://github.com/gianlucamazza/xllama-remote.git'
 # with web_fetch's HTML extractor (trafilatura); extras combine: [mcp,web]
 # [daemon] adds the local runtime daemon (Starlette, Uvicorn)
