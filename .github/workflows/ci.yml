@@ -35,6 +35,8 @@ jobs:
         run: node --check src/xllama_remote/daemon/static/app.js
       - name: Build
         run: uv build
+      - name: Installed-package smoke
+        run: scripts/smoke_installed.sh dist
 
   test:
     runs-on: ubuntu-latest
