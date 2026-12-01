@@ -20,10 +20,11 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from xllama_remote.api.client import RequestProgress, XllamaClient
-from xllama_remote.api.errors import XlrError
+from xllama_remote.api.errors import ApiBusyError, XlrError
 from xllama_remote.api.wire import ModelInfo, StreamEvent
 from xllama_remote.daemon import codes, turn_end
 from xllama_remote.daemon.client import DaemonClient, DaemonError, StreamLost
+from xllama_remote.daemon.gate import MAX_WAITING_TURNS
 from xllama_remote.daemon.turn_end import Event
 from xllama_remote.harness.agent_types import (
     REPLIED,
@@ -79,6 +80,9 @@ class RemoteRuntime(RuntimeBase[S]):
         self.list_catalog: Callable[[], Downloadable] | None = None
         self.backend_kind = "openai"
         self._full = False
+        # Where a turn's ``queue`` events go when the turn itself takes no
+        # agent events (a chat turn); the REPL shows them as a status line.
+        self.on_queue: Callable[[AgentEvent], None] | None = None
 
     @property
     def client(self) -> XllamaClient | None:
@@ -270,6 +274,8 @@ class RemoteRuntime(RuntimeBase[S]):
             raise
         if end.get("type") == "cancelled":
             raise TurnCancelled()
+        if end.get("type") == "error" and end.get("code") == codes.QUEUE_TIMEOUT:
+            raise ApiBusyError(str(end.get("message")))  # exit 4, as a busy console
         if end.get("type") == "error" or not end:
             raise XlrError(str(end.get("message") or "The turn ended without an answer."))
         self._reload()
@@ -290,6 +296,11 @@ class RemoteRuntime(RuntimeBase[S]):
                 if exc.code == codes.TURN_RUNNING and time.monotonic() < deadline:
                     time.sleep(0.25)
                     continue
+                if exc.code == codes.BUSY and exc.fields.get("queue_full"):
+                    raise XlrError(
+                        f"The console queue is full ({MAX_WAITING_TURNS} waiting). "
+                        "Try again in a moment."
+                    ) from exc
                 if exc.code == codes.BUSY:
                     raise XlrError(f"{exc} Try again in a moment.") from exc
                 raise
@@ -335,6 +346,11 @@ class RemoteRuntime(RuntimeBase[S]):
                         raise
             elif kind in END:
                 end = event
+            elif kind == "queue":
+                show = on_event or self.on_queue
+                ahead = event.get("ahead")
+                if show is not None and isinstance(ahead, int):
+                    show(AgentEvent("queue", "", {"ahead": ahead}))
             elif (known := event_kind(kind)) is not None and on_event is not None:
                 data = {k: v for k, v in event.items() if k not in ("type", "message")}
                 on_event(AgentEvent(known, str(event.get("message", "")), data))

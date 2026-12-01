@@ -103,6 +103,14 @@ def _approval_timeout() -> float:
     return float(raw)
 
 
+def _queue_wait() -> float:
+    raw = cfgmod.section("daemon").get("queue_wait_s", 300)
+    ok = not isinstance(raw, bool) and isinstance(raw, int | float)
+    if not ok or not (raw == 0 or 1 <= raw <= 3600):
+        fail(ConfigError(f"[daemon] queue_wait_s must be 0 (no queue) or 1–3600 s, not {raw!r}."))
+    return float(raw)
+
+
 def _idle_close() -> float:
     raw = cfgmod.section("daemon").get("idle_close_s", DEFAULT_IDLE_CLOSE_S)
     # Below a minute it would race ordinary use (a reply being read, a reconnect).
@@ -167,6 +175,7 @@ def start_cmd(
                 trusted=lambda path: trust_mod.is_trusted(path, cfgmod.trusted_dirs()),
                 approval_timeout_s=_approval_timeout(),
                 idle_close_s=_idle_close(),
+                queue_wait_s=_queue_wait(),
                 gate=gate,
                 # The same rows as the REPL's /model, re-read: the active model
                 # changes. A failed read is an error, not an empty list.

@@ -755,7 +755,23 @@ class Repl:
     def _disable_agent_stream(self) -> None:
         self.stream_agent = False
 
+    def _queue_status(self, ahead: int) -> None:
+        """A daemon turn waiting for the console: a status line while it waits
+        (the fullscreen status, else one dim line each time it changes)."""
+        if self.screen is not None:
+            self.screen.phase(
+                render.queue_label(ahead)
+                if ahead
+                else f"Waiting for {output.literal(self.state.model or 'console default')}…"
+            )
+        elif ahead:
+            self._close_progress()
+            render.print_event(AgentEvent("queue", "", {"ahead": ahead}), literal=True)
+
     def agent_event(self, event: AgentEvent) -> None:
+        if event.kind == "queue":
+            self._queue_status(int(event.data.get("ahead") or 0))
+            return
         self._close_progress()
         if event.kind in {"tool_call", "tool_result", "denied", "retry"}:
             self._discard_agent_preview()

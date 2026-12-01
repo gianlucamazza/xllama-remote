@@ -198,3 +198,29 @@ def test_a_config_edit_keeps_the_file_permissions(isolated_config: Path) -> None
     fresh = isolated_config.parent / "new" / "config.toml"
     trust_dir(isolated_config.parent / "work", config_path=fresh)
     assert stat.S_IMODE(fresh.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("raw", ["-1", '"x"', "4000", "0.5", "true"])
+def test_daemon_queue_wait_out_of_range_is_a_config_error(isolated_config: Path, raw: str) -> None:
+    isolated_config.write_text(
+        f'base_url = "{FILE_URL}"\n[daemon]\nqueue_wait_s = {raw}\n', encoding="utf-8"
+    )
+    result = CliRunner().invoke(app, ["daemon", "start"])
+    assert result.exit_code == 2
+    assert "[daemon] queue_wait_s must be 0 (no queue) or 1–3600 s" in cli_output(result)
+
+
+@pytest.mark.parametrize(("raw", "seconds"), [("0", 0.0), ("300", 300.0), ("3600", 3600.0)])
+def test_daemon_queue_wait_accepts_zero_and_up_to_an_hour(
+    isolated_config: Path, raw: str, seconds: float
+) -> None:
+    from xllama_remote.cli.daemon import _queue_wait
+
+    isolated_config.write_text(f"[daemon]\nqueue_wait_s = {raw}\n", encoding="utf-8")
+    assert _queue_wait() == seconds
+
+
+def test_daemon_queue_wait_defaults_to_300(isolated_config: Path) -> None:
+    from xllama_remote.cli.daemon import _queue_wait
+
+    assert _queue_wait() == 300.0

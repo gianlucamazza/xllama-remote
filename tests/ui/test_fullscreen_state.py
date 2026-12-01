@@ -20,6 +20,7 @@ from tests.support.wait import until
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.wire import ModelInfo
 from xllama_remote.harness.agent_types import AgentEvent
+from xllama_remote.ui import render
 from xllama_remote.ui.fullscreen import FullscreenChat
 from xllama_remote.ui.repl import Repl, ReplState
 from xllama_remote.ui.transcript import Transcript
@@ -72,6 +73,26 @@ def test_warnings_keep_their_role() -> None:
         repl.agent_event(AgentEvent("warning", "no answer: the model returned an empty reply", {}))
         repl._warn("plain warning")
     assert screen.roles == ["warning", "warning", "warning"]
+
+
+def test_queue_status_line_shows_and_clears() -> None:
+    screen = Screen()
+    with XllamaClient(BASE_URL) as client:
+        repl = _repl(client, screen)
+        repl.agent_event(AgentEvent("queue", "", {"ahead": 2}))
+        repl.agent_event(AgentEvent("queue", "", {"ahead": 1}))
+        assert screen.phases[-1] == "waiting for the console · 1 ahead"
+        repl.agent_event(AgentEvent("queue", "", {"ahead": 0}))
+    assert screen.phases == [
+        "waiting for the console · 2 ahead",
+        "waiting for the console · 1 ahead",
+        "Waiting for current…",  # cleared: back to the turn's own status
+    ]
+    assert screen.transcript == ""  # a status, not a line of the conversation
+    # Without the fullscreen: one dim line each time the place changes, none on admission.
+    queued = AgentEvent("queue", "", {"ahead": 2})
+    assert render.format_event(queued, None) == ("dim", "· waiting for the console · 2 ahead")
+    assert render.format_event(AgentEvent("queue", "", {"ahead": 0}), None) is None
 
 
 def test_record_reaches_the_transcript_during_a_command() -> None:

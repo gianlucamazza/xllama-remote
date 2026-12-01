@@ -26,6 +26,7 @@ import httpx
 import pytest
 
 from tests.fakes.xllama import FakeXllama
+from tests.support.wait import until
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX processes and signals")
@@ -251,19 +252,26 @@ def test_one_console_request_at_a_time_and_cancel_frees_the_console(
     reader = threading.Thread(target=daemon.events, args=(one, collect))
     reader.start()
     assert texted.wait(15), seen  # the console is now in the middle of a reply
-    busy = daemon.http.post(f"/v1/sessions/{two}/messages", json={"content": "x"})
-    assert busy.status_code == 503 and busy.json()["error"]["busy_session"] == one
+    queued = daemon.http.post(f"/v1/sessions/{two}/messages", json={"content": "x"})
+    assert queued.status_code == 202  # it waits for the console instead of a 503
+    waiting: list[dict[str, Any]] = []
+    second = threading.Thread(target=daemon.events, args=(two, waiting.append))
+    second.start()
+    assert until(lambda: {"type": "queue", "ahead": 1} in waiting, 15), waiting
     start = time.monotonic()
     assert daemon.http.post(f"/v1/sessions/{one}/cancel").status_code == 202
     reader.join(15)
     # Cancel lands at the next line from the console: within a keepalive.
     assert seen[-1]["type"] == "cancelled"
     assert time.monotonic() - start < KEEPALIVE_S * 4
-    # The daemon's gate is free at once; the console notices the client left
-    # at its next write. A turn sent now may meet its 503 and retries it.
-    ok = daemon.http.post(f"/v1/sessions/{two}/messages", json={"content": "dopo"})
-    assert ok.status_code == 202
-    assert daemon.events(two)[-1]["final"] == "ok: dopo"
+    # The daemon's gate is free at once and the queued turn goes; the console
+    # notices the client left at its next write, so the queued turn may meet
+    # its 503 and retries it.
+    second.join(30)
+    assert not second.is_alive()
+    queue = [e for e in waiting if e["type"] == "queue"]
+    assert queue == [{"type": "queue", "ahead": 1}, {"type": "queue", "ahead": 0}]
+    assert waiting[-1]["final"] == "ok: x"
     assert env.fake.peak == 1 and env.fake.disconnects == 1
 
 

@@ -320,6 +320,7 @@ def _attached_repl(
             runtime=remote,
         )
         repl.accept_edits = accept_edits
+        remote.on_queue = repl.agent_event  # chat turns' queue status, as agent turns'
         repl.disable_launch_edits = lambda: daemon.update(sid, mode="default")
         repl.startup_notes.insert(0, f"attached to the local daemon ({daemon.base_url})")
         try:

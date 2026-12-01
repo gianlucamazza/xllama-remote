@@ -9,7 +9,8 @@ from __future__ import annotations
 
 BAD_REQUEST = "bad_request"
 NOT_FOUND = "not_found"
-BUSY = "busy"  # the console's single slot is held by another session
+BUSY = "busy"  # the console is held and its queue is full (or queue_wait_s = 0)
+QUEUE_TIMEOUT = "queue_timeout"  # a new turn waited queue_wait_s for the console
 NOT_COMPACTED = "not_compacted"
 SHUTTING_DOWN = "shutting_down"
 TURN_RUNNING = "turn_running"

@@ -396,6 +396,72 @@ const checks = {
     assert.ok(text.includes("invalid reply") && !text.includes("returned no answer"), text);
   },
 
+  async "queue event shows and clears the waiting note; Stop cancels"() {
+    const env = boot({ store: { "xlr-open": "A" }, routes: [
+      [(p) => p === "/v1/sessions/A", () => session("A", true)],
+      [(p, i) => p === "/v1/sessions/A/cancel" && i.method === "POST",
+       () => ({ ok: true, status: 204, json: async () => null })],
+    ] });
+    await tick();
+    const notes = () => env.get("messages").children.filter((n) => n.className === "note queue");
+    env.streams[0].push(frame("e.1-0", { type: "turn" }) +
+                        frame("e.1-1", { type: "queue", ahead: 2 }));
+    await tick();
+    assert.strictEqual(notes().length, 1);
+    assert.strictEqual(notes()[0].textContent, "Waiting for the console (2 ahead)…");
+    env.streams[0].push(frame("e.1-2", { type: "queue", ahead: 1 }));
+    await tick();
+    assert.strictEqual(notes().length, 1);  // updated in place, not a second note
+    assert.strictEqual(notes()[0].textContent, "Waiting for the console (1 ahead)…");
+    env.streams[0].push(frame("e.1-3", { type: "queue", ahead: 0 }));
+    await tick();
+    assert.strictEqual(notes().length, 0);
+    // Stop while queued: the cancel is sent and the cancelled end removes the note.
+    const env2 = boot({ store: { "xlr-open": "A" }, routes: [
+      [(p) => p === "/v1/sessions/A", () => session("A", true)],
+      [(p, i) => p === "/v1/sessions/A/cancel" && i.method === "POST",
+       () => ({ ok: true, status: 204, json: async () => null })],
+    ] });
+    await tick();
+    env2.streams[0].push(frame("e.2-0", { type: "turn" }) +
+                         frame("e.2-1", { type: "queue", ahead: 1 }));
+    await tick();
+    assert.strictEqual(env2.get("stop").hidden, false);
+    await env2.get("stop").fire("click");
+    assert.strictEqual(sent(env2, "POST").filter((r) => r.path.endsWith("/cancel")).length, 1);
+    env2.streams[0].push(frame("e.2-2", { type: "cancelled", message: "cancelled" }));
+    await tick();
+    const left = env2.get("messages").children.filter((n) => n.className === "note queue");
+    assert.strictEqual(left.length, 0);
+    assert.ok(env2.get("messages").textContent.includes("Stopped"));
+    assert.strictEqual(env2.get("send").disabled, false);
+  },
+
+  async "queue_timeout and a full queue are explained"() {
+    const env = boot({ store: { "xlr-open": "A" }, routes: [
+      [(p) => p === "/v1/sessions/A", () => session("A", true)],
+    ] });
+    await tick();
+    env.streams[0].push(frame("e.1-0", { type: "queue", ahead: 1 }) +
+      frame("e.1-1", { type: "error", code: "queue_timeout",
+                       message: "Waited 300 s for the console; nothing was sent. Try again." }));
+    await tick();
+    const text = env.get("messages").textContent;
+    assert.ok(text.includes("Waited 300 s") && !text.includes("Error:"), text);
+    assert.ok(!text.includes("ahead"), text);
+    const full = boot({ store: { "xlr-open": "B" }, routes: [
+      [(p) => p === "/v1/sessions/B", () => session("B")],
+      [(p) => p === "/v1/sessions/B/messages", () => json(503, { error: { code: "busy",
+        message: "busy", busy_session: "A", queue_full: true } })],
+    ] });
+    await tick();
+    full.get("input").value = "hi";
+    await full.get("send-form").fire("submit");
+    await tick();
+    assert.ok(full.get("chat-banner").textContent.includes("The console queue is full"),
+              full.get("chat-banner").textContent);
+  },
+
   async "a duplicated tab gets its own client id"() {
     const env = boot({ store: { "xlr-client": "web-copied" }, windowName: "" });
     await tick();

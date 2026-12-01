@@ -13,10 +13,15 @@ import pytest
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
 
+from tests.support.clock import Clock
 from tests.support.daemon import Console, _reply, _setup, _slow_stream, _wait_idle
+from tests.support.wait import until
+from xllama_remote.api.errors import ApiBusyError, XlrError
 from xllama_remote.api.wire import StreamEvent
 from xllama_remote.daemon.client import DaemonClient
+from xllama_remote.daemon.gate import MAX_WAITING_TURNS
 from xllama_remote.daemon.remote import RemoteRuntime
+from xllama_remote.harness.agent_types import AgentEvent
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.permissions import ApprovalRequest
 from xllama_remote.harness.runtime import ConversationState
@@ -211,3 +216,37 @@ def test_the_clients_profile_does_not_overwrite_the_daemons_settings() -> None:
     remote.apply_profile(resolve("lfm25-350m", backend="xllama", database={}))
     st = remote.state
     assert (st.n_ctx, st.max_tokens, st.max_tools) == (8192, 1536, 9)
+
+
+def test_a_queued_turn_shows_its_place_a_timeout_is_busy_and_a_full_queue_says_so(
+    tmp_path: Path,
+) -> None:
+    console = Console()
+    console.gate = threading.Event()
+    http, service, store, _ = _setup(tmp_path, console)
+    clock = Clock()
+    service.clock = service.gate.clock = clock
+    holder = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    assert http.post(f"/v1/sessions/{holder}/messages", json={"content": "a"}).status_code == 202
+    assert console.entered.wait(5)
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    rt = _remote(http, sid)
+    seen: list[AgentEvent] = []
+    rt.on_queue = seen.append  # a chat turn takes no agent events of its own
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        turn = pool.submit(rt.chat_turn, "c")
+        assert until(lambda: seen == [AgentEvent("queue", "", {"ahead": 1})])
+        clock.advance(service.queue_wait_s)
+        with pytest.raises(ApiBusyError, match="Waited 300 s for the console") as timed_out:
+            turn.result(timeout=10)
+    assert timed_out.value.exit_code == 4  # `xlr run`: busy
+    assert store.load(sid).messages == []
+    for _ in range(MAX_WAITING_TURNS):  # other turns fill the queue
+        service.gate.reserve_waiting()
+    with pytest.raises(XlrError) as full:
+        rt.chat_turn("c")
+    assert str(full.value) == "The console queue is full (4 waiting). Try again in a moment."
+    for _ in range(MAX_WAITING_TURNS):
+        service.gate.release_waiting()
+    console.gate.set()
+    _wait_idle(service, holder)
