@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import difflib
 import json
 import os
@@ -16,7 +17,7 @@ from xllama_remote.api import catalog
 from xllama_remote.api import config as cfgmod
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import ConfigError, XlrError
-from xllama_remote.api.wire import ModelInfo
+from xllama_remote.api.wire import ModelInfo, origin_of, trained_of
 from xllama_remote.cli.state import JsonOpt, State, fail, state
 from xllama_remote.harness import model_choice
 from xllama_remote.harness.model_choice import Downloadable
@@ -32,11 +33,14 @@ def register(app: typer.Typer) -> None:
 
 
 def model_status(model: ModelInfo, *, default: str | None = None) -> str:
-    """Status words of a ``model ls`` row: ``loaded``, ``default``, and the
-    role of a model that is not for chat."""
+    """Status words of a ``model ls`` row: ``loaded``, ``default``,
+    ``trained`` (on the console, xllama #1072), and the role of a model that
+    is not for chat."""
     words = ["loaded"] if model.active else []
     if default is not None and model.id == default:
         words.append("default")
+    if model.is_trained:
+        words.append("trained")
     if not catalog.is_chat(model.id, model.raw):
         words.append(catalog.facts(model.id, model.raw)["role"] or "not for chat")
     return " · ".join(words)
@@ -48,7 +52,10 @@ def format_model_lines(models: list[ModelInfo], *, default: str | None = None) -
     cells = []
     for m in models:
         name = catalog.facts(m.id, m.raw)["display"] or ""
-        cells.append((m.id, model_status(m, default=default), name if name != m.id else ""))
+        name = name if name != m.id else ""
+        if m.trained and m.trained.base:
+            name = " · ".join(filter(None, (name, f"base {m.trained.base}")))
+        cells.append((m.id, model_status(m, default=default), name))
     return model_choice.columns(cells)
 
 
@@ -66,6 +73,11 @@ def _info(
         data.update(catalog.facts(model_id, reported))
         data["chat"] = catalog.is_chat(model_id, reported)
     data.update(prof.as_dict())
+    # Where the files came from and what a trained model was trained from
+    # (xllama #1072); None from a server that does not say.
+    data["origin"] = origin_of(reported or {})
+    trained = trained_of(reported or {})
+    data["trained"] = dataclasses.asdict(trained) if trained else None
     return data
 
 
@@ -122,12 +134,41 @@ def show(
     con.print(f"{model_id}  {title}  (backend: {backend})".rstrip(), markup=False)
     status = "active" if info["active"] else "available" if on_backend else "not on this backend"
     con.print(f"  status: {status}", markup=False)
+    for line in origin_lines(info["origin"], info["trained"]):
+        con.print(f"  {line}", markup=False)
     src = info["sources"]
     for name in ("n_ctx", "tools", "reasoning", "languages", *SAMPLING_FIELDS, "max_tools"):
         value = info[name]
         shown = ", ".join(value) if isinstance(value, list) else value
         ignored = "  (ignored by this backend)" if name in info["sampling_ignored"] else ""
         con.print(f"  {name}: {shown}  [{src.get(name, 'default')}]{ignored}", markup=False)
+
+
+ORIGIN_WORDS = {
+    "catalogue": "the console's catalogue",
+    "override": "the console's own manifest (override)",
+    "trained": "trained on the console",
+    "custom": "files the catalogue does not describe",
+}
+
+
+def origin_lines(origin: str | None, trained: dict[str, Any] | None) -> list[str]:
+    """``model show``: where the model's files came from (xllama #1072) and,
+    for a trained model, its base, when and on how many samples. Nothing for a
+    server that does not say."""
+    if origin is None:
+        return []
+    lines = [f"origin: {ORIGIN_WORDS.get(origin, origin)}"]
+    if trained is None:
+        return lines
+    base, source = trained.get("base"), trained.get("base_source")
+    if base:
+        lines.append(f"base: {base}" + (f" ({source})" if source else ""))
+    elif source:
+        lines.append(f"base: {source}")
+    known = {k: trained.get(k) for k in ("method", "created", "samples")}
+    lines += [f"{k}: {v}" for k, v in known.items() if v is not None]
+    return lines
 
 
 @model_app.command("use")
@@ -193,6 +234,20 @@ def _catalogue_id(items: Downloadable, model_id: str) -> str:
     return found.id
 
 
+def _refuse_trained(listed: list[ModelInfo], model_id: str) -> None:
+    """A model trained on the console (xllama #1072) is not in any catalogue:
+    say so instead of "not in the console's catalogue" and a failed pull."""
+    found = next((m for m in listed if m.id.lower() == model_id.lower()), None)
+    if found is None or not found.is_trained:
+        return
+    base = found.trained.base if found.trained else None
+    since = f" (from {base})" if base else ""
+    raise XlrError(
+        f"{found.id} is a model trained on the console{since}: it is already there "
+        "and cannot be pulled."
+    )
+
+
 @model_app.command("pull")
 def pull(
     ctx: typer.Context,
@@ -205,7 +260,11 @@ def pull(
     try:
         with st.client() as client:
             st.require(client, "pull", "xlr model pull")
-            model_id = _catalogue_id(st.catalog_or_empty(client), model_id)
+            items = st.catalog_or_empty(client)
+            if items and not any(i.id.lower() == model_id.lower() for i in items):
+                # Not a catalogue id: maybe a model trained on the console.
+                _refuse_trained(st.models_or_empty(client), model_id)
+            model_id = _catalogue_id(items, model_id)
             if as_json:
                 for record in client.pull(model_id):
                     output.emit_jsonl(record)

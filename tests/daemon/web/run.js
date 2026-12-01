@@ -181,6 +181,26 @@ const checks = {
     assert.strictEqual(env.log.filter((r) => r.path === "/v1/models").length, 2);
   },
 
+  async "a model trained on the console says what it was trained from"() {
+    const models = [
+      ...MODELS,
+      { id: "personalized", display: "Personalized", active: false, on_backend: true,
+        origin: "trained", trained_from: "lfm25-350m" },
+      { id: "own", display: null, active: false, on_backend: true, origin: "trained",
+        trained_from: null },
+    ];
+    const env = boot({ store: { "xlr-open": "A" }, models, routes: [
+      [isGet("/v1/sessions/A"), () => session("A")],
+    ] });
+    await tick();
+    const labels = env.get("model").children.map((o) => o.textContent);
+    assert.ok(labels[3].includes("Personalized") && labels[3].includes("trained from lfm25-350m"),
+      labels[3]);
+    assert.ok(labels[4].includes("trained on the console"), labels[4]);
+    // Rows without an origin (an older console) are labelled as before.
+    assert.ok(!labels[1].includes("trained"), labels[1]);
+  },
+
   async "the session's model matches a listed one ignoring case and :latest"() {
     const env = boot({ store: { "xlr-open": "A" }, models: MODELS, routes: [
       [isGet("/v1/sessions/A"), () => session("A", false, { model: "M:latest" })],

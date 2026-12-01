@@ -408,6 +408,10 @@ function renderModels() {
   for (const row of state.models) {
     const marks = [];
     if (row.active) marks.push("active");
+    // A model trained on the console (xllama #1072): what it was trained from.
+    if (row.origin === "trained") {
+      marks.push(row.trained_from ? "trained from " + visible(row.trained_from) : "trained on the console");
+    }
     if (!row.on_backend) marks.push(row.pullable === false ? "cannot download now" : "not downloaded");
     let label = visible(row.id);
     if (row.display && row.display !== row.id) label += " · " + visible(row.display);

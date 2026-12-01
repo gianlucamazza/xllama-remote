@@ -219,3 +219,39 @@ def test_display_comes_from_the_server_then_the_catalogue_then_models_dev() -> N
     assert resolve("m2", backend="openai", overrides={}, database={}).display is None
     named = resolve("m2", backend="openai", overrides={"display": "Mine"}, database={})
     assert named.display == "Mine"
+
+
+TRAINED = {
+    "id": "personalized",
+    "display": "Personalized (from your feedback)",
+    "kind": "gguf",
+    "origin": "trained",
+    "trained": {"base": "lfm25-350m", "base_source": "catalogue", "samples": 12},
+    "capabilities": {"tools": True},
+}
+
+
+def test_a_trained_model_falls_back_to_its_bases_catalogue_entry() -> None:
+    """xllama #1072: what the server does not report about a trained model is
+    its base's; what it reports still wins."""
+    prof = models.resolve("personalized", backend="xllama", entry=TRAINED, overrides={})
+    assert prof.n_ctx == 2048 and prof.sources["n_ctx"] == "xllama (base lfm25-350m)"
+    assert prof.languages is not None and prof.languages[:2] == ("en", "ar")
+    assert prof.sources["languages"] == "xllama (base lfm25-350m)"
+    assert prof.display == "Personalized (from your feedback)"
+    assert prof.sources["display"] == "backend" and prof.sources["tools"] == "backend"
+    reported = models.resolve(
+        "personalized", backend="xllama", entry={**TRAINED, "n_ctx": 4096}, overrides={}
+    )
+    assert reported.n_ctx == 4096 and reported.sources["n_ctx"] == "backend"
+
+
+def test_a_trained_model_without_a_known_base_keeps_its_own_lookup() -> None:
+    for trained in ({"base": None, "base_source": "custom"}, {"base": "not-a-catalogue-id"}):
+        entry = {**TRAINED, "trained": trained}
+        prof = models.resolve("personalized", backend="xllama", entry=entry, overrides={})
+        assert prof.languages is None and prof.sources["n_ctx"] == "xllama"
+    # A console before #1072 does not say: the base is never guessed.
+    old = {k: v for k, v in TRAINED.items() if k not in ("origin", "trained")}
+    prof = models.resolve("personalized", backend="xllama", entry=old, overrides={})
+    assert prof.languages is None and prof.sources["n_ctx"] == "xllama"

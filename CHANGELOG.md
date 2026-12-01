@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Shell completion is documented** (xlr --install-completion / --show-completion), and the --help footer points to it.
 - **«Use with other tools»** in the README: pointing an OpenAI-compatible tool at the console, with its limits.
 - The README shows the terminal UI in a conversation (docs/media/xlr-tui-conversation.gif).
+- **Models trained on the console say so, and what they were trained from** (xllama #1072). xlr reads the new `origin` and `trained` fields of /v1/models when present: `xlr model ls`, the /model picker and the web client mark a trained model with its base, `xlr model show` prints its origin, base, method, date and samples (also in `--json`), its context and languages fall back to the base's catalogue entry where the console reports none, and `xlr model pull` of a trained id says it cannot be pulled. `xlr train status` names the published model. Older consoles omit the fields and nothing changes.
 
 ### Changed
 

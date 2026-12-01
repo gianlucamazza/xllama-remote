@@ -143,3 +143,52 @@ def test_rows_show_what_the_model_can_do_and_a_model_outside_the_catalogue() -> 
     # Another backend reports no catalogue at all: no such words.
     other = mc.choices([ModelInfo("gpt-x")], "openai", [])
     assert mc.row_lines(other) == ["gpt-x"]
+
+
+def _trained(base: str | None, display: str | None = "Personalized") -> ModelInfo:
+    from xllama_remote.api.wire import parse_model
+
+    entry: dict[str, object] = {
+        "id": "personalized",
+        "origin": "trained",
+        "trained": {"base": base, "base_source": "catalogue" if base else "custom"},
+    }
+    if display:
+        entry["display"] = display
+    return parse_model(entry)
+
+
+def test_a_trained_model_is_its_own_row_not_one_outside_the_catalogue() -> None:
+    """xllama #1072: the row says what the model was trained from."""
+    from xllama_remote.api.wire import parse_model
+
+    listed = [parse_model({"id": "lfm25-350m", "active": True, "origin": "catalogue"})]
+    rows = mc.choices([*listed, _trained("lfm25-350m", display=None)], "xllama", [])
+    row = next(r for r in rows if r.id == "personalized")
+    assert row.trained and row.trained_from == "lfm25-350m" and not row.outside_catalogue
+    assert mc.row_status(row) == "trained"
+    assert mc.row_name(row) == "base lfm25-350m"
+    assert mc.row_label(row) == "personalized  [trained from lfm25-350m]"
+    # Ordering is unchanged: the loaded model first, then A–Z.
+    assert [r.id for r in rows] == ["lfm25-350m", "personalized"]
+
+    named = mc.choices([_trained("lfm25-350m")], "xllama", [])[0]
+    assert mc.row_name(named) == "Personalized · base lfm25-350m"
+    assert mc.row_label(named) == "personalized  Personalized  [trained from lfm25-350m]"
+    unknown = mc.choices([_trained(None)], "xllama", [])[0]
+    assert mc.row_name(unknown) == "Personalized"
+    assert mc.row_label(unknown).endswith("[trained on the console]")
+
+
+def test_origin_decides_outside_the_catalogue_when_the_console_says_it() -> None:
+    from xllama_remote.api.wire import parse_model
+
+    listed = [
+        parse_model({"id": "mine", "origin": "custom"}),
+        parse_model({"id": "ops", "origin": "override"}),
+        parse_model({"id": "legacy"}),  # an older console: no display name, no origin
+    ]
+    rows = {r.id: r for r in mc.choices(listed, "xllama", [])}
+    assert rows["mine"].outside_catalogue and not rows["ops"].outside_catalogue
+    assert rows["legacy"].outside_catalogue and rows["legacy"].origin is None
+    assert mc.row_status(rows["legacy"]) == ""

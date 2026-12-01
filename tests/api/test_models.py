@@ -7,7 +7,7 @@ import respx
 from typer.testing import CliRunner
 
 from tests.conftest import BASE_URL
-from xllama_remote.api.wire import ModelInfo, parse_model
+from xllama_remote.api.wire import ModelInfo, TrainedInfo, parse_model
 from xllama_remote.cli import app, format_model_lines
 
 MODELS_BODY = {
@@ -61,3 +61,59 @@ def test_models_command_highlights_active_entry(runner: CliRunner, configured_en
     assert "lfm25-230m" in result.output
     loaded_lines = [line for line in lines if "loaded" in line]
     assert len(loaded_lines) == 1 and loaded_lines[0].startswith("lfm25-350m  loaded · default")
+
+
+def test_parse_model_reads_origin_and_trained_when_present() -> None:
+    """xllama #1072, read when present: never an error, unknown values dropped."""
+    entry = {
+        "id": "personalized",
+        "origin": "trained",
+        "trained": {
+            "base": "lfm25-350m",
+            "base_source": "catalogue",
+            "method": "partial_ft",
+            "created": "2026-12-01T21:00:00Z",
+            "samples": 12,
+        },
+    }
+    info = parse_model(entry)
+    assert info.origin == "trained" and info.is_trained
+    assert info.trained == TrainedInfo(
+        "lfm25-350m", "catalogue", "partial_ft", "2026-12-01T21:00:00Z", 12
+    )
+    assert parse_model({"id": "a", "origin": "catalogue"}).trained is None
+    # Older consoles omit both; an unknown origin is "not said".
+    old = parse_model({"id": "a"})
+    assert old.origin is None and old.trained is None and not old.is_trained
+    assert parse_model({"id": "a", "origin": "elsewhere"}).origin is None
+    # Malformed trained fields are dropped, not raised.
+    odd = parse_model(
+        {"id": "p", "origin": "trained", "trained": {"base": 3, "samples": "12", "created": ""}}
+    )
+    assert odd.trained == TrainedInfo()
+    assert parse_model({"id": "p", "origin": "trained", "trained": []}).trained == TrainedInfo()
+    assert parse_model({"id": "p", "origin": "trained", "trained": {"samples": -1}}).trained == (
+        TrainedInfo()
+    )
+
+
+def test_model_lines_mark_a_trained_model_and_its_base() -> None:
+    trained = parse_model(
+        {
+            "id": "personalized",
+            "display": "Personalized",
+            "origin": "trained",
+            "trained": {"base": "lfm25-350m"},
+        }
+    )
+    lines = format_model_lines([ModelInfo(id="lfm25-350m", active=True), trained])
+    assert lines[1].split() == [
+        "personalized",
+        "trained",
+        "Personalized",
+        "·",
+        "base",
+        "lfm25-350m",
+    ]
+    nobase = parse_model({"id": "own", "origin": "trained", "trained": {"base": None}})
+    assert format_model_lines([nobase])[0].split() == ["own", "trained"]

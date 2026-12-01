@@ -16,7 +16,7 @@ pytest.importorskip("starlette", reason="the [daemon] extra")
 from starlette.testclient import TestClient
 
 from tests.conftest import needs
-from xllama_remote.api.wire import CatalogItem, ModelInfo
+from xllama_remote.api.wire import CatalogItem, ModelInfo, parse_model
 from xllama_remote.daemon import app as app_mod
 from xllama_remote.harness import model_choice
 
@@ -157,6 +157,10 @@ def _models() -> list[ModelInfo]:
     ]
 
 
+# A backend that does not say where a model came from (an older console).
+NO_ORIGIN = {"origin": None, "trained_from": None}
+
+
 def test_models_lists_the_chat_models_like_the_repl(tmp_path: Path) -> None:
     from tests.support.daemon import Console, _setup
 
@@ -165,8 +169,10 @@ def test_models_lists_the_chat_models_like_the_repl(tmp_path: Path) -> None:
     assert reply.status_code == 200
     assert reply.json() == {
         "models": [  # chat models only, the active one first
-            {"id": "m", "display": None, "active": True, "on_backend": True, "pullable": True},
-            {"id": "other", "display": None, "active": False, "on_backend": True, "pullable": True},
+            {"id": "m", "display": None, "active": True, "on_backend": True, "pullable": True}
+            | NO_ORIGIN,
+            {"id": "other", "display": None, "active": False, "on_backend": True, "pullable": True}
+            | NO_ORIGIN,
         ]
     }
     unauthorized = http.get("/v1/models", headers={"authorization": "Bearer nope"})
@@ -189,6 +195,26 @@ def test_models_on_xllama_also_shows_what_is_not_downloaded(tmp_path: Path) -> N
     later = [(r["id"], r["pullable"]) for r in rows if not r["on_backend"]]
     assert later == [("blocked", False), ("pull-me", True)]  # the console's own catalogue
     assert "emb" not in {r["id"] for r in rows}
+
+
+def test_models_say_what_a_trained_model_was_trained_from(tmp_path: Path) -> None:
+    """xllama #1072: the row carries the model's origin and its base."""
+    from tests.support.daemon import Console, _setup
+
+    trained = parse_model(
+        {
+            "id": "personalized",
+            "display": "Personalized (from your feedback)",
+            "origin": "trained",
+            "trained": {"base": "lfm25-350m", "base_source": "catalogue", "samples": 12},
+        }
+    )
+    listed = [parse_model({"id": "m", "active": True, "origin": "catalogue"}), trained]
+    http, _, _, _ = _setup(tmp_path, Console(), models=listed, backend_kind="xllama")
+    rows = {r["id"]: r for r in http.get("/v1/models").json()["models"]}
+    assert rows["personalized"]["origin"] == "trained"
+    assert rows["personalized"]["trained_from"] == "lfm25-350m"
+    assert rows["m"]["origin"] == "catalogue" and rows["m"]["trained_from"] is None
 
 
 def test_models_is_empty_when_the_backend_lists_nothing(tmp_path: Path) -> None:
