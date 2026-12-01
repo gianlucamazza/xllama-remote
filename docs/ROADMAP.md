@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.11.1 (released 2026-12-01)
+
+`xlr train status` shows the samples by origin and whether LAN samples train the console's model (xllama #929; #153).
+
 ## v0.11.0 (released 2026-12-01)
 
 Download suggestions come from the console's `GET /api/catalog` (size, whether a pull would pass now; none on older consoles, with the reason); the model picker shows what each model can do, models outside the catalogue, and where each sampling value comes from (#151).
