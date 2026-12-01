@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.10.0 (released 2026-12-01)
+
+The system prompt names the model and says it runs in xlr (#149): gemma4-e2b identity 6/8 → 8/8, lfm25-8b-a1b invented makers 5/8 → 1/8, v1 unchanged within noise. New `persona` eval suite.
+
 ## v0.9.0 (released 2026-11-30)
 
 Pickers in the fullscreen chat fill the screen, scroll from their real height and take the mouse (#143); ARCHITECTURE and the README match xllama's LAN API again (#142).
