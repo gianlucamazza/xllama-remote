@@ -29,7 +29,7 @@ class CatalogEntry:
     kind: Kind
     role: str = ""
     n_ctx: int = DEFAULT_N_CTX
-    tools: bool = False  # validated for tool proposals (api-tools-matrix-1231)
+    tools: bool = False  # tested for tool proposals
     reasoning: bool = False  # emits <think>…</think> before answering
     languages: tuple[str, ...] | None = None  # from the model card
     # Model card sampling recommendations; None = the server's default.
