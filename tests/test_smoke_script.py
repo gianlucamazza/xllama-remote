@@ -53,10 +53,24 @@ def test_id_token_only_on_publish() -> None:
     assert not any("id-token" in line for line in _lines("ci.yml"))
 
 
-def test_release_smoke_runs_before_upload() -> None:
+def test_release_smoke_is_its_own_job_and_gates_publish() -> None:
     build = _job("release.yml", "build")
-    assert _index(build, SMOKE) < _index(build, "actions/upload-artifact")
-    assert "    needs: build" in _job("release.yml", "publish")
+    smoke = _job("release.yml", "smoke")
+    publish = _job("release.yml", "publish")
+    # The job that produces the publish artifact runs no smoke.
+    assert not any(SMOKE in line for line in build)
+    _index(build, "actions/upload-artifact")
+    # The smoke job runs the script on the built artifact, read-only.
+    assert "    needs: build" in smoke
+    assert _index(smoke, "actions/download-artifact") < _index(smoke, f"{SMOKE} dist")
+    assert _index(smoke, "    permissions:") + 1 == _index(smoke, "contents: read")
+    assert sum(line.strip().startswith("contents:") for line in smoke) == 1
+    assert not any("id-token" in line or "write" in line for line in smoke)
+    assert "persist-credentials: false" in "\n".join(smoke)
+    # Publish waits for both; id-token stays on publish only.
+    assert "    needs: [build, smoke]" in publish
+    assert sum("id-token" in line for line in _lines("release.yml")) == 1
+    assert sum("id-token: write" in line for line in publish) == 1
 
 
 def test_ci_lint_job_runs_the_smoke() -> None:
