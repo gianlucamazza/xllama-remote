@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.2] - 2026-12-01
+
+Since v0.11.1, tagged `v0.11.2`: the repository is ready to be public and the package can be uploaded to PyPI (#155, #156).
+
+### Added
+
+- **Releases go to PyPI from a tag.** `.github/workflows/release.yml` runs only when a `v*` tag is pushed: it checks that the tag matches the package version, builds the package and publishes it through PyPI trusted publishing (no stored token), behind the `pypi` environment.
+- **`NOTICE`** lists the dependencies and the extras with their licenses. It ships in the wheel and the sdist with `LICENSE` (`license-files`).
+
+### Changed
+
+- **PyPI upload is allowed.** The `Private :: Do Not Upload` classifier is gone (#156). The superseded `License ::` classifier is gone too; `license = "MIT"` stays, and the build needs `hatchling>=1.27`.
+- **Docs for a public repository.** New README (install from PyPI or git, the trusted-LAN warning, the disclaimer), security reports through GitHub private vulnerability reporting, generic notes for the console scripts, and no private-repository wording left.
+- **Tests use documentation addresses** (RFC 5737) where they named a LAN address. Same assertions.
+
 ## [0.11.1] - 2026-12-01
 
 Since v0.11.0, tagged `v0.11.1`: `xlr train status` shows the samples by origin and whether LAN samples train (xllama #929; #153).
@@ -405,7 +420,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.2...HEAD
+[0.11.2]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.9.0...v0.10.0
