@@ -71,4 +71,4 @@ Point `xlr` at the tunnel’s local URL. Still do not publish that port.
 
 ## Reporting
 
-This repo is private. Report security issues to the maintainer: Gianluca Mazza (GitHub `@gianlucamazza`).
+Please do not open a public issue for a security problem. Report it privately through GitHub's private vulnerability reporting: the **Security** tab of this repository → **Report a vulnerability**. The maintainer is Gianluca Mazza (GitHub `@gianlucamazza`). Do not include console addresses, tokens or prompts you would not want published.

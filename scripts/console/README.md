@@ -13,19 +13,20 @@ backports. Their receipts live in the xllama repository, under `bench/results/`.
 Both take `--base-url` (the default is the active xlr profile's) and write
 JSON reports to `--out`; `--help` lists the rest.
 
-## Rules for the console
+## Running them on a console
 
-The console has one compute slot and is shared.
+A console serves one request at a time.
 
-- Agree a slot before a long run. A run holds the slot for its whole length,
-  and a request from someone else in the middle disturbs both: a 503, and a
+- Run on a console nobody else is using. A run holds it for its whole length,
+  and another client's request in the middle disturbs both: a 503, and a
   prefix cache that is no longer the one each arm built.
 - One request at a time. The scripts never send in parallel.
-- Never reinstall the revision already installed: an in-place reinstall of the
-  same version can leave the LAN port timing out (xllama #603). Install only a
-  higher revision. An in-place downgrade is not possible.
+- Do not sideload the same package revision again over the one already
+  there: an in-place re-sideload of the same version can leave the LAN port
+  timing out (xllama #603). Sideload only a higher revision. An in-place
+  downgrade is not possible.
 - To compare two builds, run the same script, models, seeds and order on each,
   and keep each phase's output separate (`--phase before`/`after`).
-- Before publishing receipts in xllama, redact them: the console's address
-  reads `console`, temporary paths read `/tmp/eval-<dir>`, and there is no client
-  name or version. The harness is not part of the receipts.
+- Before sharing a report, redact it: the console's address reads `console`,
+  temporary paths read `/tmp/eval-<dir>`, and there is no client name or
+  version.

@@ -6,7 +6,7 @@ xllama already exposes an OpenAI-compatible LAN HTTP endpoint. The missing piece
 
 ## Why a separate repo
 
-The console app owns models, sampling, and process lifetime. A remote CLI should not copy that. Putting `xlr` in its own private repository keeps the client thin, lets it version against the published API contract, and avoids colliding with `xllama-cli`, the host-inference binary in the xllama repo.
+The console app owns models, sampling, and process lifetime. A remote CLI should not copy that. Putting `xlr` in its own repository keeps the client thin, lets it version against the published API contract, and avoids colliding with `xllama-cli`, the host-inference binary in the xllama repo.
 
 ## Principles
 

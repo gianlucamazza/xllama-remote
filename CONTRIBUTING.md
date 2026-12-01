@@ -1,6 +1,6 @@
 # Contributing
 
-This is a private repository. Inference stays on the backend: changes belong to the client, the agent harness or the docs.
+Inference stays on the backend: changes belong to the client, the agent harness or the docs.
 
 Maintainer: Gianluca Mazza, Independent AI consultant.
 

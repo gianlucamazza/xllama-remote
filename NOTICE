@@ -1,0 +1,26 @@
+xllama-remote
+Copyright (c) 2026 Gianluca Mazza
+Licensed under the MIT License; see LICENSE.
+
+xllama-remote does not bundle third-party code. Its dependencies are
+installed separately from PyPI, and each one ships its own license and
+notices. They are listed here for reference only.
+
+Runtime dependencies
+  filelock          MIT           https://pypi.org/project/filelock/
+  httpx             BSD-3-Clause  https://pypi.org/project/httpx/
+  platformdirs      MIT           https://pypi.org/project/platformdirs/
+  prompt-toolkit    BSD-3-Clause  https://pypi.org/project/prompt-toolkit/
+  rich              MIT           https://pypi.org/project/rich/
+  tomli-w           MIT           https://pypi.org/project/tomli-w/
+  typer             MIT           https://pypi.org/project/typer/
+
+Optional extras
+  [eval]    lingua-language-detector  Apache-2.0    https://pypi.org/project/lingua-language-detector/
+  [daemon]  starlette                 BSD-3-Clause  https://pypi.org/project/starlette/
+  [daemon]  uvicorn                   BSD-3-Clause  https://pypi.org/project/uvicorn/
+  [mcp]     mcp                       MIT           https://pypi.org/project/mcp/
+  [web]     trafilatura               Apache-2.0    https://pypi.org/project/trafilatura/
+
+Their transitive dependencies carry their own licenses (among them
+MPL-2.0 for certifi and PSF-2.0 for typing-extensions).

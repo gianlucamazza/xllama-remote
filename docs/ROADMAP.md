@@ -146,6 +146,6 @@ Open: per-model sampling in `/v1/models` and the manifest (xllama #622, #643; v1
 ## Not planned
 
 - Running inference on the PC
-- Public package or binary distribution while the repo is private (`uv tool install` covers it)
+- Binary distribution (the Python package covers it)
 
 How it is built: [`ARCHITECTURE.md`](ARCHITECTURE.md). Release notes: [`CHANGELOG.md`](../CHANGELOG.md).
