@@ -9,8 +9,10 @@ included) and the backend kind; no I/O, so every rule is testable.
 * An id is matched ignoring case, and ``name`` matches a listed
   ``name:latest`` (Ollama); the server's spelling wins.
 * Only xllama's list is authoritative (every servable on-device model): an
-  unlisted id is refused there, with ``xlr model pull ID`` for a catalogue
-  chat model not downloaded yet, else close ids. Other backends may serve
+  unlisted id is refused there, with ``xlr model pull ID`` for a chat model
+  of the console's own catalogue (``GET /api/catalog``) not downloaded yet,
+  else close ids. Models to download come from that catalogue only, never
+  from a copy kept by xlr; a console without it gets no suggestions. Other backends may serve
   ids they do not list (OpenRouter ``:online`` variants, Ollama bare names,
   proxies with partial lists), so an unlisted id is tried, with a warning.
 * When the backend lists nothing (an empty or failed ``/v1/models``) nothing
@@ -20,11 +22,15 @@ included) and the backend kind; no I/O, so every rule is testable.
 from __future__ import annotations
 
 import difflib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 from xllama_remote.api import catalog
-from xllama_remote.api.wire import ModelInfo
+from xllama_remote.api.wire import CatalogItem, ModelInfo
+
+# What the console can download: GET /api/catalog, or None when it predates it.
+Downloadable = Sequence[CatalogItem] | None
+TOO_OLD = "this console predates /api/catalog, so xlr suggests no models to download"
 
 
 @dataclass(frozen=True)
@@ -49,6 +55,14 @@ class ModelChoice:
     chat: bool
     on_backend: bool
     default: bool = False  # the saved default for new sessions
+    # What the backend reports (None: it does not say).
+    tools: bool | None = None
+    reasoning: bool | None = None
+    # xllama: a downloaded model that is not in the catalogue (no display name).
+    outside_catalogue: bool = False
+    # Rows to download: the approximate size and whether a pull would pass now.
+    size_bytes: int = 0
+    pullable: bool = True
 
 
 def _close(model_id: str, ids: Sequence[str]) -> list[str]:
@@ -57,8 +71,14 @@ def _close(model_id: str, ids: Sequence[str]) -> list[str]:
     return [lowered[f] for f in found]
 
 
-def validate(model_id: str, listed: Sequence[ModelInfo] | None, backend: str) -> Verdict:
-    """Check ``model_id`` against the backend's list (see module doc)."""
+def validate(
+    model_id: str,
+    listed: Sequence[ModelInfo] | None,
+    backend: str,
+    downloadable: Callable[[], Downloadable] | None = None,
+) -> Verdict:
+    """Check ``model_id`` against the backend's list (see module doc).
+    ``downloadable`` is read only for an id xllama does not list."""
     if not listed:
         return Verdict(model_id)
     by_id = {m.id: m for m in listed}
@@ -80,11 +100,19 @@ def validate(model_id: str, listed: Sequence[ModelInfo] | None, backend: str) ->
     hint = f" (did you mean {', '.join(close)}?)" if close else ""
     if backend != "xllama":
         return Verdict(model_id, f"{model_id} is not in the backend's model list; trying it{hint}")
-    known = catalog.canonical(model_id)
-    if known is not None and catalog.is_chat(known):
+    items = downloadable() if downloadable is not None else None
+    known = next((i for i in items or () if i.id.lower() == wanted and i.chat), None)
+    if known is not None:
+        if not known.pullable:
+            return Verdict(
+                None,
+                f"{known.id} is in the console's catalogue but cannot be downloaded now "
+                "(xlr model pull says why)",
+            )
         return Verdict(
             None,
-            f"{known} is in the xllama catalogue but not on this console: xlr model pull {known}",
+            f"{known.id} is in the console's catalogue but not downloaded: "
+            f"xlr model pull {known.id}",
         )
     return Verdict(None, f"{model_id} is not on this console{hint or ' (see /model)'}")
 
@@ -95,27 +123,64 @@ def default_model(listed: Sequence[ModelInfo]) -> str | None:
     return next((m.id for m in chat if m.active), None) or (chat[0].id if chat else None)
 
 
-def choices(listed: Sequence[ModelInfo], backend: str) -> list[ModelChoice]:
+def _flag(raw: dict[str, object], name: str) -> bool | None:
+    caps = raw.get("capabilities")
+    value = caps.get(name) if isinstance(caps, dict) else None
+    return value if isinstance(value, bool) else None
+
+
+def choices(
+    listed: Sequence[ModelInfo], backend: str, downloadable: Downloadable = None
+) -> list[ModelChoice]:
     """Picker rows: the backend's chat models (active first), then, on xllama,
-    catalogue models not downloaded yet (shown, not selectable). Nothing when
-    the backend listed nothing: an empty or failed list says nothing about
-    what is downloaded."""
+    the chat models of the console's catalogue not downloaded yet (shown, not
+    selectable). Nothing when the backend listed nothing: an empty or failed
+    list says nothing about what is downloaded."""
     if not listed:
         return []
-    rows = [
-        ModelChoice(m.id, catalog.facts(m.id, m.raw)["display"], m.active, True, True)
-        for m in listed
-        if catalog.is_chat(m.id, m.raw)
-    ]
+    rows = []
+    for m in listed:
+        if not catalog.is_chat(m.id, m.raw):
+            continue
+        display = catalog.facts(m.id, m.raw)["display"]
+        rows.append(
+            ModelChoice(
+                m.id,
+                display,
+                m.active,
+                True,
+                True,
+                tools=_flag(m.raw, "tools"),
+                reasoning=_flag(m.raw, "reasoning"),
+                outside_catalogue=backend == "xllama" and display is None,
+            )
+        )
     rows.sort(key=lambda r: (not r.active, r.id))
-    if backend == "xllama":
+    if backend == "xllama" and downloadable:
         present = {m.id.lower() for m in listed}
         rows += [
-            ModelChoice(i, entry.display, False, True, False)
-            for i, entry in sorted(catalog.CATALOG.items())
-            if i.lower() not in present and catalog.is_chat(i)
+            ModelChoice(
+                item.id,
+                item.display,
+                False,
+                True,
+                False,
+                reasoning=item.reasoning,
+                size_bytes=item.size_bytes,
+                pullable=item.pullable,
+            )
+            for item in sorted(downloadable, key=lambda i: i.id)
+            if item.chat and not item.installed and item.id.lower() not in present
         ]
     return rows
+
+
+def catalogue_note(backend: str, downloadable: Downloadable, listed: bool) -> str | None:
+    """What to tell the user when xllama offers nothing to download because
+    it predates ``/api/catalog`` (its contract: say so, suggest nothing)."""
+    if backend == "xllama" and listed and downloadable is None:
+        return TOO_OLD
+    return None
 
 
 def ordered(
@@ -146,35 +211,46 @@ def row_status(row: ModelChoice, *, current: str | None = None) -> str:
     if row.active:
         words.append("loaded")
     if not row.on_backend:
-        words.append("not downloaded")
+        words.append("not downloaded" if row.pullable else "cannot download now")
     return " · ".join(words)
 
 
-def columns(cells: Sequence[tuple[str, str, str]]) -> list[str]:
-    """Rows of (id, status, name) as aligned lines: id and status in columns,
-    the name last, so a long name is what a narrow terminal cuts, never the
-    status. Empty trailing cells leave no spaces behind."""
-    id_width = max((len(c[0]) for c in cells), default=0)
-    status_width = max((len(c[1]) for c in cells), default=0)
+def row_abilities(row: ModelChoice) -> str:
+    """What the backend says the model can do: ``tools · reasoning`` ('' for
+    nothing reported)."""
+    return " · ".join(
+        word for word, flag in (("tools", row.tools), ("reasoning", row.reasoning)) if flag
+    )
+
+
+def row_name(row: ModelChoice) -> str:
+    """The backend's name for the model, or why there is none."""
+    if row.display and row.display != row.id:
+        return row.display
+    return "not in the catalogue" if row.outside_catalogue else ""
+
+
+def columns(cells: Sequence[Sequence[str]]) -> list[str]:
+    """Rows of (id, status, …, name) as aligned lines: every cell but the last
+    in a column, the name last, so a long name is what a narrow terminal cuts,
+    never the status. Empty columns and trailing cells leave no spaces behind."""
+    if not cells:
+        return []
+    count = len(cells[0])
+    widths = [max(len(c[i]) for c in cells) for i in range(count - 1)]
     lines = []
-    for model, status, name in cells:
-        parts = [model.ljust(id_width)]
-        if status_width:
-            parts.append(status.ljust(status_width))
-        parts.append(name)
+    for cell in cells:
+        parts = [value.ljust(width) for value, width in zip(cell, widths, strict=False) if width]
+        parts.append(cell[-1])
         lines.append("  ".join(parts).rstrip())
     return lines
 
 
 def row_lines(rows: Sequence[ModelChoice], *, current: str | None = None) -> list[str]:
-    """The picker and ``--plain-repl`` list: id, status, the backend's name."""
+    """The picker and ``--plain-repl`` list: id, status, abilities, the backend's name."""
     return columns(
         [
-            (
-                row.id,
-                row_status(row, current=current),
-                row.display if row.display and row.display != row.id else "",
-            )
+            (row.id, row_status(row, current=current), row_abilities(row), row_name(row))
             for row in rows
         ]
     )
@@ -190,8 +266,8 @@ def row_label(row: ModelChoice, *, current: str | None = None, show_name: bool =
     if row.active:
         marks.append("[active on backend]")
     if not row.on_backend:
-        marks.append("[not downloaded]")
+        marks.append("[not downloaded]" if row.pullable else "[cannot download now]")
     fields = [row.id]
-    if show_name and row.display and row.display != row.id:
-        fields.append(row.display)
+    if show_name and row_name(row):
+        fields.append(row_name(row))
     return "  ".join(fields + marks)

@@ -348,22 +348,63 @@ def test_plain_messages_strip_tool_turns() -> None:
     ]
 
 
+CATALOG_HEALTH = {
+    "status": "ok",
+    "service": "xllama",
+    "capabilities": {"catalog": True, "pull": True},
+}
+
+
 @respx.mock
-def test_pull_fixes_case_and_reports_catalogue_404(runner: CliRunner, configured_env: str) -> None:
+def test_pull_takes_the_consoles_catalogue_spelling_and_reports_its_404(
+    runner: CliRunner, configured_env: str
+) -> None:
     sent: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append(json.loads(request.content)["model"])
         return httpx.Response(404, json={"error": "model is not in the bundled catalogue"})
 
+    respx.get(f"{ORIGIN}/health").mock(return_value=httpx.Response(200, json=CATALOG_HEALTH))
+    respx.get(f"{ORIGIN}/api/catalog").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"id": "lfm25-8b-a1b", "pullable": True},
+                    {"id": "lfm25-350m", "pullable": True},
+                    {"id": "big-one", "pullable": False},
+                ]
+            },
+        )
+    )
     respx.post(f"{ORIGIN}/api/pull").mock(side_effect=handler)
-    r = runner.invoke(app, ["model", "pull", "lfm25-8B-a1b"])
-    text = cli_output(r)
+    text = cli_output(runner.invoke(app, ["model", "pull", "lfm25-8B-a1b"]))
     assert sent == ["lfm25-8b-a1b"]
     assert "using catalogue id lfm25-8b-a1b" in text
     assert "bundled catalogue" in text and "base URL" not in text
-    r = runner.invoke(app, ["model", "pull", "lfm25-35m"])
-    assert "Did you mean: lfm25-350m" in cli_output(r)
+    assert "Did you mean: lfm25-350m" in cli_output(
+        runner.invoke(app, ["model", "pull", "lfm25-35m"])
+    )
+    refused = cli_output(runner.invoke(app, ["model", "pull", "big-one"]))
+    assert "not downloadable now" in refused
+
+
+@respx.mock
+def test_pull_on_a_console_without_a_catalogue_sends_the_id_as_typed(
+    runner: CliRunner, configured_env: str
+) -> None:
+    sent: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content)["model"])
+        return httpx.Response(404, json={"error": "model is not in the bundled catalogue"})
+
+    old = {"status": "ok", "service": "xllama", "capabilities": {"pull": True}}
+    respx.get(f"{ORIGIN}/health").mock(return_value=httpx.Response(200, json=old))
+    respx.post(f"{ORIGIN}/api/pull").mock(side_effect=handler)
+    text = cli_output(runner.invoke(app, ["model", "pull", "lfm25-8B-a1b"]))
+    assert sent == ["lfm25-8B-a1b"] and "catalogue id" not in text and "Did you mean" not in text
 
 
 def test_every_command_help_renders(runner: CliRunner) -> None:

@@ -113,3 +113,31 @@ def test_plain_model_list_is_ordered_and_marks_the_default() -> None:
         "b     default",
         "a     loaded",
     ]
+
+
+def test_details_say_the_download_size_and_where_sampling_comes_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from xllama_remote.ui.model_picker import download_size, profile_summary
+
+    assert download_size(2_450_000_000) == "about 2.5 GB"
+    assert download_size(350_000_000) == "about 350 MB"
+    assert download_size(0) == ""
+    entry = {
+        "id": "m",
+        "sampling": {
+            "temperature": 0.1,
+            "top_k": 50,
+            "source": {"temperature": "model", "top_k": "default"},
+        },
+    }
+    prof = resolve("m", backend="xllama", entry=entry, overrides={}, database={})
+    text = profile_summary(prof)
+    assert "temperature 0.1 (model card)" in text and "top_k 50 (server default)" in text
+    rows = [
+        ModelChoice("pull-me", "Pull Me", False, True, False, size_bytes=1_540_000_000),
+        ModelChoice("blocked", "Blocked", False, True, False, pullable=False),
+    ]
+    _labels, details = _captured(monkeypatch, rows, "pull-me")
+    assert "xlr model pull pull-me (about 1.5 GB)" in details["pull-me"]
+    assert "Cannot be downloaded now" in details["blocked"]

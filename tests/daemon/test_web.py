@@ -16,8 +16,7 @@ pytest.importorskip("starlette", reason="the [daemon] extra")
 from starlette.testclient import TestClient
 
 from tests.conftest import needs
-from xllama_remote.api import catalog
-from xllama_remote.api.wire import ModelInfo
+from xllama_remote.api.wire import CatalogItem, ModelInfo
 from xllama_remote.daemon import app as app_mod
 from xllama_remote.harness import model_choice
 
@@ -166,8 +165,8 @@ def test_models_lists_the_chat_models_like_the_repl(tmp_path: Path) -> None:
     assert reply.status_code == 200
     assert reply.json() == {
         "models": [  # chat models only, the active one first
-            {"id": "m", "display": None, "active": True, "on_backend": True},
-            {"id": "other", "display": None, "active": False, "on_backend": True},
+            {"id": "m", "display": None, "active": True, "on_backend": True, "pullable": True},
+            {"id": "other", "display": None, "active": False, "on_backend": True, "pullable": True},
         ]
     }
     unauthorized = http.get("/v1/models", headers={"authorization": "Bearer nope"})
@@ -177,11 +176,18 @@ def test_models_lists_the_chat_models_like_the_repl(tmp_path: Path) -> None:
 def test_models_on_xllama_also_shows_what_is_not_downloaded(tmp_path: Path) -> None:
     from tests.support.daemon import Console, _setup
 
-    http, _, _, _ = _setup(tmp_path, Console(), models=_models(), backend_kind="xllama")
+    downloadable = [
+        CatalogItem("pull-me", "Pull Me", pullable=True),
+        CatalogItem("blocked", "Blocked", pullable=False),
+        CatalogItem("emb", "Embedder", role="embedding", pullable=True),
+    ]
+    http, _, _, _ = _setup(
+        tmp_path, Console(), models=_models(), backend_kind="xllama", downloadable=downloadable
+    )
     rows = http.get("/v1/models").json()["models"]
     assert [r["id"] for r in rows[:2]] == ["m", "other"]
-    later = [r for r in rows if not r["on_backend"]]
-    assert later and all(catalog.is_chat(r["id"]) for r in later)
+    later = [(r["id"], r["pullable"]) for r in rows if not r["on_backend"]]
+    assert later == [("blocked", False), ("pull-me", True)]  # the console's own catalogue
     assert "emb" not in {r["id"] for r in rows}
 
 

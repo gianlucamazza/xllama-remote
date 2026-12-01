@@ -30,7 +30,7 @@ from xllama_remote.harness.agent_types import AgentEvent
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.context import breakdown
 from xllama_remote.harness.language import NAMES, normalize
-from xllama_remote.harness.model_choice import ModelChoice
+from xllama_remote.harness.model_choice import Downloadable, ModelChoice
 from xllama_remote.harness.models import ModelProfile, empty_reply_note, resolve
 from xllama_remote.harness.permissions import ApprovalRequest
 from xllama_remote.harness.runtime import (
@@ -211,6 +211,14 @@ class Repl:
     @list_models.setter
     def list_models(self, value: Callable[[], Sequence[ModelInfo]] | None) -> None:
         self.runtime.list_models = value
+
+    @property
+    def list_catalog(self) -> Callable[[], Downloadable] | None:
+        return self.runtime.list_catalog
+
+    @list_catalog.setter
+    def list_catalog(self, value: Callable[[], Downloadable] | None) -> None:
+        self.runtime.list_catalog = value
 
     @property
     def backend_kind(self) -> str:
@@ -555,8 +563,11 @@ class Repl:
 
     def _choose_model(self) -> None:
         """Bare /model: the picker in the full editor, else the list."""
+        listed, note = self.runtime.model_choices()  # [] when nothing was listed
+        if note:
+            self.note(note)
         rows = model_choice.ordered(
-            self.runtime.model_choices(),  # [] when nothing was listed
+            listed,
             current=self.state.model,
             default=self.default_model() if self.default_model is not None else None,
         )

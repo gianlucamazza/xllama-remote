@@ -81,6 +81,7 @@ def _open_runtime(st: State, client: XllamaClient) -> OpenRuntime:
             runtime.apply_profile(prof)
             runtime.profile_for = lambda m: st.model_profile(client, m)
             runtime.list_models = lambda: st.models_or_empty(client, refresh=True)
+            runtime.list_catalog = lambda: st.catalog_or_empty(client)
             runtime.backend_kind = st.backend(client)
             session.set_model(model)  # the header holds the model actually used
         except BaseException:
@@ -170,7 +171,9 @@ def start_cmd(
                 # The same rows as the REPL's /model, re-read: the active model
                 # changes. A failed read is an error, not an empty list.
                 model_choices=lambda: model_choice.choices(
-                    st.models(client, refresh=True), st.backend(client)
+                    st.models(client, refresh=True),
+                    st.backend(client),
+                    st.catalog_or_empty(client),
                 ),
             )
             serve(

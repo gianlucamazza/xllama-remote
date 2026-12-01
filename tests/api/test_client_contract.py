@@ -547,3 +547,46 @@ def test_training_status_passes_the_result_through() -> None:
     with XllamaClient(BASE_URL) as client:
         body = client.training_status()
     assert body["state"] == "fail" and body["result"] == result
+
+
+@respx.mock
+def test_catalog_reads_the_consoles_downloadable_catalogue() -> None:
+    """xllama 1.11 GET /api/catalog: only when /health reports capabilities.catalog."""
+    origin = BASE_URL.removesuffix("/v1")
+    health = respx.get(f"{origin}/health").mock(
+        return_value=httpx.Response(
+            200, json={"status": "ok", "service": "xllama", "capabilities": {"catalog": True}}
+        )
+    )
+    respx.get(f"{origin}/api/catalog").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "data": [
+                    {
+                        "id": "lfm25-1.2b-instruct",
+                        "display": "LFM2.5 1.2B Instruct (GGUF · GPU · balanced · QAD)",
+                        "kind": "gguf",
+                        "role": "",
+                        "n_ctx": 2048,
+                        "size_bytes": 695766084,
+                        "installed": False,
+                        "pullable": True,
+                        "capabilities": {"reasoning": False, "embedding": False},
+                    },
+                    {"id": "embed-bge-m3", "role": "embedding", "installed": True},
+                    {"display": "no id"},
+                ],
+            },
+        )
+    )
+    with XllamaClient(BASE_URL) as client:
+        items = client.catalog()
+    assert items is not None and [i.id for i in items] == ["lfm25-1.2b-instruct", "embed-bge-m3"]
+    first, embedder = items
+    assert first.size_bytes == 695766084 and first.pullable and not first.installed and first.chat
+    assert embedder.installed and not embedder.chat and not embedder.pullable
+    health.mock(return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"}))
+    with XllamaClient(BASE_URL) as client:
+        assert client.catalog() is None  # an older console: the route does not exist

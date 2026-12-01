@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from xllama_remote.api.wire import ModelInfo
+from xllama_remote.api.wire import CatalogItem, ModelInfo
 from xllama_remote.harness import model_choice as mc
 
 LISTED = [
@@ -25,9 +25,23 @@ def test_non_chat_models_are_refused() -> None:
     assert not mc.validate("sd-turbo-fp16", LISTED, "xllama").ok
 
 
+CONSOLE_CATALOG = [
+    CatalogItem("llama32-3b", "Llama 3.2 3B (GGUF)", size_bytes=1_540_000_000, pullable=True),
+    CatalogItem("too-big", "Too Big", size_bytes=9_000_000_000, pullable=False),
+    CatalogItem("lfm25-350m", "LFM2.5 350M", installed=True, pullable=True),
+    CatalogItem("embed-bge-m3", "BGE-M3", role="embedding", pullable=True),
+    CatalogItem("whisper", "Whisper", role="transcription", pullable=True),
+]
+
+
 def test_a_catalogue_model_not_downloaded_points_to_pull() -> None:
-    verdict = mc.validate("llama32-3b", LISTED, "xllama")
+    verdict = mc.validate("Llama32-3B", LISTED, "xllama", lambda: CONSOLE_CATALOG)
     assert not verdict.ok and "xlr model pull llama32-3b" in str(verdict.note)
+    blocked = mc.validate("too-big", LISTED, "xllama", lambda: CONSOLE_CATALOG)
+    assert "cannot be downloaded now" in str(blocked.note)
+    # A console without /api/catalog: no pull hint from a copy kept by xlr.
+    old = mc.validate("llama32-3b", LISTED, "xllama", lambda: None)
+    assert "model pull" not in str(old.note) and "not on this console" in str(old.note)
 
 
 def test_an_unknown_id_is_refused_on_xllama_with_suggestions() -> None:
@@ -49,7 +63,7 @@ def test_nothing_listed_means_it_cannot_be_checked() -> None:
 
 
 def test_an_embedding_catalogue_model_is_not_suggested_for_pull() -> None:
-    verdict = mc.validate("embed-nomic-v2-moe", LISTED, "xllama")
+    verdict = mc.validate("embed-bge-m3", LISTED, "xllama", lambda: CONSOLE_CATALOG)
     assert not verdict.ok and "model pull" not in str(verdict.note)
 
 
@@ -59,13 +73,25 @@ def test_default_is_the_active_chat_model_else_the_first() -> None:
     assert mc.default_model([ModelInfo("embed-bge-m3")]) is None
 
 
-def test_choices_list_active_first_then_catalogue_only_on_xllama() -> None:
-    rows = mc.choices(LISTED, "xllama")
+def test_choices_list_active_first_then_the_consoles_catalogue_only_on_xllama() -> None:
+    rows = mc.choices(LISTED, "xllama", CONSOLE_CATALOG)
     assert [r.id for r in rows[:2]] == ["LFM25-8B-A1B", "lfm25-350m"]
     assert all(r.on_backend for r in rows[:2])
-    assert all(not r.on_backend for r in rows[2:]) and rows[2:]
-    assert "embed-bge-m3" not in [r.id for r in rows]
-    assert [r.id for r in mc.choices(LISTED, "openai")] == ["LFM25-8B-A1B", "lfm25-350m"]
+    # Not installed chat models of the console's catalogue, nothing else.
+    assert [(r.id, r.on_backend, r.pullable) for r in rows[2:]] == [
+        ("llama32-3b", False, True),
+        ("too-big", False, False),
+    ]
+    assert rows[2].size_bytes == 1_540_000_000
+    assert [r.id for r in mc.choices(LISTED, "openai", CONSOLE_CATALOG)] == [
+        "LFM25-8B-A1B",
+        "lfm25-350m",
+    ]
+    # No /api/catalog: nothing to download, and a note says why.
+    assert all(r.on_backend for r in mc.choices(LISTED, "xllama", None))
+    assert mc.catalogue_note("xllama", None, True) == mc.TOO_OLD
+    assert mc.catalogue_note("xllama", [], True) is None  # unreadable now: no claim
+    assert mc.catalogue_note("openai", None, True) is None
     label = mc.row_label(rows[0], current="LFM25-8B-A1B")
     assert label.endswith("[this chat]  [active on backend]")
 
@@ -86,3 +112,34 @@ def test_ordered_puts_this_chat_default_and_loaded_first() -> None:
     both = mc.ordered(rows, current="chat", default="chat")
     assert mc.row_label(both[0], current="chat") == "chat  [this chat]  [default]"
     assert not any(r.default for r in mc.ordered(rows, current=None, default=None))
+
+
+def test_rows_show_what_the_model_can_do_and_a_model_outside_the_catalogue() -> None:
+    listed = [
+        ModelInfo(
+            "gemma4-e2b",
+            active=True,
+            raw={
+                "id": "gemma4-e2b",
+                "display": "Gemma 4 E2B",
+                "capabilities": {"tools": True, "reasoning": False},
+            },
+        ),
+        ModelInfo(
+            "lfm25-8b-a1b",
+            raw={
+                "id": "lfm25-8b-a1b",
+                "display": "LFM2.5 8B",
+                "capabilities": {"tools": True, "reasoning": True},
+            },
+        ),
+        ModelInfo("maincoder-1b", raw={"id": "maincoder-1b", "capabilities": {"tools": False}}),
+    ]
+    rows = mc.choices(listed, "xllama", [])
+    lines = dict(zip([r.id for r in rows], mc.row_lines(rows, current="gemma4-e2b"), strict=True))
+    assert "tools" in lines["gemma4-e2b"] and "reasoning" not in lines["gemma4-e2b"]
+    assert "tools · reasoning" in lines["lfm25-8b-a1b"]
+    assert lines["maincoder-1b"].endswith("not in the catalogue")
+    # Another backend reports no catalogue at all: no such words.
+    other = mc.choices([ModelInfo("gpt-x")], "openai", [])
+    assert mc.row_lines(other) == ["gpt-x"]

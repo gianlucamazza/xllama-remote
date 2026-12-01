@@ -390,6 +390,7 @@ def _build_repl(
     repl.select_tools = select_tools
     repl.profile_for = profile_for
     repl.list_models = lambda: st.models_or_empty(client, refresh=True)
+    repl.list_catalog = lambda: st.catalog_or_empty(client)
     repl.backend_kind = st.backend(client)
     if enhanced:
         from xllama_remote.ui.model_picker import pick_model

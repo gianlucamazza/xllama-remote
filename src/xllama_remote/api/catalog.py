@@ -8,6 +8,9 @@ backend layer wins; this table covers older servers (1.7/1.8 builds that
 return only ids). Context sizes and display names come from xllama's
 ``uwp/models/manifest.json``; entries without ``n_ctx`` use ``kDefaultNCtx``
 (2048, ``include/xllama/inference_params.h``).
+
+Models to download are never suggested from this table: they come from the
+console's own ``GET /api/catalog`` (``harness/model_choice``).
 """
 
 from __future__ import annotations
@@ -97,21 +100,6 @@ def reasoning(model_id: str | None) -> bool:
 def tools_validated(model_id: str | None) -> bool:
     found = entry(model_id)
     return bool(found and found.tools)
-
-
-def canonical(model_id: str) -> str | None:
-    """The catalogue id matching ``model_id`` ignoring case, or None."""
-    if model_id in CATALOG:
-        return model_id
-    lowered = model_id.lower()
-    return next((k for k in CATALOG if k.lower() == lowered), None)
-
-
-def suggest(model_id: str) -> list[str]:
-    """Close catalogue ids for a mistyped one."""
-    import difflib
-
-    return difflib.get_close_matches(model_id.lower(), list(CATALOG), n=3, cutoff=0.6)
 
 
 def facts(model_id: str, reported: dict[str, Any] | None = None) -> dict[str, str | None]:

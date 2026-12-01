@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Models to download come from the console.** The picker's "not downloaded" rows, the `/model ID` hint and `xlr model pull`'s id check now read the console's own catalogue (`GET /api/catalog`, xllama ≥ 1.11) instead of the copy kept in xlr, which could list models the console no longer offers and missed new ones. A row shows `cannot download now` when the console would refuse the pull, and the details give the download size. A console without `/api/catalog` gets no suggestions, and a note says why (xllama's contract).
+- **The picker says more.** A column shows what the backend says each model can do (`tools`, `reasoning`), a downloaded model xllama has no catalogue entry for reads `not in the catalogue` instead of a blank, and the details say where each sampling value comes from (model card, server default, your config).
+
 ## [0.10.0] - 2026-12-01
 
 Since v0.9.0, tagged `v0.10.0`: a system prompt that names the model and keeps xlr as where it runs, measured with the new persona eval suite (#149); a test that waited a fixed 50 ms for an asynchronous load now waits for the load (#146, #148).
