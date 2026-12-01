@@ -54,8 +54,6 @@ uv run xlr --help
 
 ### From PyPI
 
-<!-- TODO(Lab): PyPI publication is unconfirmed as of 2026-12-01. The package name is xllama-remote, from pyproject.toml. The project still carries the classifier "Private :: Do Not Upload". Plan default: git-only at the public flip; PyPI after the xllama launch. Do not present this block as live until the package is on PyPI and that classifier has been removed. -->
-
 ```bash
 pip install xllama-remote
 pip install 'xllama-remote[daemon]'
