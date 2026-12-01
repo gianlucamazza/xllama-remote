@@ -14,52 +14,49 @@ Why the client exists: [`docs/MISSION.md`](docs/MISSION.md).
 
 Requires Python 3.11 or newer.
 
+### From PyPI
+
+```bash
+uv tool install xllama-remote            # puts `xlr` on PATH
+uv tool install 'xllama-remote[daemon]'  # extras combine: [daemon,mcp,web]
+pipx install xllama-remote
+uvx --from xllama-remote xlr doctor      # one-off run, nothing installed
+pip install xllama-remote                # inside a venv you manage
+```
+
+The PyPI name is `xllama-remote` and the command is `xlr`, so `uvx` needs `--from`.
+
+Optional extras: `mcp` is the MCP client, `web` is HTML extraction for `web_fetch` (trafilatura), `daemon` is the local runtime daemon (Starlette, Uvicorn). The `eval` extra adds lingua, used by the eval suite's `language_match` check.
+
+To upgrade: `uv tool upgrade xllama-remote` or `pipx upgrade xllama-remote`.
+
 ### From git
 
-With [uv](https://docs.astral.sh/uv/):
+The latest `main`, with [uv](https://docs.astral.sh/uv/) or [pipx](https://pipx.pypa.io/):
 
 ```bash
 uv tool install git+https://github.com/gianlucamazza/xllama-remote.git
-```
-
-Optional extras can be combined (for example `[mcp,web]`):
-
-```bash
-# MCP client
-uv tool install 'xllama-remote[mcp] @ git+https://github.com/gianlucamazza/xllama-remote.git'
-# HTML extraction for web_fetch (trafilatura)
-uv tool install 'xllama-remote[web] @ git+https://github.com/gianlucamazza/xllama-remote.git'
-# local runtime daemon (Starlette, Uvicorn)
 uv tool install 'xllama-remote[daemon] @ git+https://github.com/gianlucamazza/xllama-remote.git'
-```
-
-The `eval` extra adds lingua, used by the eval suite's `language_match` check.
-
-With [pipx](https://pipx.pypa.io/):
-
-```bash
 pipx install git+https://github.com/gianlucamazza/xllama-remote.git
 ```
 
-With pip, from the same git URL:
+### For development
 
-```bash
-pip install git+https://github.com/gianlucamazza/xllama-remote.git
-```
-
-From a clone, for development:
+From a clone:
 
 ```bash
 uv sync --group dev --all-extras
 uv run xlr --help
 ```
 
-### From PyPI
+### Shell completion
 
 ```bash
-pip install xllama-remote
-pip install 'xllama-remote[daemon]'
+xlr --install-completion   # bash, zsh, fish or PowerShell: detects your shell; restart it after
+xlr --show-completion      # print the script instead, to install it yourself
 ```
+
+Completion needs `xlr` on PATH (`uv tool install` or `pipx`), so it does not apply to a `uvx` one-off run.
 
 ## Quickstart
 
@@ -104,6 +101,8 @@ xlr model ls
 
 `xlr` with no subcommand opens the interactive terminal UI. Enter sends the prompt, Alt+Enter inserts a newline, and Tab completes slash commands. Fullscreen chat shows text as it streams and formats the finished reply as Markdown. Use `xlr --plain-repl` for a basic prompt (also used automatically when streams are redirected, or with `TERM=dumb`). `--no-alt-screen` keeps the line editor and renders the final Markdown in the terminal scrollback.
 
+<img src="https://raw.githubusercontent.com/gianlucamazza/xllama-remote/main/docs/media/xlr-tui-conversation.gif" alt="The xlr full-screen terminal UI in a conversation with a model on the console: a bullet list of three Paris landmarks streams in and renders as Markdown, two follow-up questions build on it, and /history lists the three exchanges." width="720">
+
 ### Configuration
 
 There is no default console address in the client. The address is taken from `--base-url`, then `XLR_BASE_URL`, then a named profile, then `base_url` in `config.toml`.
@@ -116,6 +115,17 @@ base_url = "http://<console-address>:11434/v1"
 ```
 
 `xlr` also accepts a profile for another OpenAI-compatible server. Commands that exist only on xllama (`model pull`, `image`, `train`) say so when the backend does not provide them.
+
+## Use with other tools
+
+The console's LAN API is OpenAI-compatible at `http://<console-address>:<port>/v1`. A tool that lets you set an OpenAI-compatible base URL can point there. The API has no authentication: if the tool insists on a key, any placeholder works and is not checked.
+
+- **Model id.** Take it from `xlr model ls`.
+- **Context size.** `xlr model show <id>` prints it (the console reports `n_ctx`). With a small context window, a large system prompt and many tool definitions may not fit. That is a limit of the model setup, not something a client setting fixes.
+- **One compute slot.** A second request at the same time gets `503 busy`. Tools that retry on 503 cope; others show an error.
+- **Trusted LAN only.** The same rule applies as for `xlr`: see [Security](#security).
+
+Step-by-step setups for specific tools will be added after they have been tried against a console.
 
 ## Tools
 

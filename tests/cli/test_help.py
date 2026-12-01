@@ -18,3 +18,11 @@ def test_help_states_unauthenticated_lan_and_microsoft_disclaimer(runner: CliRun
     text = _flat(cli_output(result))
     assert HELP_SECURITY in text
     assert MICROSOFT_DISCLAIMER in text
+
+
+def test_root_help_mentions_shell_completion(runner: CliRunner) -> None:
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0
+    text = _flat(cli_output(result))
+    assert "--install-completion" in text
+    assert "Shell completion: xlr --install-completion." in text
