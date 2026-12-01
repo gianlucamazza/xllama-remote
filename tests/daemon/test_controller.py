@@ -84,25 +84,16 @@ def test_a_cancelled_turn_stops_waiting_for_the_console() -> None:
 
 
 class Counting(Console):
-    """A console that records how many requests are in flight at once."""
+    """A console with scripted replies that takes a moment over each, so
+    overlapping requests would show in ``peak``."""
 
     def __init__(self, replies: list[httpx.Response]) -> None:
         self.replies = iter(replies)
-        super().__init__(lambda _r: next(self.replies))
-        self.inflight = 0
-        self.peak = 0
-        self._count = threading.Lock()
+        super().__init__(self._next)
 
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        with self._count:
-            self.inflight += 1
-            self.peak = max(self.peak, self.inflight)
-        try:
-            time.sleep(0.05)
-            return super().__call__(request)
-        finally:
-            with self._count:
-                self.inflight -= 1
+    def _next(self, _request: httpx.Request) -> httpx.Response:
+        time.sleep(0.05)  # inside the in-flight count (Console.peak)
+        return next(self.replies)
 
 
 def test_a_turn_waiting_on_an_approval_does_not_block_another_session(tmp_path: Path) -> None:

@@ -33,8 +33,10 @@ REPLIED: tuple[Stopped, ...] = ("done", "truncated", "asked", "invalid_reply")
 # A turn that gave the user what it was for: an answer, or a question to answer.
 SUCCEEDED: tuple[Stopped, ...] = ("done", "asked")
 
+# "queue": a daemon turn waiting for the console (``data["ahead"]``: the
+# requests before it; 0 once admitted). Only the daemon's client sees it.
 EventKind = Literal[
-    "tool_call", "tool_result", "denied", "retry", "warning", "info", "reasoning", "final"
+    "tool_call", "tool_result", "denied", "retry", "warning", "info", "reasoning", "final", "queue"
 ]
 EVENT_KINDS: tuple[EventKind, ...] = (
     "tool_call",
@@ -45,6 +47,7 @@ EVENT_KINDS: tuple[EventKind, ...] = (
     "info",
     "reasoning",
     "final",
+    "queue",
 )
 
 

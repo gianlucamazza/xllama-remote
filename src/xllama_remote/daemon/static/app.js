@@ -119,7 +119,7 @@ function explain(error) {
   if (!(error instanceof ApiError)) return "The daemon cannot be reached.";
   if (error.status === 401) return "The token was refused. Paste it again.";
   if (error.code === "controller_attached") return "This session is in use by another client.";
-  if (error.code === "busy") return "The console is busy with another session. Try again shortly.";
+  if (error.code === "busy") return "The console queue is full. Try again shortly.";
   return visible(error.message); // it may quote a folder name or a model id
 }
 
@@ -590,7 +590,9 @@ async function readTurn(session, showQuestion) {
   // showQuestion: picked up after a reload, before the turn was saved, so the
   // user's message is not in the history yet. last: the last event seen, so
   // a reconnect resumes after it instead of replaying the turn.
-  const turn = { session, answer: null, thinking: null, ended: false, showQuestion, last: null };
+  const turn = {
+    session, answer: null, thinking: null, queue: null, ended: false, showQuestion, last: null,
+  };
   let drops = 0;
   try {
     while (!turn.ended && !controller.signal.aborted) {
@@ -670,8 +672,25 @@ async function stream(turn, signal) {
   }
 }
 
+// A turn waiting for the console behind another session's requests: one
+// note, updated while it waits and removed once the turn is admitted.
+function queued(turn, ahead) {
+  if (!(ahead > 0)) {
+    turn.queue?.remove();
+    turn.queue = null;
+    return;
+  }
+  const text = `Waiting for the console (${Number(ahead)} ahead)…`;
+  if (turn.queue) turn.queue.textContent = text;
+  else turn.queue = addMessage("note queue", text);
+}
+
 function handle(event, turn) {
+  if (END.has(event.type)) queued(turn, 0); // an end while waiting: no stale note
   switch (event.type) {
+    case "queue":
+      queued(turn, event.ahead);
+      break;
     case "turn":
       if (turn.showQuestion && event.content) addMessage("user", visible(event.content));
       turn.showQuestion = false;
@@ -719,7 +738,8 @@ function handle(event, turn) {
       break;
     case "error":
       turn.thinking?.remove();
-      addMessage("note", "Error: " + clip(event.message));
+      if (event.code === "queue_timeout") addMessage("note", clip(event.message));
+      else addMessage("note", "Error: " + clip(event.message));
       break;
     case "cancelled":
       turn.thinking?.remove();

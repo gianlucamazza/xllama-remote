@@ -39,20 +39,31 @@ def _reply(text: str) -> httpx.Response:
 
 
 class Console:
-    """A scripted console; ``gate`` holds a reply until the test releases it."""
+    """A scripted console; ``gate`` holds a reply until the test releases it.
+    ``peak``: the most requests it had in flight at once (the console allows 1)."""
 
     def __init__(self, handler: Handler | None = None) -> None:
         self.handler = handler or (lambda _r: _reply("hello"))
         self.gate: threading.Event | None = None
         self.requests: list[dict[str, Any]] = []
         self.entered = threading.Event()
+        self.inflight = 0
+        self.peak = 0
+        self._count = threading.Lock()
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(json.loads(request.content))
-        self.entered.set()
-        if self.gate is not None:
-            self.gate.wait(5)
-        return self.handler(request)
+        with self._count:
+            self.inflight += 1
+            self.peak = max(self.peak, self.inflight)
+        try:
+            self.requests.append(json.loads(request.content))
+            self.entered.set()
+            if self.gate is not None:
+                self.gate.wait(5)
+            return self.handler(request)
+        finally:
+            with self._count:
+                self.inflight -= 1
 
 
 def _setup(

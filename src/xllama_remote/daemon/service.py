@@ -7,9 +7,11 @@ worker thread and appends its events to a :class:`TurnLog`; event streams
 await new events on the server's loop (no thread per subscriber) and replay
 from ``Last-Event-ID``.
 
-One turn at a time in the whole process: the console has one compute slot,
-so a turn on another session gets :class:`Busy` (503) instead of a second
-console request. A second turn on the same session is a :class:`Conflict`
+One console request at a time in the whole process: the console has one
+compute slot, so a new turn on another session waits for it in arrival order
+(``queue`` events, at most ``queue_wait_s``; daemon/gate.py), and gets
+:class:`Busy` (503) only when the queue is full or the wait is disabled.
+A second turn on the same session is a :class:`Conflict`
 (409). A tool that needs asking is asked of the client (an ``approval``
 event, answered with :meth:`Service.answer`); no answer is a deny (#42).
 
@@ -33,7 +35,13 @@ from typing import Any
 from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import StreamEvent
 from xllama_remote.daemon import codes, folder_grant, turn_end
-from xllama_remote.daemon.gate import ConsoleGate
+from xllama_remote.daemon.gate import (
+    MAX_WAITING_TURNS,
+    Admission,
+    ConsoleGate,
+    QueueFull,
+    QueueTimeout,
+)
 from xllama_remote.daemon.turn_end import Event
 from xllama_remote.daemon.turnlog import Pending, TurnLog
 from xllama_remote.harness.agent_types import AgentEvent, TurnLimits
@@ -103,13 +111,15 @@ class Conflict(ServiceError):
 class Busy(ServiceError):
     status, code = 503, codes.BUSY
 
-    def __init__(self, session_id: str) -> None:
+    def __init__(self, session_id: str, *, queue_full: bool = False) -> None:
         # "" is a request not bound to a session (daemon/gate.UNBOUND).
         who = f"Another session ({session_id})" if session_id else "Another request"
-        super().__init__(
-            f"{who} is using the console; it has one slot.",
-            busy_session=session_id or None,
+        message = (
+            f"{who} is using the console and {MAX_WAITING_TURNS} turns are waiting for it."
+            if queue_full
+            else f"{who} is using the console; it has one slot."
         )
+        super().__init__(message, busy_session=session_id or None, queue_full=queue_full)
 
 
 class NotCompactedError(ServiceError):
@@ -187,6 +197,9 @@ class Service:
     # Close an open session nobody has used for this long (#68); 0 never does.
     # The file stays, and the next message opens it again.
     idle_close_s: float = 0.0
+    # How long a new turn waits for the console while another session uses
+    # it (daemon/gate.py); 0 refuses it at once with Busy, as before.
+    queue_wait_s: float = 300.0
     # The time idle closes and leases are measured in (tests move it forward
     # instead of sleeping); waits for threads use the real clock.
     clock: Callable[[], float] = time.monotonic
@@ -264,6 +277,8 @@ class Service:
             raise ValueError("approval_timeout_s and reconnect_grace_s must be positive")
         if self.idle_close_s < 0:
             raise ValueError("idle_close_s must be 0 (never) or positive")
+        if self.queue_wait_s < 0:
+            raise ValueError("queue_wait_s must be 0 (no queue) or positive")
 
     # Turn numbers count across the whole daemon, so a session closed and
     # opened again never reuses an event id.
@@ -575,33 +590,40 @@ class Service:
                 if session_id in self._updating:
                     raise Conflict(codes.SESSION_BUSY, "The session is being updated; try again.")
                 holder = self.gate.holder
-                if holder is not None and holder != session_id:
-                    # A new turn waits for nobody: a turn already running reaches
-                    # the console in order, a new one is told to retry. With no
-                    # turn running, the session's own holder is its warm-up,
-                    # which the turn waits for (SessionRuntime.warm).
-                    raise Busy(holder)
+                # With no turn running, the session's own holder is its warm-up,
+                # which the turn waits for (SessionRuntime.warm). Another
+                # session's request: the new turn queues behind it.
+                queued = holder is not None and holder != session_id
+                if queued and self.queue_wait_s <= 0:
+                    raise Busy(holder or "")
                 state = current.runtime.state
                 if turn_limits.fields() and not state.agent:
                     raise BadRequest("Turn limits apply to sessions with tools.")
                 if state.agent and state.cwd is not None:
                     self._check_folder(str(state.cwd), session_id, client)
-                self.turns += 1
-                current.turn = self.turns
-                turn_log = TurnLog(self.epoch, current.turn)
-                cancel = CancelToken()
-                worker = threading.Thread(
-                    target=self._run,
-                    args=(current, content, turn_log, cancel, client, turn_limits),
-                    name=f"xlr-turn-{session_id}",
-                    daemon=True,
-                )
-                current.log, current.cancel, current.worker = turn_log, cancel, worker
-                current.running = True
+                if queued:
+                    try:  # under _lock: a burst of posts cannot overshoot the cap
+                        self.gate.reserve_waiting()
+                    except QueueFull:
+                        raise Busy(holder or "", queue_full=True) from None
                 try:
+                    self.turns += 1
+                    current.turn = self.turns
+                    turn_log = TurnLog(self.epoch, current.turn)
+                    cancel = CancelToken()
+                    worker = threading.Thread(
+                        target=self._run,
+                        args=(current, content, turn_log, cancel, client, turn_limits, queued),
+                        name=f"xlr-turn-{session_id}",
+                        daemon=True,
+                    )
+                    current.log, current.cancel, current.worker = turn_log, cancel, worker
+                    current.running = True
                     worker.start()
                 except BaseException:
                     current.running = False
+                    if queued:  # no thread took the slot
+                        self.gate.release_waiting()
                     raise
                 return current.turn
         except BaseException:
@@ -821,7 +843,7 @@ class Service:
 
     def _warm_setup(self, session_id: str) -> bool:
         """On a warm-up's thread: its request is the session's in the gate, so
-        that session's next turn is not refused for it (:meth:`post_turn`).
+        that session's next turn waits for it instead of queueing (:meth:`post`).
         Skipped while another request holds the console."""
         if self.gate.holder is not None:
             return False
@@ -922,7 +944,11 @@ class Service:
         cancel: CancelToken,
         client: str,
         limits: TurnLimits,
+        queued: bool = False,
     ) -> None:
+        """``queued``: another session held the console when the turn was
+        posted, so its first console request waits as a new turn
+        (``queue`` events, at most ``queue_wait_s``)."""
         runtime = current.runtime
 
         def on_delta(event: StreamEvent) -> None:
@@ -942,9 +968,19 @@ class Service:
 
         changed = False
         end: Event
+
         # This thread's console requests are the session's, and a cancel stops
-        # it waiting for the console as well (daemon/gate.py).
-        self.gate.bind(current.id, cancel.check)
+        # it waiting for the console as well (daemon/gate.py). A turn that
+        # started with the console free gets no queue events.
+        def on_wait(ahead: int) -> None:
+            turn.add({"type": "queue", "ahead": ahead})
+
+        admission = (
+            Admission(deadline=self.clock() + self.queue_wait_s, on_wait=on_wait)
+            if queued
+            else None
+        )
+        self.gate.bind(current.id, cancel.check, admission=admission)
         try:
             # The user's message too: a client that (re)connects mid-turn shows it
             # before the turn is saved.
@@ -987,6 +1023,13 @@ class Service:
             )
         except TurnCancelled:
             end = {"type": "cancelled", "message": "The turn was cancelled; nothing saved."}
+        except QueueTimeout as exc:
+            end = {
+                "type": "error",
+                "code": codes.QUEUE_TIMEOUT,
+                "message": f"Waited {int(exc.waited_s)} s for the console; nothing was sent. "
+                "Try again.",
+            }
         except XlrError as exc:
             # Before the turn (check_current) or when saving it (wrapped).
             changed = isinstance(exc, SessionChanged) or isinstance(exc.__cause__, SessionChanged)

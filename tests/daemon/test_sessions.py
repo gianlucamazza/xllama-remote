@@ -23,7 +23,11 @@ from tests.support.daemon import (
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
 
+from tests.support.clock import Clock
 from tests.support.sse import _chunk, _sse
+from tests.support.wait import until
+from xllama_remote.daemon.gate import MAX_WAITING_TURNS
+from xllama_remote.daemon.service import Service
 from xllama_remote.harness.sessions import Session, SessionStore
 
 
@@ -93,7 +97,14 @@ def test_events_before_any_turn_end_at_once(tmp_path: Path) -> None:
     assert http.get("/v1/sessions/nope/events").status_code == 404
 
 
-def test_a_turn_waits_for_its_own_warm_up_and_others_are_told_busy(tmp_path: Path) -> None:
+def _queue(service: Service, sid: str) -> list[dict[str, Any]]:
+    """The ``queue`` events of a session's current turn so far, as sent."""
+    log = service.log_of(sid)
+    events = [] if log is None else list(log.events)
+    return [{k: v for k, v in e.items() if k != "id"} for e in events if e["type"] == "queue"]
+
+
+def test_a_turn_waits_for_its_own_warm_up_and_others_queue(tmp_path: Path) -> None:
     console = Console()
     console.gate = threading.Event()
     http, service, _, _ = _setup(tmp_path, console, backend_kind="xllama")
@@ -102,25 +113,32 @@ def test_a_turn_waits_for_its_own_warm_up_and_others_are_told_busy(tmp_path: Pat
     assert http.post(f"/v1/sessions/{first}/warm").status_code == 202
     assert console.entered.wait(5) and service.busy == first  # the warm-up holds the slot
     other = http.post(f"/v1/sessions/{second}/messages", json={"content": "c"})
-    assert other.status_code == 503 and other.json()["error"]["busy_session"] == first
+    assert other.status_code == 202  # queued behind the other session's warm-up
+    assert until(lambda: _queue(service, second) == [{"type": "queue", "ahead": 1}])
     own = http.post(f"/v1/sessions/{first}/messages", json={"content": "a"})
-    assert own.status_code == 202  # queued behind its warm-up, not refused
+    assert own.status_code == 202  # waits for its own warm-up, no queue events
     console.gate.set()
     _wait_idle(service, first)
-    warm, turn = console.requests
+    _wait_idle(service, second)
+    assert _queue(service, second)[-1] == {"type": "queue", "ahead": 0}
+    assert _queue(service, first) == []
+    warm = console.requests[0]
+    turn = next(r for r in console.requests if r["messages"][-1]["content"] == "a")
     assert warm["max_tokens"] == 1 and warm["stream"] is False
     assert warm["messages"] == turn["messages"][:-1]
     assert turn["messages"][-1] == {"role": "user", "content": "a"}
+    assert len(console.requests) == 3 and console.peak == 1
     # Skipped while another request holds the console: nothing is queued for it.
     console.gate = threading.Event()
     console.entered.clear()
+    before = len(console.requests)
     assert http.post(f"/v1/sessions/{second}/messages", json={"content": "b"}).status_code == 202
     assert console.entered.wait(5)
     assert http.post(f"/v1/sessions/{first}/warm").status_code == 202
     service.sessions[first].runtime._await_warm(None)  # it has decided before the slot frees
     console.gate.set()
     _wait_idle(service, second)
-    assert [r["max_tokens"] == 1 for r in console.requests] == [True, False, False]
+    assert [r["max_tokens"] == 1 for r in console.requests[before:]] == [False]
 
 
 def test_one_turn_at_a_time_per_session_and_in_the_process(tmp_path: Path) -> None:
@@ -134,19 +152,112 @@ def test_one_turn_at_a_time_per_session_and_in_the_process(tmp_path: Path) -> No
     same = http.post(f"/v1/sessions/{first}/messages", json={"content": "b"})
     assert same.status_code == 409 and same.json()["error"]["code"] == "turn_running"
     other = http.post(f"/v1/sessions/{second}/messages", json={"content": "c"})
+    assert other.status_code == 202  # it waits for the console instead of a 503
+    assert until(lambda: _queue(service, second) == [{"type": "queue", "ahead": 1}])
+    deleting = http.delete(f"/v1/sessions/{first}")
+    assert deleting.status_code == 409
+    assert len(console.requests) == 1  # the queued turn has not reached the console
+    console.gate.set()
+    _wait_idle(service, first)
+    _wait_idle(service, second)
+    events = [e for _, e in _events(http, second)]
+    kinds = [e["type"] for e in events]
+    assert kinds[:3] == ["turn", "queue", "queue"] and kinds[-1] == "done"
+    assert events[1:3] == [{"type": "queue", "ahead": 1}, {"type": "queue", "ahead": 0}]
+    assert events[-1]["final"] == "hello"
+    # In order, and never a second console request in flight.
+    assert [r["messages"][-1]["content"] for r in console.requests] == ["a", "c"]
+    assert console.peak == 1
+    assert service.gate.waiting_turns == 0
+
+
+def _hold_console(tmp_path: Path) -> tuple[Any, Service, SessionStore, Console, str]:
+    """A daemon whose console is busy with a turn of the returned session
+    until ``console.gate`` is set."""
+    console = Console()
+    console.gate = threading.Event()
+    http, service, store, _ = _setup(tmp_path, console)
+    holder = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    assert http.post(f"/v1/sessions/{holder}/messages", json={"content": "a"}).status_code == 202
+    assert console.entered.wait(5) and service.busy == holder
+    return http, service, store, console, holder
+
+
+def test_a_full_queue_is_busy_with_retry_after(tmp_path: Path) -> None:
+    http, service, _, console, holder = _hold_console(tmp_path)
+    waiting = [http.post("/v1/sessions", json={"tools": "none"}).json()["id"] for _ in range(4)]
+    for sid in waiting:
+        assert http.post(f"/v1/sessions/{sid}/messages", json={"content": "q"}).status_code == 202
+    assert service.gate.waiting_turns == MAX_WAITING_TURNS == 4
+    fifth = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    full = http.post(f"/v1/sessions/{fifth}/messages", json={"content": "q"})
+    assert full.status_code == 503 and full.headers["retry-after"] == "2"
+    error = full.json()["error"]
+    assert error["code"] == "busy" and error["queue_full"] is True
+    assert error["busy_session"] == holder
+    console.gate.set()
+    for sid in [holder, *waiting]:
+        _wait_idle(service, sid)
+    assert len(console.requests) == 5 and console.peak == 1
+    assert service.gate.waiting_turns == 0
+
+
+def test_queue_wait_zero_keeps_the_instant_busy(tmp_path: Path) -> None:
+    http, service, _, console, holder = _hold_console(tmp_path)
+    service.queue_wait_s = 0  # [daemon] queue_wait_s = 0
+    second = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    other = http.post(f"/v1/sessions/{second}/messages", json={"content": "c"})
     assert other.status_code == 503 and other.headers["retry-after"] == "2"
     assert other.json()["error"] == {
         "code": "busy",
-        "message": other.json()["error"]["message"],
-        "busy_session": first,
+        "message": f"Another session ({holder}) is using the console; it has one slot.",
+        "busy_session": holder,
+        "queue_full": False,
     }
-    deleting = http.delete(f"/v1/sessions/{first}")
-    assert deleting.status_code == 409
+    assert service.gate.waiting_turns == 0
     console.gate.set()
-    _wait_idle(service, first)
-    assert len(console.requests) == 1  # never a second console request in flight
+    _wait_idle(service, holder)
     assert http.post(f"/v1/sessions/{second}/messages", json={"content": "c"}).status_code == 202
     _wait_idle(service, second)
+
+
+def test_a_queued_turn_times_out_and_saves_nothing(tmp_path: Path) -> None:
+    http, service, store, console, holder = _hold_console(tmp_path)
+    clock = Clock()
+    service.clock = service.gate.clock = clock
+    second = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    assert http.post(f"/v1/sessions/{second}/messages", json={"content": "c"}).status_code == 202
+    assert until(lambda: _queue(service, second) == [{"type": "queue", "ahead": 1}])
+    clock.advance(service.queue_wait_s)
+    _wait_idle(service, second)
+    end = _events(http, second)[-1][1]
+    assert end == {
+        "type": "error",
+        "code": "queue_timeout",
+        "message": "Waited 300 s for the console; nothing was sent. Try again.",
+    }
+    assert store.load(second).messages == []
+    assert service.busy == holder and service.gate.waiting_turns == 0
+    assert len(console.requests) == 1
+    console.gate.set()
+    _wait_idle(service, holder)
+
+
+def test_cancel_while_queued(tmp_path: Path) -> None:
+    http, service, store, console, holder = _hold_console(tmp_path)
+    second = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    assert http.post(f"/v1/sessions/{second}/messages", json={"content": "c"}).status_code == 202
+    assert until(lambda: _queue(service, second) == [{"type": "queue", "ahead": 1}])
+    sent = len(console.requests)
+    assert http.post(f"/v1/sessions/{second}/cancel").status_code == 202
+    _wait_idle(service, second)
+    assert _events(http, second)[-1][1]["type"] == "cancelled"
+    assert len(console.requests) == sent  # nothing of that session reached the console
+    assert store.load(second).messages == []
+    assert service.gate.waiting_turns == 0
+    console.gate.set()
+    _wait_idle(service, holder)
+    assert [r["messages"][-1]["content"] for r in console.requests] == ["a"]
 
 
 def test_an_empty_or_huge_message_is_refused(tmp_path: Path) -> None:

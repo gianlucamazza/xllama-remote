@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **A new daemon turn waits for the console instead of getting 503.** While another session uses the console, a new turn queues (up to 4 waiting, at most [daemon] queue_wait_s, default 300 s), shows how many requests are ahead in the terminal UI and the web client, and can be cancelled while it waits. 503 busy now means the queue is full; queue_wait_s = 0 restores the old behaviour.
+
 ## [0.11.3] - 2026-12-01
 
 Since v0.11.2, tagged `v0.11.3`: the README renders on PyPI with its images and the project banner (#158).

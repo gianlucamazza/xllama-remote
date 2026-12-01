@@ -33,6 +33,7 @@ STYLE = {
     "retry": ("yellow", "  ↻"),
     "warning": ("yellow", "!"),
     "info": ("dim", "·"),
+    "queue": ("dim", "·"),
 }
 RESULT_LINES = 4  # a result's first lines; the model sees all of it
 
@@ -68,13 +69,25 @@ def _call_line(event: AgentEvent, cwd: Path | None) -> str:
     return f"{name} " + " ".join(parts)
 
 
+def queue_label(ahead: int) -> str:
+    """The status of a daemon turn waiting for the console."""
+    return f"waiting for the console · {ahead} ahead"
+
+
 def format_event(event: AgentEvent, cwd: Path | None) -> tuple[str, str] | None:
     """Compact a tool or system event for display in either terminal renderer."""
     found = STYLE.get(event.kind)
     if found is None:
         return None
+    if event.kind == "queue" and not event.data.get("ahead"):
+        return None  # admitted: nothing to add to a printed line
     style, prefix = found
-    text = _call_line(event, cwd) if event.kind == "tool_call" else event.message
+    if event.kind == "tool_call":
+        text = _call_line(event, cwd)
+    elif event.kind == "queue":
+        text = queue_label(int(event.data["ahead"]))
+    else:
+        text = event.message
     text = short_paths(text, cwd)
     if event.kind == "tool_result":
         lines = text.splitlines() or [""]
