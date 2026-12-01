@@ -127,11 +127,35 @@ def train_status(ctx: typer.Context, as_json: JsonOpt = False) -> None:
     con = output.out()
     con.print(f"state: {body.get('state', '?')}", markup=False)
     con.print(f"usable samples: {body.get('usable_samples', '?')}", markup=False)
+    for line in _sample_lines(body):
+        con.print(line, markup=False)
     progress = body.get("progress")
     if isinstance(progress, dict):
         con.print(f"progress: {progress}", markup=False)
+    message = body.get("outcome_message")
+    if isinstance(message, str) and message:
+        con.print(f"last run: {message}", markup=False)
     for line in _result_lines(body):
         con.print(line, markup=False)
+
+
+def _sample_lines(body: dict[str, Any]) -> list[str]:
+    """The samples by origin (xllama #929): from the console's pad and from
+    the LAN API (``xlr train prefs``), and whether training takes the LAN
+    ones. A console that predates the fields shows neither line."""
+    samples = body.get("samples")
+    if not isinstance(samples, dict):
+        return []
+    pad, lan = samples.get("gui"), samples.get("lan")
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in (pad, lan)):
+        return []
+    lines = [f"samples: {pad} from the console · {lan} from the LAN API"]
+    if body.get("lan_samples_used") is False:
+        lines.append(
+            'LAN samples are not used for training: turn on "Also train on samples sent '
+            "over the LAN API\" in the console's Settings"
+        )
+    return lines
 
 
 def _result_lines(body: dict[str, Any]) -> list[str]:

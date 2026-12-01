@@ -1056,3 +1056,42 @@ def test_train_status_says_why_a_job_failed_and_the_retention_readings(
     route.mock(return_value=httpx.Response(200, json=done))
     plain = runner.invoke(app, ["train", "status"]).stdout
     assert "retention" not in plain and "error" not in plain
+
+
+@respx.mock
+def test_train_status_shows_samples_by_origin_and_the_lan_switch(
+    runner: CliRunner, configured_env: str
+) -> None:
+    """xllama #929: LAN samples train only when the console's Settings allow it."""
+    respx.get(f"{ORIGIN}/health").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+    route = respx.get(f"{BASE_URL}/training/status")
+    off = {
+        "state": "ok",
+        "usable_samples": 0,
+        "samples": {"gui": 0, "lan": 9},
+        "lan_samples_used": False,
+        "outcome": "published",
+        "outcome_message": "Your personalized model is ready.",
+    }
+    route.mock(return_value=httpx.Response(200, json=off))
+    text = runner.invoke(app, ["train", "status"]).stdout
+    assert "samples: 0 from the console · 9 from the LAN API" in text
+    assert "not used for training" in text and "Also train on samples" in text
+    assert "last run: Your personalized model is ready." in text
+
+    on = {
+        "state": "idle",
+        "usable_samples": 9,
+        "samples": {"gui": 0, "lan": 9},
+        "lan_samples_used": True,
+    }
+    route.mock(return_value=httpx.Response(200, json=on))
+    text = runner.invoke(app, ["train", "status"]).stdout
+    assert "9 from the LAN API" in text and "not used for training" not in text
+
+    # A console before #929: neither line.
+    route.mock(return_value=httpx.Response(200, json={"state": "idle", "usable_samples": 3}))
+    text = runner.invoke(app, ["train", "status"]).stdout
+    assert "LAN API" not in text and "usable samples: 3" in text
