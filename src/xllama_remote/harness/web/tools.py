@@ -48,6 +48,7 @@ def _schema(required: list[str], **props: str) -> dict[str, Any]:
         "type": "object",
         "properties": {k: {"type": "string", "description": v} for k, v in props.items()},
         "required": required,
+        "additionalProperties": False,  # as the built-in tools' (tools/builtin._obj)
     }
 
 

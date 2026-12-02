@@ -15,7 +15,6 @@ run. Policy (standard, no heuristics):
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 from xllama_remote.harness import environment
@@ -58,24 +57,24 @@ def chat_turn(
     text: str,
     *,
     language: str | None,
-    cwd: Path | None,
     placement: Placement = environment.DEFAULT_PLACEMENT,
     style: Style | None = None,
     mirror: bool | None = None,
     model: str | None = None,
 ) -> tuple[list[Message], list[Message]]:
     """A plain-chat request (fresh system message, no tool turns) and the
-    messages it adds to the history (the environment block, then ``text``)."""
+    messages it adds to the history (the environment block, then ``text``).
+
+    The block has no folder: plain chat cannot use it (harness/environment.py)."""
     prior = [m for m in plain_messages(history) if m["role"] != "system"]
     system = chat_system(
         language,
-        cwd if placement == "system" else None,
         placement,
         style=style,
         mirror=mirror,
         model=model,
     )
-    added = [environment.message(cwd)] if placement == "user" else []
+    added = [environment.message(None)] if placement == "user" else []
     added.append({"role": "user", "content": text})
     return [system, *prior, *added], added
 
