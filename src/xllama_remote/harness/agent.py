@@ -87,9 +87,11 @@ IDENTITY = (
 # Measured on the console (lfm25-1.2b-instruct, Italian prompts, 2026-11-25):
 # this wording called list_dir in 6/8 cases; adding the absolute cwd or "you
 # can use the tools to look at files" dropped that to 0–4/8. The cwd is given
-# to the model through tool results (list_dir prints it) instead.
+# to the model through tool results (list_dir prints it) instead. "Files or
+# commands" became "a tool's result" (2026-12-02): the old words steered away
+# from the web and MCP tools, which are neither.
 TOOL_RULES = (
-    "Use tools only when the request needs files or commands; otherwise just answer. "
+    "Use tools only when the request needs a tool's result; otherwise just answer. "
     "Never claim you looked at files unless a tool returned them."
 )
 CHAT_RULES = (
@@ -117,17 +119,17 @@ def model_name(profile: ModelProfile | None, model: str | None) -> str | None:
 
 def chat_system(
     language: str | None,
-    cwd: Path | None = None,
     placement: Placement = "user",
     *,
     style: Style | None = None,
     mirror: bool | None = None,
     model: str | None = None,
 ) -> Message:
-    """System message for the plain chat path (no tools offered)."""
+    """System message for the plain chat path (no tools offered): its
+    environment block has no folder (see harness/environment.py)."""
     text = base_prompt(model, CHAT_RULES)
     if placement == "system":
-        text += "\n\n" + environment.block(cwd)
+        text += "\n\n" + environment.block(None)
     return {"role": "system", "content": text + instruction(language, style, mirror=mirror)}
 
 
