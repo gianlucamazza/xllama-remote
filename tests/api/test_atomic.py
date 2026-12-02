@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 from __future__ import annotations
 
+import os
 import stat
 from pathlib import Path
 
@@ -26,7 +27,7 @@ def test_a_failed_replace_keeps_the_old_file(
     target = tmp_path / "cache.json"
     replace_file(target, b"old", mode=0o644)
 
-    def fail(*_args: object) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
         raise OSError("disk full")
 
     monkeypatch.setattr("xllama_remote.api.atomic.os.replace", fail)
@@ -34,3 +35,39 @@ def test_a_failed_replace_keeps_the_old_file(
         replace_file(target, b"new")
     assert target.read_bytes() == b"old"
     assert sorted(p.name for p in tmp_path.iterdir()) == ["cache.json"]
+
+
+def test_verify_runs_before_writing_and_before_the_rename(tmp_path: Path) -> None:
+    target = tmp_path / "a.txt"
+    target.write_bytes(b"old")
+    calls: list[list[str]] = []
+
+    def verify() -> None:
+        calls.append(sorted(p.name for p in tmp_path.iterdir()))
+        if len(calls) == 2:
+            raise PermissionError("moved")
+
+    with pytest.raises(PermissionError, match="moved"):
+        replace_file(target, b"new", verify=verify)
+    assert calls[0] == ["a.txt"] and len(calls[1]) == 2  # the temporary file, written
+    assert target.read_bytes() == b"old"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["a.txt"]
+
+
+def test_a_folder_moved_during_the_write_is_not_renamed_into(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, elsewhere = tmp_path / "d", tmp_path / "elsewhere"
+    folder.mkdir()
+    elsewhere.mkdir()
+    real_fsync = os.fsync
+
+    def fsync_then_move(fd: int) -> None:
+        real_fsync(fd)
+        folder.rename(tmp_path / "moved")
+        folder.symlink_to(elsewhere, target_is_directory=True)
+
+    monkeypatch.setattr("xllama_remote.api.atomic.os.fsync", fsync_then_move)
+    with pytest.raises(FileNotFoundError, match="was moved"):
+        replace_file(folder / "a.txt", b"new")
+    assert list(elsewhere.iterdir()) == [] and list((tmp_path / "moved").iterdir()) == []
