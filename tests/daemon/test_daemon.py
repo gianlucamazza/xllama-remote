@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import stat
 import subprocess
 import sys
@@ -20,6 +19,7 @@ from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.conftest import cli_output
+from tests.support import processes
 from xllama_remote.api.atomic import POSIX_MODES
 from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.cli import app
@@ -330,35 +330,33 @@ def test_without_the_extra_start_says_how_to_install(monkeypatch: pytest.MonkeyP
         server.serve("127.0.0.1", 0)
 
 
-@pytest.mark.skipif(os.name != "posix", reason="signals")
-@pytest.mark.parametrize("sig", ["SIGTERM", "SIGINT", "SIGHUP"])
+@pytest.mark.parametrize("sig", processes.STOP_SIGNALS)
 def test_a_real_daemon_serves_and_cleans_up_on_every_stop_signal(tmp_path: Path, sig: str) -> None:
     env = {
         **os.environ,
-        "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
-        "XDG_RUNTIME_DIR": str(tmp_path / "run"),
+        **processes.dirs(tmp_path),
         "XLR_BASE_URL": "http://xbox.invalid:11434/v1",  # never contacted: no turn runs
     }
-    (tmp_path / "run").mkdir(mode=0o700)
+    state_file, token_file = processes.daemon_files(env)
     proc = subprocess.Popen(
         [sys.executable, "-m", "xllama_remote", "daemon", "start", "--port", "0"],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
+        **processes.NEW_GROUP,
     )
-    state_file = tmp_path / "run" / "xlr" / "daemon.json"
     try:
         for _ in range(200):
             if state_file.exists():
                 break
             time.sleep(0.05)
         state = json.loads(state_file.read_text())
-        token = (tmp_path / "cfg" / "xlr" / "daemon-token").read_text().strip()
+        token = token_file.read_text().strip()
         url = f"http://127.0.0.1:{state['port']}/health"
         # Right after the state file appears: the socket already listens.
         assert httpx.get(url, headers={"authorization": f"Bearer {token}"}).status_code == 200
         assert httpx.get(url).status_code == 401
-        proc.send_signal(getattr(signal, sig))
+        processes.stop(proc, sig)
         assert proc.wait(timeout=10) == 0
     finally:
         if proc.poll() is None:

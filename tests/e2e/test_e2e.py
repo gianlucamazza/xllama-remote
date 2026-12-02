@@ -26,13 +26,14 @@ import httpx
 import pytest
 
 from tests.fakes.xllama import FakeXllama
+from tests.support import processes
 from tests.support.wait import until
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
-pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX processes and signals")
 
 KEEPALIVE_S = 0.5  # the console's is 5 s; short here, same behaviour
-PASSED = ("PATH", "HOME", "PYTHONPATH", "VIRTUAL_ENV", "SYSTEMROOT")
+# SYSTEMROOT, TEMP, TMP: what Python itself needs on Windows (sockets, temp files).
+PASSED = ("PATH", "HOME", "PYTHONPATH", "VIRTUAL_ENV", "SYSTEMROOT", "TEMP", "TMP")
 
 
 class Env:
@@ -42,14 +43,9 @@ class Env:
         self.root, self.fake = root, fake
         self.work = root / "work"
         self.work.mkdir()
-        (root / "run").mkdir(mode=0o700)
         self.vars = {name: os.environ[name] for name in PASSED if name in os.environ}
+        self.vars.update(processes.dirs(root))
         self.vars.update(
-            XDG_CONFIG_HOME=str(root / "cfg"),
-            XDG_RUNTIME_DIR=str(root / "run"),
-            XDG_DATA_HOME=str(root / "data"),
-            XDG_CACHE_HOME=str(root / "cache"),
-            XDG_STATE_HOME=str(root / "state"),
             XLR_BASE_URL=fake.url,
             XLR_OFFLINE="1",
             XLR_WAIT="15",  # the busy retry on, as by default (30 s)
@@ -73,6 +69,10 @@ class Env:
             check=False,
         )
 
+    def daemon_files(self) -> tuple[Path, Path]:
+        """The daemon's state file and token, where these processes keep them."""
+        return processes.daemon_files(self.vars)
+
 
 @pytest.fixture
 def env(tmp_path: Path) -> Iterator[Env]:
@@ -90,9 +90,10 @@ class Daemon:
             cwd=env.work,
             stdout=subprocess.DEVNULL,
             stderr=self.log.open("w"),
+            **processes.NEW_GROUP,
         )
         try:
-            state = env.root / "run" / "xlr" / "daemon.json"
+            state, token_file = env.daemon_files()
             deadline = time.monotonic() + 30
             while not state.exists():
                 if self.proc.poll() is not None:
@@ -101,7 +102,7 @@ class Daemon:
                     raise TimeoutError("the daemon did not start: " + self.log.read_text())
                 time.sleep(0.05)
             self.state = json.loads(state.read_text())
-            token = (env.root / "cfg" / "xlr" / "daemon-token").read_text().strip()
+            token = token_file.read_text().strip()
         except BaseException:
             self.kill()
             raise
@@ -134,7 +135,7 @@ class Daemon:
         if hasattr(self, "http"):
             self.http.close()
         if self.proc.poll() is None:
-            self.proc.send_signal(signal.SIGTERM)
+            processes.stop(self.proc)
             try:
                 self.proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
@@ -295,7 +296,7 @@ def test_the_web_page_is_served_and_the_daemon_stops_cleanly(env: Env, daemon: D
     assert page.status_code == 200 and "app.js" in page.text
     assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
     assert daemon.stop() == 0
-    assert not (env.root / "run" / "xlr" / "daemon.json").exists()
+    assert not env.daemon_files()[0].exists()
 
 
 def _settings(attrs: list[Any]) -> list[Any]:
@@ -308,6 +309,7 @@ def _settings(attrs: list[Any]) -> list[Any]:
     return [*attrs[:3], lflag, *attrs[4:]]
 
 
+@pytest.mark.skipif(not hasattr(os, "openpty"), reason="needs a pseudo-terminal (POSIX)")
 @pytest.mark.parametrize("terminate", [False, True], ids=["exit", "sigterm"])
 def test_fullscreen_restores_the_terminal(env: Env, terminate: bool) -> None:
     import pty

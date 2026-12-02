@@ -230,12 +230,17 @@ def serve(
     instance = Instance(state_dir)
     instance.acquire()  # before the socket: a second start fails on the lock
     sock: socket.socket | None = None
-    # SIGTERM and SIGHUP (a closed terminal) end the process with a
-    # SystemExit, so the ``finally`` removes the state file. Uvicorn handles
-    # them while it serves and raises them again after its shutdown, which
-    # lands here too. Ctrl+C is a KeyboardInterrupt.
+    # SIGTERM, SIGHUP (a closed terminal) and, on Windows, SIGBREAK (Ctrl+Break
+    # or a closed console window) end the process with a SystemExit, so the
+    # ``finally`` removes the state file. Uvicorn handles SIGTERM and SIGBREAK
+    # while it serves and raises them again after its shutdown, which lands
+    # here too; without a handler, SIGBREAK would end the process there and
+    # leave the state file behind. Ctrl+C is a KeyboardInterrupt.
     main = threading.current_thread() is threading.main_thread()
-    handled = [signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])]
+    handled = [
+        signal.SIGTERM,
+        *(getattr(signal, name) for name in ("SIGHUP", "SIGBREAK") if hasattr(signal, name)),
+    ]
     previous = {sig: signal.signal(sig, _terminate) for sig in handled} if main else {}
     try:
         # On the LAN, the token just read: never a new one created meanwhile.
