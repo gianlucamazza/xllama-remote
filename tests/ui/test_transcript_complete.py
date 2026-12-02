@@ -105,16 +105,23 @@ def test_ctrl_o_opens_the_whole_output_and_esc_returns() -> None:
 
         failed: list[BaseException] = []
 
+        def type_keys(keys: str) -> None:
+            # On the chat's own loop: a pipe input is not thread-safe (Windows'
+            # reader and this thread raced, and a key was lost there).
+            loop = chat._app.loop
+            assert loop is not None
+            loop.call_soon_threadsafe(inp.send_text, keys)
+
         def drive() -> None:
             try:
                 assert until(lambda: chat._app.is_running)
-                inp.send_text("\x0f")  # Ctrl+O: the newest output
+                type_keys("\x0f")  # Ctrl+O: the newest output
                 assert until(lambda: "2/2" in heading()), heading()
                 seen.append(heading().split("   ")[1])
-                inp.send_text("\x1b[D")  # ← to the older output
+                type_keys("\x1b[D")  # ← to the older output
                 assert until(lambda: "1/2" in heading()), heading()
                 seen.append(heading().split("   ")[1])
-                inp.send_text("\x1b")
+                type_keys("\x1b")
                 assert until(lambda: chat._app.layout is chat._layout)
                 seen.append("viewer" if chat._app.layout is not chat._layout else "chat")
             except BaseException as exc:  # reported below, after the chat has ended
