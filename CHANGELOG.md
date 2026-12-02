@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`get_current_time` is offered only when the request is about the time.** It was in every tool profile and repeats what the environment block already gives every turn (`<current_date>`, `<timezone>`), and small models called it for greetings: in suite v1 on Series S (2026-12-02), 13 of lfm25-350m's rows and 5 of lfm25-1.2b-instruct's with the block in the system message (14 and 12 with it as a user message) were `get_current_time` calls to "ciao", "ok", "grazie", "buongiorno" or "hello, how are you?". A tool can now be on demand (`Tool.on_demand`): tool retrieval offers it only to a request whose words match it (a BM25 score above 0, from its name, description and its words in it/es/fr/de/pt), even when the profile fits the model's `max_tools`. "che ore sono?", "what time is it?", "what's today's date?" and "wie spät ist es?" still get it. Offline, over the v1 cases that do not expect it, the clock is now offered to 10 of 119 instead of 98, and retrieval recall is unchanged (87/93); most of the 10 still match it through "the", in its English description, until retrieval drops function words. The cost: a turn about the time, and the one after it, adds the tool at the end of the list, so the console re-reads the prompt from there.
+- **Built-in tools refuse arguments they do not take.** Their schemas now say `additionalProperties: false`, so a server that builds its grammar from the schema cannot produce such an argument, and `Tool.validate` refuses one even for a tool with no parameters: lfm25-350m called `get_current_time` with `{location, time}` and `{source_timezone, time}` and the call was accepted. MCP schemas are kept as the server gives them.
+- **The system prompt no longer steers away from web and MCP tools.** "Use tools only when the request needs files or commands" became "… needs a tool's result"; chit-chat still gets a plain answer.
+
 ## [0.13.1] - 2026-12-02
 
 Since v0.13.0, tagged `v0.13.1`: `xlr model show` prints the environment placement.

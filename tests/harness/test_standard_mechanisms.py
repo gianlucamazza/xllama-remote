@@ -98,7 +98,7 @@ def test_bm25_keeps_core_and_ranks_the_rest() -> None:
     tools = [*get_tools("read"), *extra]
     picked = [t.name for t in tool_retrieval.select(tools, "what's the weather in Rome?", 3)]
     assert picked == ["list_dir", "read_file", "weather_now"]
-    assert len(tool_retrieval.select(get_tools("read"), "anything", 6)) == 4
+    assert len(tool_retrieval.select(get_tools("read"), "list files", 6)) == 3
 
 
 def test_short_follow_up_retrieves_by_the_previous_request() -> None:
@@ -136,7 +136,59 @@ def test_bm25_indexes_parameter_names_and_descriptions() -> None:
 def test_bm25_ties_keep_profile_order() -> None:
     tools = [*get_tools("read"), _tool("zeta", "Unrelated."), _tool("alpha", "Unrelated.")]
     picked = [t.name for t in tool_retrieval.select(tools, "nothing matches", 4)]
+    assert picked == ["list_dir", "read_file", "grep", "zeta"]
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    ["ciao, come stai?", "ciao", "ok", "buongiorno", "hello, how are you?", "grazie", "thanks"],
+)
+def test_on_demand_tool_is_left_out_of_requests_it_does_not_match(prompt: str) -> None:
+    """get_current_time repeats the environment block: greetings called it (suite v1)."""
+    for profile in ("read", "edit", "shell", "web", "all"):
+        tools = get_tools(profile, web=True)
+        picked = [t.name for t in tool_retrieval.select(tools, prompt, len(tools))]
+        assert "get_current_time" not in picked and picked, (profile, picked)
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "che ore sono?",
+        "what time is it?",
+        "che giorno è oggi?",
+        "what's today's date?",
+        "wie spät ist es gerade?",
+        "qué hora es?",
+        "what time zone am I in?",
+    ],
+)
+def test_on_demand_tool_is_offered_to_requests_about_the_time(prompt: str) -> None:
+    for profile in ("read", "all"):
+        tools = get_tools(profile, web=True)
+        picked = [t.name for t in tool_retrieval.select(tools, prompt, len(tools))]
+        assert "get_current_time" in picked, (profile, picked)
+
+
+def test_on_demand_follows_the_previous_request() -> None:
+    from xllama_remote.harness.turn import offered_tools
+
+    history = [{"role": "user", "content": "che ore sono?"}, {"role": "assistant", "content": "…"}]
+    picked = [
+        t.name for t in offered_tools(get_tools("read"), "e a Tokyo?", max_tools=6, history=history)
+    ]
     assert picked == ["list_dir", "read_file", "grep", "get_current_time"]
+    picked = [t.name for t in offered_tools(get_tools("read"), "ciao", max_tools=6)]
+    assert picked == ["list_dir", "read_file", "grep"]
+
+
+def test_on_demand_is_a_tool_flag_not_a_name() -> None:
+    clock = Tool(
+        "clock", "Tell the time.", {"type": "object"}, "read", lambda a, c: "", on_demand=True
+    )
+    tools = [*get_tools("read"), clock]
+    assert clock not in tool_retrieval.select(tools, "hello", 9)
+    assert clock in tool_retrieval.select(tools, "tell me the time", 9)
 
 
 def test_environment_block() -> None:
