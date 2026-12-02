@@ -51,7 +51,9 @@ def select(tools: list[Tool], query: str, limit: int) -> list[Tool]:
     An on-demand tool (``Tool.on_demand``) is offered only when ``query``
     matches it (a BM25 score above 0), even if the set fits ``limit``. A set
     that still exceeds ``limit`` keeps the core tools plus the best-ranked
-    others.
+    others; when none of the others matches, the core tools alone. Behind a
+    match, the free slots still fill in profile order: tasks need a tool the
+    request does not name (``run_shell`` to run the tests after an edit).
 
     Profile order, not rank order: the same set then gives the same request
     bytes, so a server that reuses the cached prompt prefix (llama.cpp,
@@ -62,6 +64,8 @@ def select(tools: list[Tool], query: str, limit: int) -> list[Tool]:
         return [t for t, _ in scored]
     core = [t for t, _ in scored if t.name in CORE][:limit]
     ranked = sorted(scored, key=lambda pair: -pair[1])  # stable: ties keep profile order
+    if not any(s > 0 for t, s in ranked if t not in core):
+        return core  # nothing else matches: no tool is offered for being early in the profile
     rest = [t for t, _ in ranked if t not in core]
     chosen = {t.name for t in core + rest[: limit - len(core)]}  # names are unique per request
     return [t for t, _ in scored if t.name in chosen]

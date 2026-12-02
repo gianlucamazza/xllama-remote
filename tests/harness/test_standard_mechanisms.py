@@ -134,9 +134,57 @@ def test_bm25_indexes_parameter_names_and_descriptions() -> None:
 
 
 def test_bm25_ties_keep_profile_order() -> None:
-    tools = [*get_tools("read"), _tool("zeta", "Unrelated."), _tool("alpha", "Unrelated.")]
-    picked = [t.name for t in tool_retrieval.select(tools, "nothing matches", 4)]
-    assert picked == ["list_dir", "read_file", "grep", "zeta"]
+    tools = [*get_tools("read"), _tool("zeta", "Weather."), _tool("alpha", "Weather.")]
+    picked = [t.name for t in tool_retrieval.select(tools, "weather", 3)]
+    assert picked == ["list_dir", "read_file", "zeta"]
+
+
+def test_a_request_that_matches_nothing_gets_the_core_tools_only() -> None:
+    """Not the first tools of the profile: "ciao" on ``-t all`` with 6 slots
+    offered write_file and run_shell for being early in the list."""
+    tools = [*get_tools("all", web=True), _tool("zeta", "Unrelated.")]
+    for prompt in ("nothing matches", "ciao", "ok", "grazie", "riprova"):
+        picked = [t.name for t in tool_retrieval.select(tools, prompt, 6)]
+        assert picked == ["list_dir", "read_file"], (prompt, picked)
+    # A set that fits is offered whole, matched or not (minus on-demand tools).
+    small = get_tools("read")
+    assert [t.name for t in tool_retrieval.select(small, "ciao", 6)] == [
+        "list_dir",
+        "read_file",
+        "grep",
+    ]
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "what is the capital of France?",
+        "list the directory",
+        "search the files for the word deploy",
+        "read the file",
+        "and what is inside docs?",
+    ],
+)
+def test_function_words_do_not_match_a_tool(prompt: str) -> None:
+    """ "the" is in get_current_time's description: it matched any English request."""
+    picked = [t.name for t in tool_retrieval.select(get_tools("all", web=True), prompt, 9)]
+    assert "get_current_time" not in picked, picked
+
+
+def test_a_url_in_the_request_retrieves_url_tools() -> None:
+    """retrieval-9 (suite v1): "the" and the URL's pieces ranked Slack, the
+    browser and the calendar above fetch, which was not offered."""
+    from xllama_remote.harness.evals.extra_tools import EXTRA
+
+    pool = [*get_tools("read"), *EXTRA]
+    for prompt in (
+        "download the page https://example.com",
+        "leggi la pagina https://example.com",
+        "ouvre la page https://example.com dans le navigateur",
+    ):
+        picked = [t.name for t in tool_retrieval.select(pool, prompt, 6)]
+        assert {"fetch", "browser_navigate"} <= set(picked), (prompt, picked)
+        assert "slack_post_message" not in picked and "list_events" not in picked, picked
 
 
 @pytest.mark.parametrize(

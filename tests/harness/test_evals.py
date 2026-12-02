@@ -213,13 +213,13 @@ def test_retrieval_of_a_follow_up_uses_the_case_history() -> None:
 @respx.mock
 def test_extra_tools_variant_offers_them_on_every_agent_case() -> None:
     route = respx.post(f"{BASE_URL}/chat/completions").mock(return_value=_text("hi"))
-    case = evals.Case("i0", "irrelevance", "en", "hello", (None,))
+    case = evals.Case("i0", "irrelevance", "en", "send an email", (None,))
     with XllamaClient(BASE_URL) as client:
         base = evals.run(client, "m", cases=[case])
         extra = evals.run(client, "m", cases=[case], variant="extra-tools")
-    # "hello" is not about the time: the on-demand get_current_time is left out.
+    # Not about the time: the on-demand get_current_time is left out.
     assert base.results[0].offered == ["list_dir", "read_file", "grep"]
-    assert len(extra.results[0].offered) == 6
+    assert len(extra.results[0].offered) == 6 and "send_email" in extra.results[0].offered
     sent = json.loads(route.calls[-1].request.content)
     assert len(sent["tools"]) == 6
 
