@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Each release gets its GitHub Release.** After PyPI publishes a tag, the release workflow creates the GitHub Release with the version's CHANGELOG section as its notes and the wheel and sdist attached (`scripts/release_notes.py`). v0.12.0 to v0.13.1 had been published to PyPI without one.
+
 ## [0.13.1] - 2026-12-02
 
 Since v0.13.0, tagged `v0.13.1`: `xlr model show` prints the environment placement.
