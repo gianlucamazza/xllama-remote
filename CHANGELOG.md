@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-02
+
+Since v0.12.2, tagged `v0.13.0`: where each turn's environment block goes is chosen per model (`[models."<id>"] environment`), and lfm25-350m gets it in the system message, measured on Series S (#169).
+
 ### Changed
 
 - **Where the environment block goes is chosen per model, and lfm25-350m gets it in the system message.** Each turn's `<environment_context>` (folder, date, time zone, OS) went to every model as a user message just before the turn. lfm25-350m read it as part of the request: to a plain "ciao" it looked for a file named `environment_context.txt` and listed the folder before answering. The placement is now a property of the model's profile (`[models."<id>"] environment = "user" | "system" | "off"`, or the catalogue entry an eval chose), and the `base` eval variant runs each model's own choice. Measured on Series S (suite v1, xllama 1.12.0.3509): lfm25-350m 215/320 with the block in the system message against 181/320 as a user message, abstention 24/42 against 6/42, empty replies 2 against 30; lfm25-1.2b-instruct showed no gain (118 against 119/160) and keeps the default. The cost of `system`: the system message changes every minute, so the console re-reads the prompt each turn.

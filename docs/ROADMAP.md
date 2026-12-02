@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.13.0 (released 2026-12-02)
+
+The environment block's placement is a property of the model, chosen by eval; lfm25-350m puts it in the system message (suite v1 on Series S: 215/320 against 181/320) (#169).
+
 ## v0.12.2 (released 2026-12-02)
 
 /model shows what the console measured (tok/s, peak MiB), the format, the size and the recommended model (xllama #1064; #167).
