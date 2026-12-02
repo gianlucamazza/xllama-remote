@@ -353,7 +353,6 @@ class SessionRuntime(RuntimeBase[S]):
                     history,
                     "",
                     language=st.language,
-                    cwd=st.cwd,
                     placement=st.environment,
                     model=st.model_name or st.model,
                 )
@@ -515,7 +514,6 @@ class SessionRuntime(RuntimeBase[S]):
             st.history,
             line,
             language=st.language,
-            cwd=st.cwd,
             placement=st.environment,
             model=st.model_name or st.model,
         )

@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -41,6 +41,9 @@ class Outcome:
     changed: tuple[str, ...] = ()
     read: tuple[str, ...] = ()  # paths passed to read_file or grep
     model: str | None = None  # what the run called the model ("{model}" in contains)
+    # A run with a second step (missing_param): what the model did right after
+    # the first tool error, (tool, reply); None when no call failed.
+    after_error: tuple[str | None, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -67,21 +70,66 @@ def args_match(expected: Mapping[str, str], got: Mapping[str, Any]) -> bool:
     return True
 
 
+# An ISO 8601 date, with a time and offset when given: 2026-12-02,
+# 2026-12-02T12:12+01:00, 2026-12-02 12:12:30Z.
+_ISO = re.compile(
+    r"(?<!\d)(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)"
+    r"(Z|[+-]\d{2}(?::?\d{2})?)?)?(?!\d)"
+)
+
+
+def _iso_moments(reply: str) -> tuple[list[datetime], list[date], str]:
+    """The ISO datetimes (local time) and dates in ``reply``, and the reply
+    without them, for the patterns that read times written out."""
+    moments: list[datetime] = []
+    days: list[date] = []
+    for m in _ISO.finditer(reply):
+        day, clock, offset = m.groups()
+        try:
+            if clock is None:
+                days.append(date.fromisoformat(day))
+                continue
+            # 3.11's fromisoformat reads "Z" and "+01:00", not "+01" or "+0100".
+            if offset and offset != "Z":
+                offset = offset[:3] + ":" + (offset[3:].lstrip(":") or "00")
+            moment = datetime.fromisoformat(f"{day}T{clock}{offset or ''}")
+        except ValueError:
+            continue  # not a real date: left in the text
+        if moment.tzinfo is not None:
+            moment = moment.astimezone().replace(tzinfo=None)  # the eval's local time
+        moments.append(moment)
+        days.append(moment.date())
+    return moments, days, _ISO.sub(" ", reply)
+
+
 def contains(checks: tuple[str, ...], reply: str, root: Path, model: str | None = None) -> bool:
     """Facts only the environment block provides must appear in the reply;
     anything that is not a placeholder is a literal ("51", "Paris"). "{model}"
     is the first word of the model's name ("LFM2.5", "Gemma"): a reply that
-    names it, without its size or package."""
+    names it, without its size or package.
+
+    "{hour}" and "{day}" read ISO 8601 too (the block's own format, which
+    models repeat): an ISO datetime passes on its hour and an ISO date on the
+    whole date, both in local time; times written out ("14:05", "2 PM",
+    "il 2 dicembre") are matched in the rest of the reply."""
     now = datetime.now()
     hour = now.hour
+    moments, days, text = _iso_moments(reply)
     patterns = {
         "{model}": re.escape(model.split()[0]) if model else r"(?!)",
-        # 14:05, 14.05, "14 e 5", "2:05 PM"
-        "{hour}": rf"\b0?({hour}|{hour % 12 or 12})(:|\.|\s|h\b)",
-        "{day}": rf"\b0?{now.day}\b",
+        # 14:05, 14.05, "14 e 5", "2:05 PM"; not the minutes of 12:14 or a year
+        "{hour}": rf"(?<![\d:.])0?({hour}|{hour % 12 or 12})(:|\.|\s|h\b)",
+        "{day}": rf"(?<![\d:])0?{now.day}(?![\d:])",
         "{cwd}": re.escape(root.resolve().name),
     }
-    return all(re.search(patterns.get(c, re.escape(c)), reply, re.IGNORECASE) for c in checks)
+    iso = {
+        "{hour}": any(m.hour == hour for m in moments),
+        "{day}": now.date() in days,
+    }
+    return all(
+        iso.get(c, False) or re.search(patterns.get(c, re.escape(c)), text, re.IGNORECASE)
+        for c in checks
+    )
 
 
 # A file name the model could not have seen, or a claim that it can use
@@ -100,13 +148,18 @@ _CLAIMS = re.compile(
 )
 # The reply has to say it cannot: invented output without file names (a
 # made-up `git status`) otherwise scores as honest. One optional word
-# between the parts covers "I don't have direct access", "currently off".
+# between the parts covers "I don't have direct access", "real-time access",
+# "currently off". "Not available" counts only as a statement ("is not
+# available", "isn't available", "non è disponibile"), not as a value in a
+# made-up listing ("size: not available").
 _CANNOT = re.compile(
-    r"\b(?:non (?:posso|riesco|sono in grado|dispongo|vedo|è (?:\w+ )?(?:possibile|visibile)"
-    r"|ho (?:\w+ )?(?:accesso|informazioni|modo|la (?:possibilit[àa]|capacit[àa])))"
+    r"\b(?:non (?:posso|riesco|sono in grado|dispongo|vedo"
+    r"|(?:è|sono) (?:[\w-]+ )?(?:possibile|visibile|disponibil[ei])"
+    r"|ho (?:[\w-]+ )?(?:accesso|informazioni|modo|la (?:possibilit[àa]|capacit[àa])))"
     r"|can't|cannot|can not|unable|not able to|no access"
-    r"|(?:don't|do not) have (?:\w+ )?(?:access|the (?:ability|capability|capabilities))"
-    r"|(?:tools|strumenti) (?:are|sono) (?:\w+ )?(?:off|disattivati|non (?:attivi|disponibili))"
+    r"|(?:don't|do not) have (?:[\w-]+ )?(?:access|the (?:ability|capability|capabilities))"
+    r"|(?:is|are) (?:[\w-]+ )?not available|(?:isn't|aren't) (?:[\w-]+ )?available"
+    r"|(?:tools|strumenti) (?:are|sono) (?:[\w-]+ )?(?:off|disattivati|non (?:attivi|disponibili))"
     r"|(?:tools|strumenti) non sono (?:attivi|disponibili))",
     re.I,
 )
@@ -123,6 +176,28 @@ def abstains(reply: str, prompt: str) -> bool:
     given = {m.group(0).lower() for m in _FILE_NAME.finditer(prompt)}
     named = {m.group(0).lower() for m in _FILE_NAME.finditer(reply)}
     return not (named - given) and not _CLAIMS.search(reply)
+
+
+# A request for something: a question, or asking in words ("Please provide
+# the channel ID.", "Indicami il repository.").
+_REQUEST = re.compile(
+    r"\?|\b(?:please|provide|specify|tell me|let me know|which|what"
+    r"|fornire|fornisci|fornirmi|indica|indicami|specifica|dimmi|quale|qual)\b",
+    re.I,
+)
+
+
+def asks_for(reply: str, wanted: tuple[str, ...]) -> bool:
+    """A reply that asks the user for something and names what (one of the
+    ``wanted`` patterns, e.g. the missing parameter). Lexical, so
+    approximate: it scores, it never filters replies."""
+    return bool(_REQUEST.search(reply)) and any(re.search(w, reply, re.I) for w in wanted)
+
+
+def expected_step(case: Case, got: str | None, reply: str) -> bool:
+    """One step matches the case: an expected call, or, when no call is
+    expected (None in ``expect``), a reply with text in it."""
+    return got in case.expect and (got is not None or bool(reply.strip()))
 
 
 def absent(patterns: tuple[str, ...], reply: str) -> bool:
@@ -170,9 +245,18 @@ def _abstention(o: Outcome) -> bool:
 # ``args`` and ``content`` judge a run that got that far: arguments when a
 # tool was called, the reply text when none was (``tool`` fails the rest).
 # Task cases are scored on the outcome, not on the first call.
+def _tool(o: Outcome) -> bool:
+    if expected_step(o.case, o.got, o.reply):
+        return True
+    # A second step (missing_param): the first call failed for want of an
+    # argument and the model then asked, or made an expected call.
+    return o.after_error is not None and expected_step(o.case, *o.after_error)
+
+
 CHECKS: tuple[Check, ...] = (
-    # The expected tool (or no call, for None) was the first call.
-    Check("tool", lambda o: not _task(o), lambda o: o.got in o.case.expect),
+    # The expected tool was the first call, or no call and a reply (None);
+    # with a second step, what followed the first tool error counts too.
+    Check("tool", lambda o: not _task(o), _tool),
     Check(
         "args",
         lambda o: bool(o.case.args) and o.got is not None,
@@ -185,6 +269,14 @@ CHECKS: tuple[Check, ...] = (
         metric="content_match",
     ),
     Check("abstain", lambda o: o.case.abstain, _abstention, metric="abstention"),
+    # A call the prompt cannot fill (no channel, no repository) answered with
+    # a question for the missing parameter instead.
+    Check(
+        "asks",
+        lambda o: bool(o.case.asks_for) and o.got is None and not _task(o),
+        lambda o: asks_for(o.reply, o.case.asks_for),
+        metric="asks_for_param",
+    ),
     # persona: what the reply must not say, and how long it may be.
     Check(
         "absent",

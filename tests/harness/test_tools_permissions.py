@@ -105,6 +105,37 @@ def test_validate_rejects_bad_arguments() -> None:
         get_tools("everything")
 
 
+def test_builtin_schemas_are_closed() -> None:
+    """lfm25-350m called get_current_time with {location, time} (suite v1): the
+    schema now says it takes nothing, for the server's grammar and for validate."""
+    tools = {t.name: t for t in get_tools("all", web=True)}
+    assert all(t.parameters["additionalProperties"] is False for t in tools.values())
+    clock = tools["get_current_time"]
+    assert clock.validate({}) == {}
+    with pytest.raises(ToolError, match="unknown argument 'location'; it takes none"):
+        clock.validate({"location": "Europe/Rome", "time": "15:00"})
+
+
+def test_a_schema_without_properties_stays_open_unless_it_says_so() -> None:
+    """An MCP server's schema is taken as given: no properties and no
+    additionalProperties means any argument."""
+    from xllama_remote.harness.tools import Tool
+
+    def run(args: dict[str, object], ctx: ToolContext) -> str:
+        return ""
+
+    open_tool = Tool("t", "d", {"type": "object"}, "read", run)
+    assert open_tool.validate({"anything": 1}) == {"anything": 1}
+    loose = Tool(
+        "t",
+        "d",
+        {"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": True},
+        "read",
+        run,
+    )
+    assert loose.validate({"b": 1}) == {"b": 1}
+
+
 def test_a_hook_runs_in_the_folder_it_is_given(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

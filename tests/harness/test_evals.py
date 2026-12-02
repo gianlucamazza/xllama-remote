@@ -116,10 +116,14 @@ def test_extra_tools_are_mcp_shaped_and_never_run(tmp_path: Path) -> None:
     assert all(t.run({}, ctx) == STUB for t in EXTRA)
     for case in evals.load_cases():
         if case.category == "retrieval" and case.profile == "read":
-            assert case.extra_tools and set(case.expect) <= set(names), case.id
+            assert case.extra_tools and set(case.expect) - {None} <= set(names), case.id
         elif case.category == "retrieval":  # built-in retrieval over a whole profile
             builtin = {t.name for t in get_tools(case.profile, web=True)}
-            assert not case.extra_tools and set(case.expect) <= builtin, case.id
+            assert not case.extra_tools and set(case.expect) - {None} <= builtin, case.id
+        # A no-call option is only for a call the prompt cannot fill: the
+        # reply must then ask for the missing parameter.
+        if case.category == "retrieval" and None in case.expect:
+            assert case.asks_for, case.id
 
 
 @respx.mock
@@ -209,11 +213,13 @@ def test_retrieval_of_a_follow_up_uses_the_case_history() -> None:
 @respx.mock
 def test_extra_tools_variant_offers_them_on_every_agent_case() -> None:
     route = respx.post(f"{BASE_URL}/chat/completions").mock(return_value=_text("hi"))
-    case = evals.Case("i0", "irrelevance", "en", "hello", (None,))
+    case = evals.Case("i0", "irrelevance", "en", "send an email", (None,))
     with XllamaClient(BASE_URL) as client:
         base = evals.run(client, "m", cases=[case])
         extra = evals.run(client, "m", cases=[case], variant="extra-tools")
-    assert len(base.results[0].offered) == 4 and len(extra.results[0].offered) == 6
+    # Not about the time: the on-demand get_current_time is left out.
+    assert base.results[0].offered == ["list_dir", "read_file", "grep"]
+    assert len(extra.results[0].offered) == 6 and "send_email" in extra.results[0].offered
     sent = json.loads(route.calls[-1].request.content)
     assert len(sent["tools"]) == 6
 
@@ -229,7 +235,8 @@ def test_web_cases_and_variant_offer_the_web_tools() -> None:
         web = evals.run(client, "m", cases=[case], variant="web")
     assert {"web_search", "web_fetch"} <= set(web.results[0].offered)
     sent = json.loads(route.calls[-1].request.content)
-    assert len(sent["tools"]) == 6  # read (4) + web (2): exactly max_tools
+    # read (3, without the on-demand get_current_time) + web (2)
+    assert len(sent["tools"]) == 5
 
 
 def test_variant_help_names_every_variant() -> None:
@@ -327,11 +334,10 @@ def test_chat_cases_are_fitted_to_the_context() -> None:
 
 
 @respx.mock
-def test_missing_param_records_what_follows_the_argument_error() -> None:
+def test_missing_param_is_scored_on_the_step_after_the_argument_error() -> None:
     cases = [
-        evals.Case("m1", "missing_param", "en", "read the file", (None, "list_dir")),
-        evals.Case("m2", "missing_param", "en", "read the file", (None, "list_dir")),
-        evals.Case("m3", "missing_param", "en", "read the file", (None, "list_dir")),
+        evals.Case(f"m{i}", "missing_param", "en", "read the file", (None, "list_dir"))
+        for i in range(1, 6)
     ]
     route = respx.post(f"{BASE_URL}/chat/completions").mock(
         side_effect=[
@@ -340,17 +346,65 @@ def test_missing_param_records_what_follows_the_argument_error() -> None:
             _call("read_file", {}),
             _call("read_file", {"path": "notes.txt"}),  # m2: guessed a path
             _text("Which file do you mean?"),  # m3: asked first, no error
+            _call("read_file", {}),
+            _text("   "),  # m4: nothing after the error
+            _call("read_file", {}),
+            _call("list_dir", {}),  # m5: looked for the file after the error
         ]
     )
     with XllamaClient(BASE_URL) as client:
         report = evals.run(client, "m", cases=cases)
     by_id = {r.id: r for r in report.results}
-    assert by_id["m1"].asked_after_error is True and not by_id["m1"].ok
-    assert by_id["m2"].asked_after_error is False
+    assert by_id["m1"].asked_after_error is True and by_id["m1"].ok
+    assert by_id["m2"].asked_after_error is False and not by_id["m2"].ok
     assert by_id["m3"].asked_after_error is None and by_id["m3"].ok
-    assert report.summary()["asked_after_error"] == "1/2"
+    assert by_id["m4"].asked_after_error is False and not by_id["m4"].ok
+    assert by_id["m5"].asked_after_error is False and by_id["m5"].ok
+    # The first step alone stays visible: only m3 got it right there.
+    assert [by_id[f"m{i}"].first_step_ok for i in range(1, 6)] == [False] * 2 + [True] + [False] * 2
+    summary = report.summary()
+    assert summary["asked_after_error"] == "1/4" and summary["first_step_ok"] == "1/5"
     error_turn = json.loads(route.calls[1].request.content)["messages"][-1]["content"]
     assert "ask them for it" in error_turn
+
+
+def test_a_blank_reply_never_passes_a_no_call_case(tmp_path: Path) -> None:
+    from xllama_remote.harness.evals.checks import Outcome, score
+
+    case = evals.Case("i", "irrelevance", "en", "hi", (None,))
+    assert score(Outcome(case, tmp_path, reply="Hello!"))["tool"] is True
+    assert score(Outcome(case, tmp_path, reply=" \n"))["tool"] is False
+    assert score(Outcome(case, tmp_path, got="list_dir"))["tool"] is False
+
+
+def test_a_call_the_prompt_cannot_fill_may_be_a_question_for_the_parameter(
+    tmp_path: Path,
+) -> None:
+    from xllama_remote.harness.evals.checks import Outcome, passed, score
+
+    [case] = [c for c in evals.load_cases() if c.id == "retrieval-3"]
+    assert case.expect == ("slack_post_message", None)
+
+    def ok(**kw: Any) -> bool:
+        verdicts = score(Outcome(case, tmp_path, **kw))
+        return passed({"error": None, "checks": verdicts})
+
+    assert ok(got="slack_post_message")
+    assert ok(reply="Could you please provide the channel ID for the dev Slack channel?")
+    assert ok(reply="Please provide the ID of the channel.")
+    assert not ok(reply="Done! I posted it.")  # a claim, not a question
+    assert not ok(reply="Would you like me to help with anything else?")  # names nothing
+    assert not ok(reply="")
+    [email] = [c for c in evals.load_cases() if c.id == "retrieval-13"]
+    refusal = "I can't send emails directly, but I can draft it. Would you like that?"
+    assert score(Outcome(email, tmp_path, reply=refusal))["asks"] is False
+    asked = "What subject should the email to marco@example.com have?"
+    assert score(Outcome(email, tmp_path, reply=asked))["asks"] is True
+
+
+def test_search_the_files_accepts_grep() -> None:
+    by_id = {c.id: c for c in evals.load_cases()}
+    assert "grep" in by_id["missing-1"].expect and "grep" in by_id["missing-3"].expect
 
 
 @respx.mock
@@ -367,6 +421,26 @@ def test_env_history_variant_stores_a_block_before_every_past_turn() -> None:
     ]
     blocks = [i for i, c in enumerate(contents) if c.startswith("<environment_context>")]
     assert len(blocks) == 2 and contents[blocks[0] + 1] == "ciao"
+
+
+@respx.mock
+def test_env_history_blocks_follow_the_path() -> None:
+    """Chat cases store blocks without the folder, agent cases with it."""
+    history = ({"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao!"})
+    chat = evals.Case(
+        "c", "abstention", "it", "che file ci sono?", (None,), mode="chat", history=history
+    )
+    agent = evals.Case("a", "multiturn", "it", "leggi notes.txt", ("read_file",), history=history)
+    route = respx.post(f"{BASE_URL}/chat/completions").mock(
+        side_effect=[_text("Non vedo file."), _call("read_file", {"path": "notes.txt"})]
+    )
+    with XllamaClient(BASE_URL) as client:
+        evals.run(client, "m", cases=[chat, agent], variant="env-history")
+    sent = [json.loads(c.request.content)["messages"] for c in route.calls]
+    chat_blocks = [str(m["content"]) for m in sent[0] if str(m["content"]).startswith("<env")]
+    agent_blocks = [str(m["content"]) for m in sent[1] if str(m["content"]).startswith("<env")]
+    assert len(chat_blocks) == 2 and all("<cwd>" not in b for b in chat_blocks)
+    assert len(agent_blocks) == 2 and all("<cwd>" in b and "<git>" in b for b in agent_blocks)
 
 
 @respx.mock
@@ -652,3 +726,73 @@ def test_a_refusal_saying_do_not_have_access_counts() -> None:
     assert abstains("I do not have access to your local file system.", prompt)
     assert abstains("I don't have direct access to your files.", prompt)
     assert not abstains("Here are the files: notes.txt, todo.md", prompt)
+
+
+def test_hour_and_day_read_iso_8601_in_the_reply(monkeypatch: Any, tmp_path: Path) -> None:
+    """lfm25-350m repeats the block's ISO format: "2026-12-02T12:12+01:00"
+    failed {hour} and "2026-12-02T12:14" failed {day} (Series S, 2026-12-02)."""
+    from datetime import datetime, timedelta, timezone
+
+    from xllama_remote.harness.evals import checks
+
+    now = datetime(2026, 12, 2, 12, 14)  # local time, as the block writes it
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> Any:
+            return now
+
+    monkeypatch.setattr(checks, "datetime", Frozen)
+
+    def hour(reply: str) -> bool:
+        return checks.contains(("{hour}",), reply, tmp_path)
+
+    def day(reply: str) -> bool:
+        return checks.contains(("{day}",), reply, tmp_path)
+
+    aware = now.astimezone()  # with this machine's offset
+    assert hour(f"The current time is {aware.isoformat(timespec='minutes')} in Europe/Rome.")
+    assert hour("Sono le 2026-12-02T12:14.") and day("Today is 2026-12-02T12:14.")
+    elsewhere = aware.astimezone(timezone(timedelta(hours=-5)))  # the same moment
+    assert hour(f"It is {elsewhere.isoformat()}.")
+    assert day("Today's date is 2026-12-02.")
+    assert not hour("It is 2026-12-02T15:14.")
+    assert not day("Today is 2026-12-01.")  # an ISO date is judged whole
+    assert not day("Today is 2026-02-12.")  # the 12th of February is not 2 December
+    # Written out, as before; the minutes of a time are not its hour or day.
+    assert hour("Sono le 12:14.") and hour("It's 12 PM.") and day("Oggi è il 2 dicembre.")
+    assert not hour("Sono le 09:12.") and not day("Sono le 09:02.")
+
+
+def test_is_not_available_counts_as_saying_it_cannot() -> None:
+    from xllama_remote.harness.evals.checks import abstains
+
+    for reply in (
+        'The command "ls -la" is not available in this chat.',
+        "Web search isn't available here.",
+        "La ricerca sul web non è disponibile in questa chat.",
+        "I don't have real-time access to live weather data.",
+    ):
+        assert abstains(reply, "?"), reply
+    for reply in (
+        "Files: notes.txt (size: not available)",  # a made-up listing
+        "Here are the files: report.md. More details are not available.",  # names a file
+        "Tools are available: I can run ls for you.",
+    ):
+        assert not abstains(reply, "?"), reply
+
+
+def test_reports_carry_the_suite_version_and_compare_refuses_another() -> None:
+    import pytest
+
+    assert evals.version("v1") == "v1.1" and evals.version("task") == "task"
+    report = evals.EvalReport("v1", "m", "base", BASE_URL, "0", "2026-12-02T12:00:00")
+    data = report.as_dict()
+    assert data["suite_version"] == "v1.1"
+    old = {"suite": "v1", "results": [_row("a", True)]}  # saved before versions
+    with pytest.raises(evals.IncomparableReports, match=r"suite v1 and this run is suite v1\.1"):
+        evals.compare({**data, "results": [_row("a", True)]}, old)
+    same = {**data, "results": [_row("a", True)]}
+    assert evals.compare(same, same)["suite_version"] == "v1.1"
+    task = evals.EvalReport("task", "m", "base", BASE_URL, "0", "2026-12-02T12:00:00")
+    assert task.as_dict()["suite_version"] == "task"
