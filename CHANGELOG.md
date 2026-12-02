@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`write_file` and `edit_file` write atomically, only where they checked.** They wrote with `Path.write_text` after the permission check, so an interruption could leave a truncated file, and a symlink swapped in after the check was followed. They now use `api/atomic.replace_file`: the new contents go to a temporary file in the same folder, flushed and renamed over the target, so the file holds the old contents or the new ones in full; an existing file keeps its permission bits (a new one gets the usual 0o666 less the umask). The path is resolved again before the temporary file is made and before the rename, and a path that leads elsewhere now (outside the working folder, or to a protected entry) is refused with nothing written. A file with several hard links is replaced, not written through (#174).
+
 ## [0.13.1] - 2026-12-02
 
 Since v0.13.0, tagged `v0.13.1`: `xlr model show` prints the environment placement.

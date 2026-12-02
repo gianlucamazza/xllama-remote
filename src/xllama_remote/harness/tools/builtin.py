@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, TextIO
 
+from xllama_remote.api.atomic import replace_file
 from xllama_remote.harness import procs, sandbox
 from xllama_remote.harness.context import truncate_text
 from xllama_remote.harness.permissions import (
@@ -154,11 +155,28 @@ def grep(args: dict[str, Any], ctx: ToolContext) -> str:
     return "\n".join(hits) or "no matches"
 
 
+def _unchanged(path: Path, given: object) -> None:
+    """Refuse a checked path that resolves elsewhere now: a symlink swapped in
+    since the permission check, to outside cwd or to a protected entry."""
+    if path.resolve() != path:
+        raise ToolError(
+            f"{given!r} changed after the permission check (a symlink on the way now "
+            "leads elsewhere); nothing was written"
+        )
+
+
+def _replace(path: Path, text: str, given: object) -> None:
+    """Write ``text`` to the checked ``path`` in one rename (never half a file),
+    keeping an existing file's mode. The path is resolved again right before
+    the temporary file is made and before the rename."""
+    replace_file(path, text.encode("utf-8"), mode=None, verify=lambda: _unchanged(path, given))
+
+
 def write_file(args: dict[str, Any], ctx: ToolContext) -> str:
     path = _path(args, ctx)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = args["content"]
-    path.write_text(data, encoding="utf-8")
+    _replace(path, data, args.get("path"))
     return f"wrote {len(data.encode('utf-8'))} bytes to {_rel(path, ctx)}"
 
 
@@ -166,6 +184,7 @@ def edit_file(args: dict[str, Any], ctx: ToolContext) -> str:
     path = _path(args, ctx)
     if not path.is_file():
         raise _not_a_file(path, args["path"])
+    _unchanged(path, args["path"])  # read only what was checked, too
     try:
         text = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
@@ -179,7 +198,7 @@ def edit_file(args: dict[str, Any], ctx: ToolContext) -> str:
         raise ToolError("old text not found; read_file first and copy it exactly")
     if count > 1:
         raise ToolError(f"old text occurs {count} times; include more context to make it unique")
-    path.write_text(text.replace(args["old"], args["new"], 1), encoding="utf-8")
+    _replace(path, text.replace(args["old"], args["new"], 1), args["path"])
     return f"edited {_rel(path, ctx)}"
 
 
