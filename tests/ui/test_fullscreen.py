@@ -23,6 +23,7 @@ def test_the_transcript_uses_its_whole_width_where_rich_sees_a_legacy_console(
     import rich.console
 
     monkeypatch.setattr(rich.console, "detect_legacy_windows", lambda: True)
+    monkeypatch.setenv("LINES", "24")  # with a known height Rich takes the column off
     transcript = Transcript()
     transcript.write("abcdef", role="plain")
     page = transcript.create_content(3, 5)
