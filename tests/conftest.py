@@ -72,6 +72,29 @@ def isolated_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator
     yield path
 
 
+# What rich, prompt_toolkit and xlr's output read to pick colour, width and
+# terminal behaviour. Rich forces colour for any non-empty FORCE_COLOR, "0"
+# included, and TERM=dumb turns off the transient marks, so a contributor's
+# shell would otherwise decide what the rendering tests see.
+TERMINAL_ENV = (
+    *("FORCE_COLOR", "NO_COLOR", "CLICOLOR_FORCE", "TERM", "COLORTERM"),
+    *("TTY_COMPATIBLE", "TTY_INTERACTIVE", "PROMPT_TOOLKIT_COLOR_DEPTH"),
+    *("JUPYTER_COLUMNS", "JUPYTER_LINES"),
+)
+
+
+@pytest.fixture(autouse=True)
+def neutral_terminal_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every test starts from the same terminal settings, whatever the caller's.
+
+    A test that needs one (``NO_COLOR``, ``TERM=dumb``) sets it itself. The
+    size is pinned too: rich asks the real terminal on fds 0-2 otherwise."""
+    for name in TERMINAL_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("COLUMNS", "80")
+    monkeypatch.setenv("LINES", "24")
+
+
 @pytest.fixture
 def configured_env(monkeypatch: pytest.MonkeyPatch) -> str:
     monkeypatch.setenv("XLR_BASE_URL", BASE_URL)
