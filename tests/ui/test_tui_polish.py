@@ -140,7 +140,11 @@ def test_a_long_path_is_shortened_before_it_is_cut(
     assert shown.startswith("● read_file path=ddd") and str(tmp_path) not in shown
 
 
-def test_short_paths_only_replaces_whole_components(tmp_path: Path) -> None:
+def test_short_paths_only_replaces_whole_components(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A home that does not contain tmp_path (on Windows the temp folder is in it).
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     root = tmp_path / "a"
     text = f"{root}b/x and {root}/y and /x{root}/z and {root}"
     assert render.short_paths(text, root) == f"{root}b/x and y and /x{root}/z and ."

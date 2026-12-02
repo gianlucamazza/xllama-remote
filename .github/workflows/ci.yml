@@ -87,6 +87,10 @@ jobs:
           node-version: "24"
       - name: Install
         run: uv sync --frozen --group dev --all-extras
+      - name: Debug transcript (temporary)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: uv run pytest -p no:xdist -p no:cacheprovider tests/ui/test_transcript_complete.py -k ctrl_o --timeout 30 -s -vv
       - name: Pytest
         env:
           XLR_REQUIRE_NODE: "1"

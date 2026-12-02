@@ -367,7 +367,7 @@ class _Handler(BaseHTTPRequestHandler):
             for frame in self._frames(stamp, plan, text, reasoning, calls, finish, usage):
                 self.wfile.write(frame.encode())
                 self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:  # broken pipe, reset, or aborted (Windows)
             fake.count("disconnects")  # noticed at the first write after the client left
 
     def _silence(self, seconds: float) -> Iterator[str]:

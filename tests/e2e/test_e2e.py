@@ -32,8 +32,9 @@ from tests.support.wait import until
 pytest.importorskip("starlette", reason="the [daemon] extra")
 
 KEEPALIVE_S = 0.5  # the console's is 5 s; short here, same behaviour
-# SYSTEMROOT, TEMP, TMP: what Python itself needs on Windows (sockets, temp files).
-PASSED = ("PATH", "HOME", "PYTHONPATH", "VIRTUAL_ENV", "SYSTEMROOT", "TEMP", "TMP")
+# On Windows, USERPROFILE is the home folder, and SYSTEMROOT, TEMP and TMP are
+# what Python itself needs (sockets, temporary files).
+PASSED = ("PATH", "HOME", "PYTHONPATH", "VIRTUAL_ENV", "USERPROFILE", "SYSTEMROOT", "TEMP", "TMP")
 
 
 class Env:
