@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-02
+
+Since v0.12.0, tagged `v0.12.1`: a model the console says cannot call tools runs without them instead of failing the first message (#165).
+
 ### Fixed
 
 - **A model the console says cannot call tools no longer fails the first message.** With a tool profile on and a model whose `/v1/models` entry reports `capabilities.tools: false` (for example an ONNX model on xllama, whose chat template renders no tools), xlr sent the tools anyway and the console refused the request ("tools require a GGUF chat template"). The backend's own answer now decides: the turn offers no tools, a note says replies come without tools and that `/model` switches to a model that can, the `/model` picker marks such models `no tools`, and the header reads `tools: off for this model` (also when attached to the daemon, whose session state now carries `model_calls_tools`). A `[models."<id>"] tools = true` override still wins, and a model of unknown ability keeps its tools as before.
