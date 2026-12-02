@@ -57,6 +57,18 @@ class ModelInfo:
 
 
 @dataclass(frozen=True)
+class Measured:
+    """What the console's catalogue measured for a model (xllama #1064):
+    decode and prompt tok/s and the peak working set, on ``hardware``
+    (``xbox-series-s``). ``prefill_tps`` is None when the row has none."""
+
+    decode_tps: float
+    peak_mib: int
+    hardware: str
+    prefill_tps: float | None = None
+
+
+@dataclass(frozen=True)
 class CatalogItem:
     """One entry from xllama's ``GET /api/catalog``: a model the console can
     download, installed or not (``docs/api-endpoint.md`` "Catalogue")."""
@@ -70,6 +82,9 @@ class CatalogItem:
     pullable: bool = False  # POST /api/pull would pass its catalogue checks now
     embedding: bool = False
     reasoning: bool = False
+    # The one chat model the console's catalogue recommends (xllama #1064).
+    recommended: bool = False
+    measured: Measured | None = None
 
     @property
     def chat(self) -> bool:
@@ -242,6 +257,30 @@ def parse_catalog_item(entry: dict[str, Any]) -> CatalogItem:
         pullable=entry.get("pullable") is True,
         embedding=isinstance(caps, dict) and caps.get("embedding") is True,
         reasoning=isinstance(caps, dict) and caps.get("reasoning") is True,
+        recommended=entry.get("recommended") is True,
+        measured=_measured(entry.get("measured")),
+    )
+
+
+def _measured(raw: object) -> Measured | None:
+    """A catalogue entry's ``measured`` block, read tolerantly: anything
+    missing or of the wrong type drops the block, never fails the entry."""
+    if not isinstance(raw, dict):
+        return None
+
+    def rate(key: str) -> float | None:
+        value = raw.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            return None
+        return float(value)
+
+    decode, peak, hardware = rate("decode_tps"), raw.get("peak_mib"), raw.get("hardware")
+    if decode is None or not isinstance(hardware, str) or not hardware:
+        return None
+    if isinstance(peak, bool) or not isinstance(peak, int) or peak <= 0:
+        return None
+    return Measured(
+        decode_tps=decode, peak_mib=peak, hardware=hardware, prefill_tps=rate("prefill_tps")
     )
 
 

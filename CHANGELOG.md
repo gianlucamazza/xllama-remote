@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **/model shows what the console measured and what it recommends** (xllama #1064). The details of a model now say its speed and memory on the console as the catalogue measured them (`Series S: 98.3 tok/s decode · 371.6 tok/s prefill · peak 311 MiB`), its file format (`GGUF (llama.cpp)` or `ONNX (ONNX Runtime GenAI)`, which tells whether it can call tools) and its size, for downloaded models too, not only for the ones to download. The catalogue's recommended chat model says `recommended` in the list and `[recommended]` in its label. A console without these fields shows the picker as before.
+
 ## [0.12.1] - 2026-12-02
 
 Since v0.12.0, tagged `v0.12.1`: a model the console says cannot call tools runs without them instead of failing the first message (#165).

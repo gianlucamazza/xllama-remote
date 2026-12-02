@@ -30,7 +30,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 from xllama_remote.api import catalog
-from xllama_remote.api.wire import CatalogItem, ModelInfo
+from xllama_remote.api.wire import CatalogItem, Measured, ModelInfo
 
 # What the console can download: GET /api/catalog, or None when it predates it.
 Downloadable = Sequence[CatalogItem] | None
@@ -71,6 +71,11 @@ class ModelChoice:
     # and, for a model trained on the console, the catalogue id of its base.
     origin: str | None = None
     trained_from: str | None = None
+    # From the console's catalogue (xllama #1064), for downloaded rows too:
+    # the file format, the one recommended chat model, and what it measured.
+    kind: str | None = None
+    recommended: bool = False
+    measured: Measured | None = None
 
     @property
     def trained(self) -> bool:
@@ -166,10 +171,13 @@ def choices(
     if not listed:
         return []
     rows = []
+    entries = {item.id.lower(): item for item in downloadable or ()}
     for m in listed:
         if not catalog.is_chat(m.id, m.raw):
             continue
         display = catalog.facts(m.id, m.raw)["display"]
+        entry = entries.get(m.id.lower())
+        kind = m.raw.get("kind")
         rows.append(
             ModelChoice(
                 m.id,
@@ -180,8 +188,12 @@ def choices(
                 tools=_flag(m.raw, "tools"),
                 reasoning=_flag(m.raw, "reasoning"),
                 outside_catalogue=backend == "xllama" and _outside_catalogue(m, display),
+                size_bytes=entry.size_bytes if entry else 0,
                 origin=m.origin,
                 trained_from=m.trained.base if m.trained else None,
+                kind=kind if isinstance(kind, str) and kind else entry.kind if entry else None,
+                recommended=entry.recommended if entry else False,
+                measured=entry.measured if entry else None,
             )
         )
     rows.sort(key=lambda r: (not r.active, r.id))
@@ -197,6 +209,9 @@ def choices(
                 reasoning=item.reasoning,
                 size_bytes=item.size_bytes,
                 pullable=item.pullable,
+                kind=item.kind,
+                recommended=item.recommended,
+                measured=item.measured,
             )
             for item in sorted(downloadable, key=lambda i: i.id)
             if item.chat and not item.installed and item.id.lower() not in present
@@ -231,7 +246,7 @@ def ordered(
 
 def row_status(row: ModelChoice, *, current: str | None = None) -> str:
     """The short status words of a list row: ``chat · default``, ``loaded``,
-    ``trained``, ``not downloaded`` ('' for none)."""
+    ``recommended``, ``trained``, ``not downloaded`` ('' for none)."""
     words = []
     if row.id == current:
         words.append("chat")
@@ -239,6 +254,8 @@ def row_status(row: ModelChoice, *, current: str | None = None) -> str:
         words.append("default")
     if row.active:
         words.append("loaded")
+    if row.recommended:
+        words.append("recommended")
     if row.trained:
         words.append("trained")
     if not row.on_backend:
@@ -264,6 +281,46 @@ def row_name(row: ModelChoice) -> str:
     if name:
         return name
     return "not in the catalogue" if row.outside_catalogue else ""
+
+
+# What a catalogue ``kind`` is, as the details say it.
+KINDS = {"gguf": "GGUF (llama.cpp)", "ort-genai": "ONNX (ONNX Runtime GenAI)"}
+HARDWARE = {"xbox-series-s": "Series S", "xbox-series-x": "Series X"}
+
+
+def download_size(size_bytes: int) -> str:
+    """``about 2.4 GB`` / ``about 350 MB`` for a catalogue size; '' when unknown."""
+    if size_bytes <= 0:
+        return ""
+    if size_bytes >= 1_000_000_000:
+        return f"about {size_bytes / 1_000_000_000:.1f} GB"
+    return f"about {max(1, round(size_bytes / 1_000_000))} MB"
+
+
+def row_facts(row: ModelChoice) -> list[str]:
+    """What the console's catalogue says about a row, one line each: what it
+    measured (``Series S: 98.3 tok/s decode · 371.6 tok/s prefill · peak 311
+    MiB``), the file format and its size. [] when it says nothing."""
+    lines = []
+    if (m := row.measured) is not None:
+        where = HARDWARE.get(m.hardware, m.hardware)
+        parts = [f"{m.decode_tps:.1f} tok/s decode"]
+        if m.prefill_tps is not None:
+            parts.append(f"{m.prefill_tps:.1f} tok/s prefill")
+        parts.append(f"peak {m.peak_mib} MiB")
+        lines.append(f"{where}: " + " · ".join(parts))
+    if row.on_backend:
+        format_and_size = [
+            KINDS.get(row.kind, row.kind) if row.kind else "",
+            download_size(row.size_bytes),
+        ]
+        if any(format_and_size):
+            lines.append("Format: " + " · ".join(part for part in format_and_size if part))
+    elif row.kind:
+        lines.append(f"Format: {KINDS.get(row.kind, row.kind)}")
+    if row.recommended:
+        lines.append("Recommended by the console's catalogue")
+    return lines
 
 
 def columns(cells: Sequence[Sequence[str]]) -> list[str]:
@@ -301,6 +358,8 @@ def row_label(row: ModelChoice, *, current: str | None = None, show_name: bool =
         marks.append("[default]")
     if row.active:
         marks.append("[active on backend]")
+    if row.recommended:
+        marks.append("[recommended]")
     if row.trained:
         marks.append(f"[{trained_note(row.trained_from)}]")
     if not row.on_backend:

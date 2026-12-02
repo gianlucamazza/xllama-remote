@@ -192,3 +192,81 @@ def test_origin_decides_outside_the_catalogue_when_the_console_says_it() -> None
     assert rows["mine"].outside_catalogue and not rows["ops"].outside_catalogue
     assert rows["legacy"].outside_catalogue and rows["legacy"].origin is None
     assert mc.row_status(rows["legacy"]) == ""
+
+
+CATALOGUE_350M = {
+    "id": "lfm25-350m",
+    "display": "LFM2.5 350M (GGUF · CPU · QAD)",
+    "kind": "gguf",
+    "size_bytes": 219312832,
+    "installed": True,
+    "pullable": True,
+    "recommended": True,
+    "measured": {
+        "hardware": "xbox-series-s",
+        "decode_tps": 98.3,
+        "prefill_tps": 371.6,
+        "peak_mib": 311,
+    },
+}
+
+
+def test_the_catalogue_entry_carries_recommended_and_what_it_measured() -> None:
+    """xllama #1064: /api/catalog recommended and measured, read tolerantly."""
+    from xllama_remote.api.wire import Measured, parse_catalog_item
+
+    item = parse_catalog_item(CATALOGUE_350M)
+    assert item.recommended is True
+    assert item.measured == Measured(98.3, 311, "xbox-series-s", 371.6)
+    bare = parse_catalog_item({"id": "x"})
+    assert bare.recommended is False and bare.measured is None
+    for bad in (
+        {"decode_tps": 0, "peak_mib": 1, "hardware": "h"},
+        {"decode_tps": 1.0, "peak_mib": True, "hardware": "h"},
+        {"decode_tps": 1.0, "peak_mib": 2},
+        "not an object",
+    ):
+        assert parse_catalog_item({"id": "x", "measured": bad}).measured is None
+    no_prefill = parse_catalog_item(
+        {"id": "x", "measured": {"decode_tps": 5, "peak_mib": 9, "hardware": "h"}}
+    )
+    assert no_prefill.measured == Measured(5.0, 9, "h", None)
+
+
+def test_downloaded_rows_carry_the_catalogue_facts_and_say_recommended() -> None:
+    from xllama_remote.api.wire import parse_catalog_item
+
+    listed = [
+        ModelInfo("lfm25-350m", active=True, raw={"id": "lfm25-350m", "kind": "gguf"}),
+        ModelInfo("custom", raw={"id": "custom"}),
+    ]
+    catalogue = [
+        parse_catalog_item(CATALOGUE_350M),
+        parse_catalog_item(
+            {"id": "lfm2-2.6b", "kind": "gguf", "size_bytes": 1_560_000_000, "pullable": True}
+        ),
+    ]
+    rows = {r.id: r for r in mc.choices(listed, "xllama", catalogue)}
+    rec = rows["lfm25-350m"]
+    assert rec.on_backend and rec.recommended and rec.kind == "gguf"
+    assert rec.size_bytes == 219312832 and rec.measured is not None
+    assert mc.row_status(rec) == "loaded · recommended"
+    assert "[recommended]" in mc.row_label(rec)
+    assert mc.row_facts(rec) == [
+        "Series S: 98.3 tok/s decode · 371.6 tok/s prefill · peak 311 MiB",
+        "Format: GGUF (llama.cpp) · about 219 MB",
+        "Recommended by the console's catalogue",
+    ]
+    custom = rows["custom"]  # not in the catalogue: nothing to add
+    assert not custom.recommended and custom.measured is None and mc.row_facts(custom) == []
+    pull = rows["lfm2-2.6b"]  # not downloaded: its size is on the download line
+    assert mc.row_facts(pull) == ["Format: GGUF (llama.cpp)"]
+
+
+def test_an_older_console_without_the_fields_shows_what_it_did() -> None:
+    listed = [ModelInfo("m", active=True, raw={"id": "m"})]
+    catalogue = [CatalogItem("m", installed=True, size_bytes=5_000_000)]
+    (row,) = mc.choices(listed, "xllama", catalogue)
+    assert not row.recommended and row.measured is None and row.kind is None
+    assert mc.row_status(row) == "loaded"
+    assert mc.row_facts(row) == ["Format: about 5 MB"]

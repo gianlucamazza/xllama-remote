@@ -118,7 +118,8 @@ def test_plain_model_list_is_ordered_and_marks_the_default() -> None:
 def test_details_say_the_download_size_and_where_sampling_comes_from(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from xllama_remote.ui.model_picker import download_size, profile_summary
+    from xllama_remote.harness.model_choice import download_size
+    from xllama_remote.ui.model_picker import profile_summary
 
     assert download_size(2_450_000_000) == "about 2.5 GB"
     assert download_size(350_000_000) == "about 350 MB"
@@ -172,3 +173,44 @@ def test_details_say_a_value_comes_from_a_trained_models_base(
         "personalized  chat · loaded · trained  Personalized · base lfm25-350m"
     )
     assert "[trained from lfm25-350m]" in details["personalized"]
+
+
+def test_details_show_what_the_catalogue_measured_and_the_format(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The highlighted row's details carry the catalogue facts (xllama #1064)."""
+    from xllama_remote.api.wire import Measured
+
+    measured = Measured(98.3, 311, "xbox-series-s", 371.6)
+    rows = [
+        ModelChoice(
+            "lfm25-350m",
+            "LFM2.5 350M",
+            True,
+            True,
+            True,
+            size_bytes=219312832,
+            kind="gguf",
+            recommended=True,
+            measured=measured,
+        ),
+        ModelChoice(
+            "lfm2-2.6b",
+            "LFM2 2.6B",
+            False,
+            True,
+            False,
+            size_bytes=1_560_000_000,
+            kind="gguf",
+            measured=Measured(18.1, 1629, "xbox-series-s", 58.0),
+        ),
+    ]
+    labels, details = _captured(monkeypatch, rows, "lfm25-350m")
+    here = details["lfm25-350m"]
+    assert "Series S: 98.3 tok/s decode · 371.6 tok/s prefill · peak 311 MiB" in here
+    assert "Format: GGUF (llama.cpp) · about 219 MB" in here
+    assert "Recommended by the console's catalogue" in here
+    assert "recommended" in labels["lfm25-350m"]
+    pull = details["lfm2-2.6b"]
+    assert "Series S: 18.1 tok/s decode · 58.0 tok/s prefill · peak 1629 MiB" in pull
+    assert pull.endswith("Download: xlr model pull lfm2-2.6b (about 1.6 GB)")
