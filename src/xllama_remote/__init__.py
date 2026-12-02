@@ -1,4 +1,4 @@
-"""Thin remote CLI for the xllama LAN API."""
+"""Remote CLI, agent harness, local daemon and web client for the xllama LAN API."""
 
 from importlib.metadata import PackageNotFoundError, version
 

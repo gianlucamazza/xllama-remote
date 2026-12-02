@@ -3,7 +3,7 @@ name = "xllama-remote"
 version = "0.13.1"
 license = "MIT"
 license-files = ["LICENSE", "NOTICE"]
-description = "Thin remote CLI (xlr) for the xllama LAN API on Xbox Series X|S"
+description = "Remote CLI (xlr), agent harness, local daemon and web client for the xllama LAN API on Xbox Series X|S"
 readme = "README.md"
 authors = [
     { name = "Gianluca Mazza", email = "info@gianlucamazza.it" },
@@ -81,6 +81,9 @@ timeout = 120
 
 [tool.coverage.run]
 source = ["xllama_remote"]
+# Measure the xlr processes the e2e and daemon tests start (a real daemon,
+# `python -m xllama_remote`): they inherit COVERAGE_PROCESS_CONFIG.
+patch = ["subprocess"]
 omit = ["src/xllama_remote/harness/evals/fixtures/*"]
 
 [tool.ruff]
