@@ -9,10 +9,12 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 import httpx
+import platformdirs.unix
 import pytest
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
@@ -29,6 +31,8 @@ from xllama_remote.daemon.server import loopback_address
 
 PORT = 8434
 TOKEN = "t" * 43
+# The real lookup: tests/conftest.py points default_dir at tmp_path for every test.
+REAL_DEFAULT_DIR = state_mod.default_dir
 
 
 def _client(**headers: str) -> TestClient:
@@ -174,6 +178,56 @@ def test_a_newer_state_file_is_still_read(tmp_path: Path) -> None:
         assert found is not None and found.url == f"http://[::1]:{PORT}"
     finally:
         instance.release()
+
+
+@pytest.fixture
+def unusable_runtime_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No /run/user/<uid> and a temporary fallback that is not a directory: the
+    case where platformdirs raises PermissionError (containers, su shells)."""
+    monkeypatch.setattr(state_mod, "default_dir", REAL_DEFAULT_DIR)
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(platformdirs.unix, "runtime_base_problem", lambda *a, **k: "is missing")
+    temp = tmp_path / "tmp"
+    temp.mkdir()
+    (temp / f"runtime-{os.geteuid()}").write_text("")  # a file where the directory goes
+    monkeypatch.setenv("TMPDIR", str(temp))
+    monkeypatch.setattr(tempfile, "tempdir", str(temp))
+
+
+linux_only = pytest.mark.skipif(
+    not sys.platform.startswith("linux"), reason="the XDG runtime directory lookup"
+)
+
+
+@linux_only
+@pytest.mark.usefixtures("unusable_runtime_dir")
+def test_an_unusable_runtime_dir_is_an_xlr_error_naming_xdg_runtime_dir() -> None:
+    with pytest.raises(XlrError, match="Set XDG_RUNTIME_DIR") as caught:
+        state_mod.default_dir()
+    assert isinstance(caught.value.__cause__, PermissionError)
+    assert state_mod.read() is None  # no daemon can run from here: commands run in-process
+
+
+@linux_only
+@pytest.mark.usefixtures("unusable_runtime_dir", "configured_env")
+def test_daemon_start_explains_an_unusable_runtime_dir(runner: CliRunner) -> None:
+    result = runner.invoke(app, ["daemon", "start", "--port", "0"])
+    out = cli_output(result)
+    assert result.exit_code != 0 and isinstance(result.exception, SystemExit)
+    assert "XDG_RUNTIME_DIR" in out and "Traceback" not in out
+    status = runner.invoke(app, ["daemon", "status"])
+    assert status.exit_code == 1 and "No daemon running" in status.stdout
+
+
+@linux_only
+def test_a_usable_runtime_dir_is_used_as_before(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = tmp_path / "xdg-run"
+    run.mkdir(mode=0o700)
+    monkeypatch.setattr(state_mod, "default_dir", REAL_DEFAULT_DIR)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(run))
+    assert state_mod.default_dir() == run / "xlr"
 
 
 def test_cli_refuses_a_lan_bind_and_reports_no_daemon(runner: CliRunner) -> None:

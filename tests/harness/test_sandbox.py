@@ -249,3 +249,74 @@ def test_config_sandbox_read_is_checked_at_load(
     for bad in (["~"], ["~/.aws"], "~/uv", [3]):
         with pytest.raises(ConfigError):  # the command turns it into an exit
             agent.sandbox_read(bad)
+
+
+NO_BWRAP = sandbox.Status(False, "no bwrap")
+BWRAP = sandbox.Status(True, "/usr/bin/bwrap")
+
+
+def test_allow_shell_needs_the_sandbox_under_auto(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sandbox, "probe", lambda: NO_BWRAP)
+    refusal = sandbox.allow_shell_refusal("auto", ["ls*"])
+    assert refusal is not None
+    assert "allow_shell" in refusal and 'sandbox = "auto"' in refusal and "no bwrap" in refusal
+    assert sandbox.allow_shell_refusal("auto", []) is None  # nothing runs unasked
+    assert sandbox.allow_shell_refusal("off", ["ls*"]) is None  # unconfined on purpose
+    assert sandbox.allow_shell_refusal("bwrap", ["ls*"]) is None  # refuses every command
+    monkeypatch.setattr(sandbox, "probe", lambda: BWRAP)
+    assert sandbox.allow_shell_refusal("auto", ["ls*"]) is None
+
+
+def _agent_config(path: Path, mode: str) -> None:
+    path.write_text(f'[agent]\nallow_shell = ["ls*"]\nsandbox = "{mode}"\n')
+
+
+def test_config_with_allow_shell_and_no_sandbox_is_refused_at_load(
+    tmp_path: Path, isolated_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xllama_remote.api.errors import ConfigError
+    from xllama_remote.cli import agent
+
+    monkeypatch.setattr(sandbox, "probe", lambda: NO_BWRAP)
+    _agent_config(isolated_config, "auto")
+    with pytest.raises(ConfigError, match=r"\[agent\] allow_shell .*sandbox = \"auto\""):
+        agent.permissions(tmp_path, "default")
+
+
+@pytest.mark.parametrize(("mode", "status"), [("auto", BWRAP), ("off", NO_BWRAP)])
+def test_config_with_allow_shell_loads_with_a_sandbox_or_off(
+    tmp_path: Path,
+    isolated_config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    status: sandbox.Status,
+) -> None:
+    from xllama_remote.cli import agent
+
+    monkeypatch.setattr(sandbox, "probe", lambda: status)
+    _agent_config(isolated_config, mode)
+    perms = agent.permissions(tmp_path, "default")
+    assert perms.sandbox == mode
+    assert perms.check("run_shell", "exec", {"command": "ls -la"}).reason == "matches allow_shell"
+
+
+def test_config_with_allow_shell_and_bwrap_still_refuses_to_run(
+    tmp_path: Path, isolated_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xllama_remote.cli import agent
+
+    monkeypatch.setattr(sandbox, "probe", lambda: NO_BWRAP)
+    _agent_config(isolated_config, "bwrap")
+    perms = agent.permissions(tmp_path, "default")
+    with pytest.raises(ToolError, match='sandbox = "bwrap" but no bwrap'):
+        run_shell({"command": "ls"}, ToolContext(tmp_path, perms))
+
+
+def test_doctor_fails_the_sandbox_check_for_allow_shell_without_a_sandbox() -> None:
+    from xllama_remote.ui import doctor
+
+    check = doctor.sandbox_check("auto", NO_BWRAP, allow_shell=["ls*"])
+    assert not check.ok and "allow_shell" in check.detail
+    assert doctor.sandbox_check("auto", NO_BWRAP).ok
+    assert doctor.sandbox_check("auto", BWRAP, allow_shell=["ls*"]).ok
+    assert doctor.sandbox_check("off", allow_shell=["ls*"]).ok
