@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`xlr train status` shows what the last on-device run trained on** (xllama #1107). A console that sends `result.dataset` gets one more line: the first 12 hex digits of the SHA-256 of the samples the run read, how many it read and used, its tokens, and how many it skipped as dislike, as not rated on the pad, as duplicates and for holding a control token (such as a typed `<|im_end|>`). An older console, or a block with a missing or mistyped field, shows nothing more; `--json` is the server's body as before.
+
 ## [0.14.0] - 2026-12-02
 
 ### Added

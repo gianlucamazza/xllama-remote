@@ -1129,6 +1129,50 @@ def test_train_status_says_why_a_job_failed_and_the_retention_readings(
 
 
 @respx.mock
+def test_train_status_shows_what_the_last_run_trained_on(
+    runner: CliRunner, configured_env: str
+) -> None:
+    """xllama ``result.dataset``: the hash of the samples the run read and its counts."""
+    respx.get(f"{ORIGIN}/health").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+    dataset = {
+        "sha256": "791d9daf2c6f49809a1cadf38b2b10875ccf5b557505fab5d7b37374bd2bcd53",
+        "bytes": 443,
+        "samples_read": 14,
+        "skipped_dislike": 2,
+        "skipped_origin": 1,
+        "duplicates_dropped": 1,
+        "refused_control_tokens": 0,
+        "samples_used": 10,
+        "tokens": 3412,
+    }
+    route = respx.get(f"{BASE_URL}/training/status")
+    route.mock(
+        return_value=httpx.Response(
+            200, json={"state": "done", "usable_samples": 10, "result": {"dataset": dataset}}
+        )
+    )
+    shown = runner.invoke(app, ["train", "status"])
+    assert shown.exit_code == 0, cli_output(shown)
+    assert (
+        "dataset: sha256 791d9daf2c6f · 14 read · 10 used · 3412 tokens · skipped: "
+        "2 dislike, 1 not from the pad, 1 duplicate, 0 control tokens"
+    ) in shown.stdout
+
+    # An older console, or a malformed block: no line, no error.
+    for broken in ({}, {**dataset, "tokens": "many"}, {**dataset, "sha256": ""}):
+        route.mock(
+            return_value=httpx.Response(
+                200, json={"state": "done", "usable_samples": 10, "result": {"dataset": broken}}
+            )
+        )
+        plain = runner.invoke(app, ["train", "status"])
+        assert plain.exit_code == 0, cli_output(plain)
+        assert "dataset:" not in plain.stdout
+
+
+@respx.mock
 def test_train_status_shows_samples_by_origin_and_the_lan_switch(
     runner: CliRunner, configured_env: str
 ) -> None:
