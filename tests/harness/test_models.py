@@ -244,6 +244,11 @@ def test_a_trained_model_falls_back_to_its_bases_catalogue_entry() -> None:
         "personalized", backend="xllama", entry={**TRAINED, "n_ctx": 4096}, overrides={}
     )
     assert reported.n_ctx == 4096 and reported.sources["n_ctx"] == "backend"
+    # Without a display of its own it never takes the base's name.
+    nameless = {k: v for k, v in TRAINED.items() if k != "display"}
+    prof = models.resolve("personalized", backend="xllama", entry=nameless, overrides={})
+    assert prof.sources.get("display") != "xllama (base lfm25-350m)"
+    assert prof.display is None or "350M" not in prof.display
 
 
 def test_a_trained_model_without_a_known_base_keeps_its_own_lookup() -> None:

@@ -261,8 +261,11 @@ def pull(
         with st.client() as client:
             st.require(client, "pull", "xlr model pull")
             items = st.catalog_or_empty(client)
-            if items and not any(i.id.lower() == model_id.lower() for i in items):
-                # Not a catalogue id: maybe a model trained on the console.
+            if items is not None and not any(i.id.lower() == model_id.lower() for i in items):
+                # Not a catalogue id, or a catalogue that cannot be read now:
+                # maybe a model trained on the console, which no pull fetches.
+                # A console without /api/catalog (None) predates trained
+                # models (xllama #1072), so there is nothing to ask.
                 _refuse_trained(st.models_or_empty(client), model_id)
             model_id = _catalogue_id(items, model_id)
             if as_json:

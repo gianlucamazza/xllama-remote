@@ -435,6 +435,21 @@ def test_pull_of_a_model_trained_on_the_console_says_it_cannot_be_pulled(
 
 
 @respx.mock
+def test_pull_of_a_trained_model_is_refused_when_the_catalogue_is_empty(
+    runner: CliRunner, configured_env: str
+) -> None:
+    """An empty or unreadable catalogue still asks /v1/models before pulling."""
+    respx.get(f"{ORIGIN}/health").mock(return_value=httpx.Response(200, json=CATALOG_HEALTH))
+    respx.get(f"{ORIGIN}/api/catalog").mock(return_value=httpx.Response(200, json={"data": []}))
+    respx.get(f"{ORIGIN}/v1/models").mock(
+        return_value=httpx.Response(200, json={"data": [TRAINED_ENTRY]})
+    )
+    pull = respx.post(f"{ORIGIN}/api/pull").mock(return_value=httpx.Response(500))
+    text = cli_output(runner.invoke(app, ["model", "pull", "personalized"]))
+    assert not pull.called and "cannot be pulled" in text
+
+
+@respx.mock
 def test_pull_on_a_console_without_a_catalogue_sends_the_id_as_typed(
     runner: CliRunner, configured_env: str
 ) -> None:

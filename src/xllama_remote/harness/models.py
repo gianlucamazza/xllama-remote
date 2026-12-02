@@ -369,7 +369,11 @@ def _xllama_layer(model_id: str, entry: dict[str, Any] | None) -> tuple[str, dic
     A trained model without a known base gets its own id's (usually nothing)."""
     trained = trained_of(entry or {})
     if trained is not None and trained.base and catalog.entry(trained.base) is not None:
-        return f"xllama (base {trained.base})", from_xllama_catalogue(trained.base)
+        found = from_xllama_catalogue(trained.base)
+        # The base's name is not this model's: the system prompt names the
+        # model from its profile, and a trained model is not its base.
+        found.pop("display", None)
+        return f"xllama (base {trained.base})", found
     return "xllama", from_xllama_catalogue(model_id)
 
 
