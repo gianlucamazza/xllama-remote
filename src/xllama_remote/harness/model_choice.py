@@ -309,15 +309,13 @@ def row_facts(row: ModelChoice) -> list[str]:
             parts.append(f"{m.prefill_tps:.1f} tok/s prefill")
         parts.append(f"peak {m.peak_mib} MiB")
         lines.append(f"{where}: " + " · ".join(parts))
-    if row.on_backend:
-        format_and_size = [
-            KINDS.get(row.kind, row.kind) if row.kind else "",
-            download_size(row.size_bytes),
-        ]
-        if any(format_and_size):
-            lines.append("Format: " + " · ".join(part for part in format_and_size if part))
-    elif row.kind:
-        lines.append(f"Format: {KINDS.get(row.kind, row.kind)}")
+    kind = KINDS.get(row.kind, row.kind) if row.kind else ""
+    # A row to download says its size on the download line.
+    size = download_size(row.size_bytes) if row.on_backend else ""
+    if kind:
+        lines.append(f"Format: {kind}" + (f" · {size}" if size else ""))
+    elif size:
+        lines.append(f"Size: {size}")
     if row.recommended:
         lines.append("Recommended by the console's catalogue")
     return lines

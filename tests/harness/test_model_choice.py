@@ -269,4 +269,4 @@ def test_an_older_console_without_the_fields_shows_what_it_did() -> None:
     (row,) = mc.choices(listed, "xllama", catalogue)
     assert not row.recommended and row.measured is None and row.kind is None
     assert mc.row_status(row) == "loaded"
-    assert mc.row_facts(row) == ["Format: about 5 MB"]
+    assert mc.row_facts(row) == ["Size: about 5 MB"]
