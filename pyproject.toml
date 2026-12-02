@@ -81,6 +81,9 @@ timeout = 120
 
 [tool.coverage.run]
 source = ["xllama_remote"]
+# Measure the xlr processes the e2e and daemon tests start (a real daemon,
+# `python -m xllama_remote`): they inherit COVERAGE_PROCESS_CONFIG.
+patch = ["subprocess"]
 omit = ["src/xllama_remote/harness/evals/fixtures/*"]
 
 [tool.ruff]

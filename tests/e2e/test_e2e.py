@@ -32,7 +32,9 @@ pytest.importorskip("starlette", reason="the [daemon] extra")
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX processes and signals")
 
 KEEPALIVE_S = 0.5  # the console's is 5 s; short here, same behaviour
-PASSED = ("PATH", "HOME", "PYTHONPATH", "VIRTUAL_ENV", "SYSTEMROOT")
+# COVERAGE_PROCESS_CONFIG: set by coverage's subprocess patch (pyproject) so a
+# coverage run measures these processes too; absent otherwise.
+PASSED = ("PATH", "HOME", "PYTHONPATH", "VIRTUAL_ENV", "SYSTEMROOT", "COVERAGE_PROCESS_CONFIG")
 
 
 class Env:
