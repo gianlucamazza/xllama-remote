@@ -20,6 +20,7 @@ from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.conftest import cli_output
+from xllama_remote.api.atomic import POSIX_MODES
 from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.cli import app
 from xllama_remote.daemon import app as app_mod
@@ -42,14 +43,14 @@ def test_token_file_is_created_once_private_and_rotates(tmp_path: Path) -> None:
     path = tmp_path / "cfg" / "daemon-token"
     first = auth.ensure(path)
     assert auth.ensure(path) == first and len(first) >= 32
-    if os.name == "posix":
+    if POSIX_MODES:
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
     auth.rotate(path)
     assert auth.ensure(path) != first
     assert [p.name for p in path.parent.iterdir()] == ["daemon-token"]  # no temp left
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+@pytest.mark.skipif(not POSIX_MODES, reason="permission bits are not enforced here")
 def test_a_token_others_can_read_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "daemon-token"
     auth.ensure(path)

@@ -8,6 +8,11 @@ import stat
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+# Whether permission bits are enforced here. POSIX: a file's mode decides who
+# reads it. Windows keeps only a read-only flag (access is the folder's ACL):
+# modes are still set, and mean nothing there.
+POSIX_MODES = os.name == "posix"
+
 
 def replace_file(path: Path, data: bytes, *, mode: int = 0o600) -> None:
     """Write ``data`` to a temporary file in ``path``'s folder, flush it to

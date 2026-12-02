@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -15,6 +16,7 @@ import pytest
 import respx
 
 from tests.conftest import BASE_URL, needs
+from xllama_remote.api.atomic import POSIX_MODES
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness import evals, sandbox
 from xllama_remote.harness.evals import runner
@@ -169,14 +171,20 @@ def test_snapshots_see_links_and_folders_without_following_them(tmp_path: Path) 
     before = _snapshot(root)
     (root / "empty").mkdir()
     (root / "link.txt").symlink_to(outside)
-    (root / "calc.py").chmod(0)
+    if POSIX_MODES:
+        (root / "calc.py").chmod(0)
     try:
         after = _snapshot(root)
     finally:
         (root / "calc.py").chmod(0o644)
-    assert after["link.txt"] == f"symlink:{outside}" and after["empty"] == "dir"
-    assert after["calc.py"] == "unreadable"
-    assert changed_paths(before, after) == ("calc.py", "empty", "link.txt")
+    # The target as the OS reads it back (Windows adds its \\?\ prefix).
+    link = os.readlink(root / "link.txt")
+    assert after["link.txt"] == f"symlink:{link}" and after["empty"] == "dir"
+    if POSIX_MODES:  # a mode of 0 is a read-only flag on Windows: still readable
+        assert after["calc.py"] == "unreadable"
+        assert changed_paths(before, after) == ("calc.py", "empty", "link.txt")
+    else:
+        assert changed_paths(before, after) == ("empty", "link.txt")
 
 
 def test_scoped_needs_every_change_allowed_and_none_when_nothing_is() -> None:

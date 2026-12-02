@@ -8,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from tests.conftest import cli_output
+from xllama_remote.api.atomic import POSIX_MODES
 from xllama_remote.api.config import (
     ENV_BASE_URL,
     MISSING_BASE_URL,
@@ -186,6 +187,7 @@ def test_failed_config_replace_keeps_previous_preferences(
     assert isolated_config.read_bytes() == old
 
 
+@pytest.mark.skipif(not POSIX_MODES, reason="permission bits are not enforced here")
 def test_a_config_edit_keeps_the_file_permissions(isolated_config: Path) -> None:
     import stat
 
