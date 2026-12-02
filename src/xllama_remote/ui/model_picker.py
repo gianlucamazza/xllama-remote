@@ -10,7 +10,13 @@ from queue import SimpleQueue
 
 from prompt_toolkit.layout import Layout
 
-from xllama_remote.harness.model_choice import ModelChoice, row_label, row_lines
+from xllama_remote.harness.model_choice import (
+    ModelChoice,
+    download_size,
+    row_facts,
+    row_label,
+    row_lines,
+)
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.ui.picker import picker_layout, run_picker
 
@@ -71,15 +77,6 @@ def _origin(source: str) -> str:
         # A trained model's value from its base's catalogue entry (xllama #1072).
         said = f"xlr catalogue, {source.removeprefix('xllama (').removesuffix(')')}"
     return f" ({said})" if said else ""
-
-
-def download_size(size_bytes: int) -> str:
-    """``about 2.4 GB`` / ``about 350 MB`` for a catalogue size; '' when unknown."""
-    if size_bytes <= 0:
-        return ""
-    if size_bytes >= 1_000_000_000:
-        return f"about {size_bytes / 1_000_000_000:.1f} GB"
-    return f"about {max(1, round(size_bytes / 1_000_000))} MB"
 
 
 class ModelDetails:
@@ -145,12 +142,15 @@ def model_picker_layout(
 
     def details(row: ModelChoice) -> str:
         identity = row_label(row, current=current)
+        facts = row_facts(row)
         if not row.on_backend:
             size = download_size(row.size_bytes)
             if not row.pullable:
-                return f"{identity}\nCannot be downloaded now: xlr model pull {row.id} says why"
-            return f"{identity}\nDownload: xlr model pull {row.id}" + (f" ({size})" if size else "")
-        lines = [identity, summary_for(row.id)]
+                action = f"Cannot be downloaded now: xlr model pull {row.id} says why"
+            else:
+                action = f"Download: xlr model pull {row.id}" + (f" ({size})" if size else "")
+            return "\n".join([identity, *facts, action])
+        lines = [identity, summary_for(row.id), *facts]
         if row.id == current and not row.active and loaded is not None:
             # xllama keeps one model resident; this chat's own loads on its next request.
             lines.append(f"Loads on the next reply ({loaded} is loaded now)")
