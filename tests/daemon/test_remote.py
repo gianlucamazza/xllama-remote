@@ -21,6 +21,7 @@ from xllama_remote.api.wire import StreamEvent
 from xllama_remote.daemon.client import DaemonClient
 from xllama_remote.daemon.gate import MAX_WAITING_TURNS
 from xllama_remote.daemon.remote import RemoteRuntime
+from xllama_remote.harness import sandbox
 from xllama_remote.harness.agent_types import AgentEvent
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.permissions import ApprovalRequest
@@ -262,3 +263,38 @@ def test_an_attached_client_learns_when_the_model_cannot_call_tools(tmp_path: Pa
     service.sessions[sid].runtime.state.model_calls_tools = False
     rt.sync()
     assert rt.state.model_calls_tools is False
+
+
+def _sandbox_warnings(events: list[AgentEvent]) -> list[str]:
+    return [
+        e.message for e in events if e.kind == "warning" and "without an OS sandbox" in e.message
+    ]
+
+
+def test_an_attached_client_is_told_when_the_shell_is_unconfined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Daemon path: the turn's event stream carries the notice the process
+    stderr used to keep to itself (#170)."""
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(False, "no bwrap"))
+    http, service, _, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
+    sid = http.post("/v1/sessions", json={"tools": "shell", "cwd": str(tmp_path)}).json()["id"]
+    rt = _remote(http, sid)
+    seen: list[AgentEvent] = []
+    rt.agent_turn("ciao", on_event=seen.append)
+    notices = _sandbox_warnings(seen)
+    assert len(notices) == 1 and "no bwrap" in notices[0]
+    _wait_idle(service, sid)
+
+
+def test_an_attached_client_is_not_told_when_the_shell_is_confined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(True, "/usr/bin/bwrap"))
+    http, service, _, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
+    sid = http.post("/v1/sessions", json={"tools": "shell", "cwd": str(tmp_path)}).json()["id"]
+    rt = _remote(http, sid)
+    seen: list[AgentEvent] = []
+    rt.agent_turn("ciao", on_event=seen.append)
+    assert _sandbox_warnings(seen) == []
+    _wait_idle(service, sid)

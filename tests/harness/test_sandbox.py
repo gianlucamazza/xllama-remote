@@ -164,6 +164,17 @@ def test_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert sandbox.active("off") is False
 
 
+def test_unconfined_notice_follows_auto_and_the_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Clients (TUI, xlr run, the daemon event stream) share this wording."""
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(False, "no bwrap"))
+    notice = sandbox.unconfined_notice("auto")
+    assert notice is not None and "without an OS sandbox" in notice and "no bwrap" in notice
+    assert sandbox.unconfined_notice("off") is None
+    assert sandbox.unconfined_notice("bwrap") is None
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(True, "/usr/bin/bwrap"))
+    assert sandbox.unconfined_notice("auto") is None
+
+
 def test_required_sandbox_refuses_to_run_unconfined(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -35,7 +35,8 @@ later tools and for you (a ``Makefile``, an ``.envrc``). A working directory
 that is ``/``, your home or contains it is refused: it would expose home.
 
 ``sandbox = "auto"`` (default) uses it when bubblewrap works here and runs
-commands unconfined otherwise, with a notice; ``"bwrap"`` refuses to run
+commands unconfined otherwise, with a notice on the turn's event stream
+(and, for the daemon process, on its stderr); ``"bwrap"`` refuses to run
 without it; ``"off"`` never uses it.
 """
 
@@ -118,6 +119,24 @@ def active(mode: SandboxMode) -> bool:
     if mode == "bwrap" and not status.available:
         raise SandboxUnavailable(f'sandbox = "bwrap" but {status.reason}')
     return status.available
+
+
+def unconfined_notice(mode: SandboxMode) -> str | None:
+    """When ``auto`` and bubblewrap cannot run here: the notice for clients.
+
+    ``None`` when confined, when ``off`` (explicit), or when ``bwrap`` would
+    refuse instead. The same wording goes on the turn's event stream (TUI,
+    ``xlr run``, the web client) and, for a daemon process, on its stderr.
+    """
+    if mode != "auto":
+        return None
+    status = probe()
+    if status.available:
+        return None
+    return (
+        f"shell commands run without an OS sandbox ({status.reason}); "
+        'set [agent] sandbox = "off" to silence this or "bwrap" to require it.'
+    )
 
 
 def _protected_entries(

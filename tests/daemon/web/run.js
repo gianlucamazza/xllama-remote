@@ -416,6 +416,22 @@ const checks = {
     assert.ok(text.includes("invalid reply") && !text.includes("returned no answer"), text);
   },
 
+  async "an unconfined sandbox warning is shown as a note"() {
+    const env = boot({ store: { "xlr-open": "A" }, routes: [
+      [(p) => p === "/v1/sessions/A", () => session("A", true)],
+    ] });
+    await tick();
+    env.streams[0].push(
+      frame("e.1-0", { type: "turn" }) +
+      frame("e.1-1", { type: "warning",
+        message: "shell commands run without an OS sandbox (no bwrap); set [agent] sandbox = \"off\" to silence this or \"bwrap\" to require it." }) +
+      frame("e.1-2", { type: "done", final: "ok", stopped: "done" })
+    );
+    await tick();
+    const text = env.get("messages").textContent;
+    assert.ok(text.includes("without an OS sandbox") && text.includes("no bwrap"), text);
+  },
+
   async "queue event shows and clears the waiting note; Stop cancels"() {
     const env = boot({ store: { "xlr-open": "A" }, routes: [
       [(p) => p === "/v1/sessions/A", () => session("A", true)],
