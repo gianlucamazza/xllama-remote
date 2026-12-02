@@ -49,6 +49,12 @@ def _revision(stat: os.stat_result) -> Revision:
 
 
 def _read_revision(path: Path) -> Revision | None:
+    """The file's revision by its path, the way a later check reads it.
+
+    Always by path with no handle of ours open: on Windows a path's stat can
+    differ from the stat of a handle that just wrote (the directory entry's
+    size and time are brought up to date when the handle closes), so a
+    revision from ``os.fstat`` would never match the next check."""
     try:
         return _revision(path.stat())
     except FileNotFoundError:
@@ -201,33 +207,41 @@ class Session:
         data = (json.dumps(record, ensure_ascii=False) + "\n").encode()
         with _locked(self.path):
             self._check_revision(expected)
-            with self.path.open("r+b", buffering=0) as fh:
-                end = fh.seek(0, os.SEEK_END)
-                start = self._truncate_at if self._truncate_at is not None else end
-                if start:
-                    fh.seek(start - 1)
-                    if fh.read(1) != b"\n":
-                        data = b"\n" + data  # a valid legacy record can lack a final newline
-                fh.seek(start)
-                try:
-                    if start != end:
-                        fh.truncate()
-                    if fh.write(data) != len(data):
-                        raise OSError("short session write")
-                    os.fsync(fh.fileno())
-                    revision = _revision(os.fstat(fh.fileno()))
-                except (OSError, KeyboardInterrupt):
-                    # Restore the previous committed prefix. A torn tail can be discarded.
-                    with suppress(OSError):
-                        fh.truncate(start)
-                        self._truncate_at = None
-                        self._revision = _revision(os.fstat(fh.fileno()))
+            restored = False
+            try:
+                with self.path.open("r+b", buffering=0) as fh:
+                    end = fh.seek(0, os.SEEK_END)
+                    start = self._truncate_at if self._truncate_at is not None else end
+                    if start:
+                        fh.seek(start - 1)
+                        if fh.read(1) != b"\n":
+                            data = b"\n" + data  # a valid legacy record can lack a final newline
+                    fh.seek(start)
+                    try:
+                        if start != end:
+                            fh.truncate()
+                        if fh.write(data) != len(data):
+                            raise OSError("short session write")
                         os.fsync(fh.fileno())
-                    raise
-                self.messages.extend(batch)
-                if model is not None:
-                    self.model = model
-                self._truncate_at, self._revision = None, revision
+                    except (OSError, KeyboardInterrupt):
+                        # Restore the previous committed prefix. A torn tail can be discarded.
+                        with suppress(OSError):
+                            fh.truncate(start)
+                            os.fsync(fh.fileno())
+                            restored = True
+                        raise
+            except BaseException:
+                if restored:
+                    self._truncate_at = None
+                    with suppress(XlrError):
+                        self._revision = _read_revision(self.path)
+                raise
+            # Once the handle is closed: see _read_revision.
+            revision = _read_revision(self.path)
+            self.messages.extend(batch)
+            if model is not None:
+                self.model = model
+            self._truncate_at, self._revision = None, revision
 
     def set_model(self, model: str) -> None:
         """Record a /model switch now (an atomic header rewrite), so /clear,
@@ -364,9 +378,9 @@ class SessionStore:
             try:
                 with path.open("rb") as fh:
                     data = fh.read()
-                    session._revision = _revision(os.fstat(fh.fileno()))
             except FileNotFoundError as exc:
                 raise SessionNotFound(session_id) from exc
+            session._revision = _read_revision(path)  # under the same lock as the read
         lines = data.split(b"\n")
         for index, line in enumerate(lines):
             if not line.strip():

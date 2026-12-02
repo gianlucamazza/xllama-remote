@@ -17,6 +17,7 @@ from prompt_toolkit.output import DummyOutput
 from tests.conftest import BASE_URL
 from tests.support.wait import until
 
+from xllama_remote.api.atomic import POSIX_MODES
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.ui import history as history_mod
 from xllama_remote.ui.clipboard import osc52
@@ -170,7 +171,8 @@ def test_drafts_are_kept_for_a_saved_chat_only(
     target = tmp_path / "state" / "history"
     kept = history_mod.draft_history(saved=True, path=target)
     assert isinstance(kept, FileHistory)
-    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    if POSIX_MODES:
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
     monkeypatch.setattr(history_mod, "KEEP", 3)
     for text in ("a", "b", "c", "d", "e"):
         kept.store_string(text)

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -19,6 +18,7 @@ pytest.importorskip("starlette", reason="the [daemon] extra")
 from starlette.testclient import TestClient
 
 from tests.conftest import cli_output
+from tests.support import processes
 from tests.support.token import token_file
 from xllama_remote.api.errors import ConfigError
 from xllama_remote.cli import app
@@ -134,19 +134,17 @@ def test_cli_refuses_a_lan_bind_without_the_flag_or_the_token(
     assert no_token.exit_code == 2 and "xlr daemon token" in cli_output(no_token)
 
 
-@pytest.mark.skipif(os.name != "posix", reason="signals")
 def test_a_real_wildcard_bind_with_allowed_hosts(tmp_path: Path) -> None:
-    cfg = tmp_path / "cfg" / "xlr"
-    cfg.mkdir(parents=True)
-    (cfg / "config.toml").write_text('[daemon]\nallowed_hosts = ["myhost.test"]\n')
-    auth.ensure(cfg / "daemon-token")
-    (tmp_path / "run").mkdir(mode=0o700)
     env = {
         **os.environ,
-        "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
-        "XDG_RUNTIME_DIR": str(tmp_path / "run"),
+        **processes.dirs(tmp_path),
         "XLR_BASE_URL": "http://xbox.invalid:11434/v1",
     }
+    state_file, token_file = processes.daemon_files(env)
+    cfg = token_file.parent  # the config folder, where config.toml goes too
+    cfg.mkdir(parents=True)
+    (cfg / "config.toml").write_text('[daemon]\nallowed_hosts = ["myhost.test"]\n')
+    auth.ensure(token_file)
     proc = subprocess.Popen(
         [
             *(sys.executable, "-m", "xllama_remote", "daemon", "start"),
@@ -155,15 +153,15 @@ def test_a_real_wildcard_bind_with_allowed_hosts(tmp_path: Path) -> None:
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
+        **processes.NEW_GROUP,
     )
-    state_file = tmp_path / "run" / "xlr" / "daemon.json"
     try:
         for _ in range(200):
             if state_file.exists():
                 break
             time.sleep(0.05)
         state = json.loads(state_file.read_text())
-        token = (cfg / "daemon-token").read_text().strip()
+        token = token_file.read_text().strip()
         auth_header = {"authorization": f"Bearer {token}"}
         url = f"http://127.0.0.1:{state['port']}/health"
         assert httpx.get(url, headers=auth_header).status_code == 200
@@ -172,7 +170,7 @@ def test_a_real_wildcard_bind_with_allowed_hosts(tmp_path: Path) -> None:
         foreign = {**auth_header, "host": f"evil.example:{state['port']}"}
         assert httpx.get(url, headers=foreign).status_code == 403
         assert httpx.get(url).status_code == 401
-        proc.send_signal(signal.SIGTERM)
+        processes.stop(proc)
         assert proc.wait(timeout=30) == 0
         stderr = proc.stderr.read().decode() if proc.stderr else ""
         assert "reachable from the network" in stderr and "no TLS" in stderr

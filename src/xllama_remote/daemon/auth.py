@@ -17,6 +17,7 @@ from pathlib import Path
 
 from platformdirs import user_config_dir
 
+from xllama_remote.api.atomic import POSIX_MODES
 from xllama_remote.api.errors import XlrError
 
 FILE_NAME = "daemon-token"
@@ -72,7 +73,7 @@ def _read(path: Path) -> tuple[str, FileKey]:
         info = os.fstat(fh.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise XlrError(f"The daemon token {path} is not a regular file.")
-        if os.name == "posix":
+        if POSIX_MODES:
             if info.st_uid != os.getuid():
                 raise XlrError(f"The daemon token {path} belongs to another user.")
             if info.st_mode & (stat.S_IRWXG | stat.S_IRWXO):

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import stat
 import subprocess
 import sys
@@ -22,7 +21,9 @@ from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.conftest import cli_output
+from tests.support import processes
 from tests.support.token import token_file, write_token
+from xllama_remote.api.atomic import POSIX_MODES
 from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.cli import app
 from xllama_remote.daemon import app as app_mod
@@ -50,14 +51,14 @@ def test_token_file_is_created_once_private_and_rotates(tmp_path: Path) -> None:
     path = tmp_path / "cfg" / "daemon-token"
     first = auth.ensure(path)
     assert auth.ensure(path) == first and len(first) >= 32
-    if os.name == "posix":
+    if POSIX_MODES:
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
     auth.rotate(path)
     assert auth.ensure(path) != first
     assert [p.name for p in path.parent.iterdir()] == ["daemon-token"]  # no temp left
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+@pytest.mark.skipif(not POSIX_MODES, reason="permission bits are not enforced here")
 def test_a_token_others_can_read_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "daemon-token"
     auth.ensure(path)
@@ -366,7 +367,7 @@ def test_two_first_starts_agree_on_one_token(
     assert [p.name for p in tmp_path.iterdir()] == ["daemon-token"]
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX file types")
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs (POSIX file types)")
 def test_a_token_path_that_is_not_a_regular_file_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "daemon-token"
     os.mkfifo(path, 0o600)
@@ -381,7 +382,7 @@ def test_a_token_path_that_is_not_a_regular_file_is_refused(tmp_path: Path) -> N
 
 
 @pytest.mark.skipif(
-    os.name != "posix" or getattr(os, "getuid", lambda: 0)() == 0,
+    not POSIX_MODES or getattr(os, "getuid", lambda: 0)() == 0,
     reason="needs a non-root POSIX user",
 )
 def test_an_unwritable_config_dir_is_an_error_not_a_traceback(tmp_path: Path) -> None:
@@ -402,35 +403,33 @@ def test_without_the_extra_start_says_how_to_install(monkeypatch: pytest.MonkeyP
         server.serve("127.0.0.1", 0)
 
 
-@pytest.mark.skipif(os.name != "posix", reason="signals")
-@pytest.mark.parametrize("sig", ["SIGTERM", "SIGINT", "SIGHUP"])
+@pytest.mark.parametrize("sig", processes.STOP_SIGNALS)
 def test_a_real_daemon_serves_and_cleans_up_on_every_stop_signal(tmp_path: Path, sig: str) -> None:
     env = {
         **os.environ,
-        "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
-        "XDG_RUNTIME_DIR": str(tmp_path / "run"),
+        **processes.dirs(tmp_path),
         "XLR_BASE_URL": "http://xbox.invalid:11434/v1",  # never contacted: no turn runs
     }
-    (tmp_path / "run").mkdir(mode=0o700)
+    state_file, token_file = processes.daemon_files(env)
     proc = subprocess.Popen(
         [sys.executable, "-m", "xllama_remote", "daemon", "start", "--port", "0"],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
+        **processes.NEW_GROUP,
     )
-    state_file = tmp_path / "run" / "xlr" / "daemon.json"
     try:
         for _ in range(200):
             if state_file.exists():
                 break
             time.sleep(0.05)
         state = json.loads(state_file.read_text())
-        token = (tmp_path / "cfg" / "xlr" / "daemon-token").read_text().strip()
+        token = token_file.read_text().strip()
         url = f"http://127.0.0.1:{state['port']}/health"
         # Right after the state file appears: the socket already listens.
         assert httpx.get(url, headers={"authorization": f"Bearer {token}"}).status_code == 200
         assert httpx.get(url).status_code == 401
-        proc.send_signal(getattr(signal, sig))
+        processes.stop(proc, sig)
         assert proc.wait(timeout=10) == 0
     finally:
         if proc.poll() is None:
@@ -439,24 +438,21 @@ def test_a_real_daemon_serves_and_cleans_up_on_every_stop_signal(tmp_path: Path,
     assert not state_file.exists()
 
 
-@pytest.mark.skipif(os.name != "posix", reason="signals")
 def test_a_rotation_takes_effect_in_a_running_daemon_without_a_restart(tmp_path: Path) -> None:
     env = {
         **os.environ,
-        "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
-        "XDG_RUNTIME_DIR": str(tmp_path / "run"),
+        **processes.dirs(tmp_path),
         "XLR_BASE_URL": "http://xbox.invalid:11434/v1",  # never contacted: no turn runs
     }
-    (tmp_path / "run").mkdir(mode=0o700)
+    state_file, token_path = processes.daemon_files(env)
     proc = subprocess.Popen(
         [sys.executable, "-m", "xllama_remote", "daemon", "start", "--port", "0"],
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
+        encoding="utf-8",  # what xlr writes (output.utf8_streams)
+        **processes.NEW_GROUP,
     )
-    state_file = tmp_path / "run" / "xlr" / "daemon.json"
-    token_path = tmp_path / "cfg" / "xlr" / "daemon-token"
     try:
         for _ in range(200):
             if state_file.exists():
@@ -469,7 +465,7 @@ def test_a_rotation_takes_effect_in_a_running_daemon_without_a_restart(tmp_path:
             [sys.executable, "-m", "xllama_remote", "daemon", "token", "--rotate"],
             env=env,
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             check=True,
         )
         new = token_path.read_text().strip()
@@ -479,7 +475,7 @@ def test_a_rotation_takes_effect_in_a_running_daemon_without_a_restart(tmp_path:
         assert proc.poll() is None  # the same process: no restart
         assert rotated.stdout.strip() == str(token_path)
         assert "next request" in rotated.stderr
-        proc.send_signal(signal.SIGTERM)
+        processes.stop(proc)
         out, err = proc.communicate(timeout=10)
     finally:
         if proc.poll() is None:
@@ -513,7 +509,7 @@ def test_the_app_follows_the_token_file(tmp_path: Path) -> None:
     assert status(rotated) == 401 and status("b" * 50) == 200
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+@pytest.mark.skipif(not POSIX_MODES, reason="permission bits are not enforced here")
 def test_an_unusable_token_file_accepts_no_token_until_fixed(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

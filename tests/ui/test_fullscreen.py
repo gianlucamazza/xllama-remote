@@ -15,6 +15,22 @@ from xllama_remote.ui.fullscreen import FullscreenChat
 from xllama_remote.ui.transcript import Transcript
 
 
+def test_the_transcript_uses_its_whole_width_where_rich_sees_a_legacy_console(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rich takes a column off a legacy Windows console; the chat's layout
+    console never writes to one, so it keeps the window's width (#175)."""
+    import rich.console
+
+    monkeypatch.setattr(rich.console, "detect_legacy_windows", lambda: True)
+    monkeypatch.setenv("LINES", "24")  # with a known height Rich takes the column off
+    transcript = Transcript()
+    transcript.write("abcdef", role="plain")
+    page = transcript.create_content(3, 5)
+    rows = ["".join(piece[1] for piece in page.get_line(i)) for i in range(page.line_count)]
+    assert rows[-2:] == ["abc", "def"]
+
+
 def test_transcript_wrap_scroll_and_provisional_output() -> None:
     transcript = Transcript()
     transcript.write("a\nb\nc\nd\n", role="plain")

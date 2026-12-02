@@ -10,10 +10,12 @@ import threading
 
 import pytest
 from prompt_toolkit.application import create_app_session
+from prompt_toolkit.application.current import set_app
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.key_binding import KeyPress
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.output import DummyOutput
-from rich.console import Console
 from tests.conftest import BASE_URL
 from tests.support.screen import Screen
 from tests.support.wait import until
@@ -23,7 +25,7 @@ from xllama_remote.harness.agent_types import AgentEvent
 from xllama_remote.harness.sessions import display_timeline
 from xllama_remote.ui.fullscreen import FullscreenChat
 from xllama_remote.ui.repl import Repl, ReplState
-from xllama_remote.ui.transcript import _Markdown
+from xllama_remote.ui.transcript import _layout_console, _Markdown
 
 HISTORY = [
     {"role": "system", "content": "rules"},
@@ -103,31 +105,59 @@ def test_ctrl_o_opens_the_whole_output_and_esc_returns() -> None:
                         return text
             return ""
 
+        failed: list[BaseException] = []
+
+        def press(key: Keys) -> None:
+            # The key itself, on the chat's own loop: what is tested is the
+            # viewer's bindings, not how a terminal spells the key (Windows'
+            # pipe input lost the escape sequence of an arrow).
+            def feed() -> None:
+                with set_app(chat._app):  # this thread's context has no app
+                    chat._app.key_processor.feed(KeyPress(key))
+                    chat._app.key_processor.process_keys()
+
+            loop = chat._app.loop
+            assert loop is not None
+            loop.call_soon_threadsafe(feed)
+
         def drive() -> None:
-            until(lambda: chat._app.is_running)
-            inp.send_text("\x0f")  # Ctrl+O: the newest output
-            until(lambda: "2/2" in heading())
-            seen.append(heading().split("   ")[1])
-            inp.send_text("\x1b[D")  # ← to the older output
-            until(lambda: "1/2" in heading())
-            seen.append(heading().split("   ")[1])
-            inp.send_text("\x1b")
-            until(lambda: chat._app.layout is chat._layout)
-            seen.append("viewer" if chat._app.layout is not chat._layout else "chat")
-            inp.send_text("\x04")
+            try:
+                # Drawn once: the keys go to what is on screen.
+                assert until(lambda: chat._app.render_counter > 0), "not drawn"
+                press(Keys.ControlO)  # Ctrl+O: the newest output
+                assert until(lambda: "2/2" in heading()), "open: " + heading()
+                # Drawn: a key finds the viewer's bindings through the parents a
+                # paint records (Windows read the arrow before that paint).
+                layout = chat._app.layout
+                assert until(lambda: layout.get_parent(layout.current_window) is not None)
+                seen.append(heading().split("   ")[1])
+                press(Keys.Left)  # ← to the older output
+                assert until(lambda: "1/2" in heading()), "older: " + heading()
+                seen.append(heading().split("   ")[1])
+                press(Keys.Escape)
+                assert until(lambda: chat._app.layout is chat._layout), "closed: " + heading()
+                seen.append("viewer" if chat._app.layout is not chat._layout else "chat")
+            except BaseException as exc:  # reported below, after the chat has ended
+                failed.append(exc)
+            finally:
+                # End the chat whatever happened here, so a failure is reported
+                # instead of a test that never returns.
+                if (loop := chat._app.loop) is not None:
+                    loop.call_soon_threadsafe(chat._app.exit)
 
         threading.Thread(target=drive, daemon=True).start()
         chat.run(lambda _line: None, lambda: None)
+    assert not failed, failed
     assert seen == ["2/2", "1/2", "chat"]
 
 
 def test_code_blocks_are_highlighted_and_prose_stays_uncoloured() -> None:
     doc = _Markdown("Some **bold** prose.\n\n```python\ndef f():\n    return 1\n```\n")
-    rows = doc.rows(Console(width=60))
+    rows = doc.rows(_layout_console(60))
     styles = {style for row in rows for style, *_ in row}
     assert any(style.startswith("fg:ansi") for style in styles)
     prose = rows[0]
     assert all("fg:" not in style for style, *_ in prose)
     assert "".join(text for _, text, *_ in rows[2]) == "│ def f():"
-    plain = _Markdown("```\nno language\n```\n").rows(Console(width=60))
+    plain = _Markdown("```\nno language\n```\n").rows(_layout_console(60))
     assert all("fg:" not in style for row in plain for style, *_ in row)

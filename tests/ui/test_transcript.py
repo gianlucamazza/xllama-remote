@@ -161,9 +161,7 @@ def test_lazy_layout_matches_a_full_one_wherever_the_reader_goes() -> None:
 
 
 def test_streaming_preview_rows_match_a_full_wrap() -> None:
-    from rich.console import Console
-
-    from xllama_remote.ui.transcript import _Entry
+    from xllama_remote.ui.transcript import _Entry, _layout_console
 
     page = Transcript()
     page.write_user("go")
@@ -173,7 +171,8 @@ def test_streaming_preview_rows_match_a_full_wrap() -> None:
         page.preview(text)
         got = _lines(page, 23, 10_000)
     expected = [
-        "".join(f[1] for f in row) for row in _Entry("stream", text).rows(Console(width=23), "user")
+        "".join(f[1] for f in row)
+        for row in _Entry("stream", text).rows(_layout_console(23), "user")
     ]
     assert got[-len(expected) :] == expected
     # A preview that changes (not only grows) is laid out again from scratch.

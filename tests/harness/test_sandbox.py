@@ -97,7 +97,8 @@ def test_symlinked_protected_entries_mask_their_target(tmp_path: Path) -> None:
 def test_refuses_a_cwd_that_is_or_contains_home(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    for cwd in (home, tmp_path, Path("/")):
+    # The root of home's drive (on Windows "/" is the current drive's root).
+    for cwd in (home, tmp_path, Path(home.anchor)):
         with pytest.raises(sandbox.SandboxRefused, match="home"):
             _argv(cwd, home)
 
@@ -114,7 +115,7 @@ def test_read_paths_that_expose_home_or_secrets_are_refused(tmp_path: Path) -> N
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
     (home / ".local" / "share" / "uv").mkdir(parents=True)
-    for bad in (home, tmp_path, Path("/"), home / ".ssh", home / "proj" / ".env"):
+    for bad in (home, tmp_path, Path(home.anchor), home / ".ssh", home / "proj" / ".env"):
         with pytest.raises(sandbox.SandboxRefused):
             sandbox.check_read_paths([bad], no_read=NO_READ_NAMES, home=home)
     ok = sandbox.check_read_paths(
@@ -279,7 +280,8 @@ def test_config_sandbox_read_is_checked_at_load(
     from xllama_remote.api.errors import ConfigError
     from xllama_remote.cli import agent
 
-    monkeypatch.setenv("HOME", str(tmp_path))  # what both Path.home and ~ read
+    monkeypatch.setenv("HOME", str(tmp_path))  # what Path.home and ~ read on POSIX
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # and on Windows
     (tmp_path / "uv").mkdir()
     assert agent.sandbox_read(["~/uv"]) == [(tmp_path / "uv").resolve()]
     for bad in (["~"], ["~/.aws"], "~/uv", [3]):

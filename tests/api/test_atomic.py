@@ -7,17 +7,20 @@ from pathlib import Path
 
 import pytest
 
-from xllama_remote.api.atomic import replace_file
+from xllama_remote.api.atomic import DIR_HANDLES, POSIX_MODES, replace_file
 
 
 def test_replace_keeps_permissions_and_leaves_no_temporary_file(tmp_path: Path) -> None:
     target = tmp_path / "config.toml"
     replace_file(target, b"a = 1\n")
     assert target.read_bytes() == b"a = 1\n"
-    assert stat.S_IMODE(target.stat().st_mode) == 0o600  # a new file is private
-    target.chmod(0o640)
+    if POSIX_MODES:
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600  # a new file is private
+        target.chmod(0o640)
     replace_file(target, b"a = 2\n", mode=0o600)
-    assert stat.S_IMODE(target.stat().st_mode) == 0o640  # an existing one keeps its bits
+    assert target.read_bytes() == b"a = 2\n"
+    if POSIX_MODES:
+        assert stat.S_IMODE(target.stat().st_mode) == 0o640  # an existing one keeps its bits
     assert sorted(p.name for p in tmp_path.iterdir()) == ["config.toml"]
 
 
@@ -54,6 +57,7 @@ def test_verify_runs_before_writing_and_before_the_rename(tmp_path: Path) -> Non
     assert sorted(p.name for p in tmp_path.iterdir()) == ["a.txt"]
 
 
+@pytest.mark.skipif(not DIR_HANDLES, reason="writes through paths here, not a folder handle")
 def test_a_folder_moved_during_the_write_is_not_renamed_into(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -14,7 +14,12 @@ from pathlib import Path
 # the folder, so it stays in the folder that was opened even if a path
 # component is swapped meanwhile. Elsewhere (Windows) through paths.
 # os.replace takes directory handles wherever os.rename does.
-_DIR_FD = {os.open, os.rename, os.unlink, os.stat, os.chmod} <= os.supports_dir_fd
+DIR_HANDLES = {os.open, os.rename, os.unlink, os.stat, os.chmod} <= os.supports_dir_fd
+
+# Whether permission bits are enforced here. POSIX: a file's mode decides who
+# reads it. Windows keeps only a read-only flag (access is the folder's ACL):
+# modes are still set, and mean nothing there.
+POSIX_MODES = os.name == "posix"
 
 
 def replace_file(
@@ -39,7 +44,7 @@ def replace_file(
     the one ``path`` names, else :class:`FileNotFoundError`."""
     if verify is not None:
         verify()
-    folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY) if _DIR_FD else None
+    folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY) if DIR_HANDLES else None
     name = path.name if folder is not None else str(path)
     temp = f".{path.name}.{secrets.token_hex(4)}.tmp"
     if folder is None:

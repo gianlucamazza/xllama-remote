@@ -71,3 +71,26 @@ jobs:
         # (#176: 93.36% on all three Pythons); raise it with a measurement,
         # never lower it to let a drop through.
         run: uv run pytest -rs -n auto --cov --cov-report=term-missing:skip-covered --cov-fail-under=93
+
+  # Windows and macOS: no bubblewrap there (sandbox.probe() says so and the
+  # sandbox tests skip on that probe), so XLR_REQUIRE_SANDBOX is not set.
+  test-os:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+      - name: Install
+        run: uv sync --frozen --group dev --all-extras
+      - name: Pytest
+        env:
+          XLR_REQUIRE_NODE: "1"
+        run: uv run pytest -rs -n auto
