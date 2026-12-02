@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Each release gets its GitHub Release.** After PyPI publishes a tag, the release workflow creates the GitHub Release with the version's CHANGELOG section as its notes and the wheel and sdist attached (`scripts/release_notes.py`). v0.12.0 to v0.13.1 had been published to PyPI without one.
+
 ### Fixed
 
 - **Plain chat gets only the environment facts it can use.** With no tools (`-t none`, the evals' chat cases), the `<environment_context>` block still carried the folder and `<git_repo>no</git_repo>`. lfm25-350m answered "what files are here?" with the folder's path and read "no" as a file or repository name (suite v1, Series S: abstain-en-1, abstain-it-9, abstain-multi-it). The plain-chat block now has the date, time zone and OS only, in either placement; the agent path keeps the folder, and its git fact is a sentence (`<git>cwd is inside a git repository</git>`) instead of a bare yes/no. The block is still built once per turn and stored with it.
