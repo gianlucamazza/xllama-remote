@@ -128,7 +128,20 @@ def test_ctrl_o_opens_the_whole_output_and_esc_returns() -> None:
                 assert until(lambda: "2/2" in heading()), "open: " + heading()
                 seen.append(heading().split("   ")[1])
                 press(Keys.Left)  # ← to the older output
-                assert until(lambda: "1/2" in heading()), "older: " + heading()
+                assert until(lambda: "1/2" in heading()), (
+                    "older: "
+                    + heading()
+                    + repr(
+                        (
+                            chat._app.key_processor.key_buffer,
+                            [
+                                (b.keys, getattr(b.handler, "__qualname__", b.handler))
+                                for b in chat._app.key_processor._get_matches([KeyPress(Keys.Left)])
+                            ],
+                            chat._app.layout.current_window,
+                        )
+                    )
+                )
                 seen.append(heading().split("   ")[1])
                 press(Keys.Escape)
                 assert until(lambda: chat._app.layout is chat._layout), "closed: " + heading()
