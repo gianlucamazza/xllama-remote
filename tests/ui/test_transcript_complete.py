@@ -103,21 +103,31 @@ def test_ctrl_o_opens_the_whole_output_and_esc_returns() -> None:
                         return text
             return ""
 
+        failed: list[BaseException] = []
+
         def drive() -> None:
-            until(lambda: chat._app.is_running)
-            inp.send_text("\x0f")  # Ctrl+O: the newest output
-            until(lambda: "2/2" in heading())
-            seen.append(heading().split("   ")[1])
-            inp.send_text("\x1b[D")  # ← to the older output
-            until(lambda: "1/2" in heading())
-            seen.append(heading().split("   ")[1])
-            inp.send_text("\x1b")
-            until(lambda: chat._app.layout is chat._layout)
-            seen.append("viewer" if chat._app.layout is not chat._layout else "chat")
-            inp.send_text("\x04")
+            try:
+                assert until(lambda: chat._app.is_running)
+                inp.send_text("\x0f")  # Ctrl+O: the newest output
+                assert until(lambda: "2/2" in heading()), heading()
+                seen.append(heading().split("   ")[1])
+                inp.send_text("\x1b[D")  # ← to the older output
+                assert until(lambda: "1/2" in heading()), heading()
+                seen.append(heading().split("   ")[1])
+                inp.send_text("\x1b")
+                assert until(lambda: chat._app.layout is chat._layout)
+                seen.append("viewer" if chat._app.layout is not chat._layout else "chat")
+            except BaseException as exc:  # reported below, after the chat has ended
+                failed.append(exc)
+            finally:
+                # End the chat whatever happened here, so a failure is reported
+                # instead of a test that never returns.
+                if (loop := chat._app.loop) is not None:
+                    loop.call_soon_threadsafe(chat._app.exit)
 
         threading.Thread(target=drive, daemon=True).start()
         chat.run(lambda _line: None, lambda: None)
+    assert not failed, failed
     assert seen == ["2/2", "1/2", "chat"]
 
 

@@ -63,7 +63,7 @@ class Env:
             [sys.executable, "-m", "xllama_remote", *args],
             input=stdin,
             capture_output=True,
-            text=True,
+            encoding="utf-8",  # what xlr writes on every OS (output.utf8_streams)
             env=self.vars,
             cwd=self.work,
             timeout=timeout,
@@ -158,7 +158,7 @@ def test_in_process_chat_and_tools_without_a_daemon(env: Env) -> None:
     chat = env.xlr("run", "-t", "none", "ciao console")
     assert chat.returncode == 0, chat.stderr
     assert "ok: ciao console" in chat.stdout
-    (env.work / "notes.txt").write_text("il numero è 42\n")
+    (env.work / "notes.txt").write_text("il numero è 42\n", encoding="utf-8")
     tools = env.xlr("run", "--trust", "[read notes.txt]")
     assert tools.returncode == 0, tools.stderr
     assert "done:" in tools.stdout and "42" in tools.stdout
@@ -191,7 +191,7 @@ def test_run_json_through_the_daemon_keeps_the_trace(env: Env, daemon: Daemon) -
 
 
 def test_xlr_run_goes_through_the_daemon_and_cleans_up(env: Env, daemon: Daemon) -> None:
-    (env.work / "notes.txt").write_text("il numero è 42\n")
+    (env.work / "notes.txt").write_text("il numero è 42\n", encoding="utf-8")
     result = env.xlr("run", "-t", "read", "-o", "json", "[read notes.txt]")
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)
