@@ -36,6 +36,7 @@ from xllama_remote.api.errors import ConfigError, ContextBudgetError
 from xllama_remote.api.sampling import Sampling
 from xllama_remote.api.wire import trained_of
 from xllama_remote.harness.context import reply_reserve
+from xllama_remote.harness.environment import DEFAULT_PLACEMENT, PLACEMENTS, Placement
 
 MODELS_DEV_URL = "https://models.dev/api.json"
 CACHE_TTL_S = 24 * 3600
@@ -53,6 +54,7 @@ FIELDS = (
     "display",
     "keep_reasoning",
     "tool_choice_required",
+    "environment",
 )
 DEFAULTS: dict[str, Any] = {
     "n_ctx": 4096,
@@ -70,6 +72,9 @@ DEFAULTS: dict[str, Any] = {
     # Part of the API every OpenAI-compatible server implements; the layers
     # below set False where xlr knows it is ignored (ADR 0003, point 3).
     "tool_choice_required": True,
+    # Where the turn's <environment_context> block goes (harness/environment):
+    # chosen per model by `xlr model eval` (env-user against env-system).
+    "environment": DEFAULT_PLACEMENT,
 }
 XLLAMA_DEFAULT_N_CTX = catalog.DEFAULT_N_CTX
 # Reasoning models spend tokens thinking before the call or the answer.
@@ -108,6 +113,8 @@ class ModelProfile:
     # The server applies each model's own sampling to fields a request leaves
     # out (xllama model_sampling): then a request carries only overrides.
     server_sampling: bool = False
+    # Where each turn's <environment_context> block goes for this model.
+    environment: Placement = DEFAULT_PLACEMENT
 
     @property
     def sampling(self) -> Sampling:
@@ -361,6 +368,8 @@ def from_xllama_catalogue(model_id: str) -> dict[str, Any]:
     if entry is None:
         return found
     found.update(tools=entry.tools, reasoning=entry.reasoning, display=entry.display)
+    if entry.environment is not None:
+        found["environment"] = entry.environment
     if entry.languages:
         found["languages"] = entry.languages
     for name in ("temperature", "top_p", "top_k", "repetition_penalty"):
@@ -418,6 +427,7 @@ _CHECKS: dict[str, tuple[str, Any]] = {
     "repetition_penalty": ("a number from 0 to 2", lambda v: _number(v) and 0 <= v <= 2),
     "system_prompt": ("a non-empty string", lambda v: isinstance(v, str) and bool(v.strip())),
     "display": ("a non-empty string", lambda v: isinstance(v, str) and bool(v.strip())),
+    "environment": ('"user", "system" or "off"', lambda v: v in PLACEMENTS),
 }
 
 
@@ -507,6 +517,7 @@ def resolve(
         tool_choice_required=bool(values["tool_choice_required"]),
         sources=sources,
         server_sampling=backend == "xllama" and server_applies_model_sampling(client),
+        environment=values["environment"],
     )
 
 

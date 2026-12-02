@@ -272,6 +272,7 @@ def make_agent(
         max_steps=max_steps,
         max_tokens=max_tokens,
         on_event=on_event,
+        environment=profile.environment if profile else None,
         profile=profile,
         web=Web(Fetcher(max_bytes=web.max_bytes), web.provider) if has_web else None,
     )

@@ -36,6 +36,12 @@ TAG = "<environment_context>"
 #   env-user   lfm25-350m 45 · lfm25-1.2b 50 · llama32-3b 40 · lfm25-8b-a1b 55 (/57)
 #   env-system lfm25-350m 51 · lfm25-1.2b 50 · llama32-3b 29 (irrelevance 5/14)
 # The effect is model-dependent; "user" (Codex style) wins on the total.
+# Remeasured on Series S (1.12.0.3509, 2026-12-02), suite v1:
+#   lfm25-350m  env-user 181/320 · env-system 215/320 (2 trials; abstention
+#               6/42 against 24/42): its catalogue entry chooses "system"
+#   lfm25-1.2b  env-user 119/160 · env-system 118/160 (irrelevance 14 against
+#               22/26, retrieval 26 against 15/37): no gain, it keeps the default
+# A model's own choice lives in its profile (ModelProfile.environment).
 DEFAULT_PLACEMENT: Placement = "user"
 
 

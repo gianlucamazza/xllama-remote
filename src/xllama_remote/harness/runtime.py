@@ -27,6 +27,7 @@ from xllama_remote.harness.agent_types import REPLIED, AgentEvent, AgentResult, 
 from xllama_remote.harness.cancel import CancelToken
 from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, compact, describe
 from xllama_remote.harness.context import FitState, estimate_tokens, fit, reply_reserve
+from xllama_remote.harness.environment import DEFAULT_PLACEMENT, Placement
 from xllama_remote.harness.language import normalize
 from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.models import ModelProfile, backend_refuses_tools, reply_budget
@@ -59,6 +60,8 @@ class ConversationState:
     # False when the backend reports that the model cannot call tools: its
     # turns offer none whatever the tool profile (models.backend_refuses_tools).
     model_calls_tools: bool = True
+    # Where each turn's environment block goes for this model (its profile).
+    environment: Placement = DEFAULT_PLACEMENT
     full_noted: bool = False  # "history no longer fits" said since the last compaction
     # The model profile's; unset fields are the backend's default.
     sampling: Sampling = field(default_factory=Sampling)
@@ -134,6 +137,7 @@ class RuntimeBase(Generic[S]):
         st.sampling = prof.sampling
         st.model_name = model_name(prof, prof.id)
         st.model_calls_tools = not backend_refuses_tools(prof)
+        st.environment = prof.environment
 
     def model_choices(self) -> tuple[list[ModelChoice], str | None]:
         """The models a switch can pick from ([] when the backend lists none),
@@ -346,7 +350,12 @@ class SessionRuntime(RuntimeBase[S]):
                 agent.warm(history, language=st.language)
             else:
                 built, _ = chat_turn(
-                    history, "", language=st.language, cwd=st.cwd, model=st.model_name or st.model
+                    history,
+                    "",
+                    language=st.language,
+                    cwd=st.cwd,
+                    placement=st.environment,
+                    model=st.model_name or st.model,
                 )
                 messages, _ = fit_chat(
                     built, n_ctx=st.n_ctx, max_tokens=st.max_tokens, reasoning=st.reasoning
@@ -503,7 +512,12 @@ class SessionRuntime(RuntimeBase[S]):
         self.check_current()
         self._await_warm(cancel)
         built, added = chat_turn(
-            st.history, line, language=st.language, cwd=st.cwd, model=st.model_name or st.model
+            st.history,
+            line,
+            language=st.language,
+            cwd=st.cwd,
+            placement=st.environment,
+            model=st.model_name or st.model,
         )
         if system:
             built[0] = {"role": "system", "content": system}
