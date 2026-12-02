@@ -11,7 +11,9 @@ wins, and its source is recorded:
 3. ``models.dev`` — the shared open database (cached 24 h; opt out with
    ``[models] database = false`` or ``XLR_OFFLINE=1``);
 4. ``xllama`` — the xllama catalogue adapter (``api/catalog.py``), only for
-   ``backend = xllama`` until its ``/v1/models`` carries the metadata;
+   ``backend = xllama`` until its ``/v1/models`` carries the metadata. For a
+   model trained on the console (xllama #1072) it is the entry of the
+   catalogue model it was trained from, recorded as ``xllama (base ID)``;
 5. ``default`` — conservative values.
 """
 
@@ -32,6 +34,7 @@ from xllama_remote.api.atomic import replace_file
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import ConfigError, ContextBudgetError
 from xllama_remote.api.sampling import Sampling
+from xllama_remote.api.wire import trained_of
 from xllama_remote.harness.context import reply_reserve
 
 MODELS_DEV_URL = "https://models.dev/api.json"
@@ -358,6 +361,22 @@ def from_xllama_catalogue(model_id: str) -> dict[str, Any]:
     return found
 
 
+def _xllama_layer(model_id: str, entry: dict[str, Any] | None) -> tuple[str, dict[str, Any]]:
+    """The catalogue layer: the model's own entry, or for a model trained on
+    the console (xllama #1072) the entry of its base. The trained model is
+    the base's weights retrained, so what the server does not report about it
+    (an older field, a value it leaves out) is the base's; the source says so.
+    A trained model without a known base gets its own id's (usually nothing)."""
+    trained = trained_of(entry or {})
+    if trained is not None and trained.base and catalog.entry(trained.base) is not None:
+        found = from_xllama_catalogue(trained.base)
+        # The base's name is not this model's: the system prompt names the
+        # model from its profile, and a trained model is not its base.
+        found.pop("display", None)
+        return f"xllama (base {trained.base})", found
+    return "xllama", from_xllama_catalogue(model_id)
+
+
 # -- resolution ----------------------------------------------------------------
 
 
@@ -441,7 +460,7 @@ def resolve(
         db = database if database is not None else load_models_dev()
         layers.append(("models.dev", from_models_dev(model_id, db)))
     if model_id and backend == "xllama":
-        layers.append(("xllama", from_xllama_catalogue(model_id)))
+        layers.append(_xllama_layer(model_id, entry))
     defaults = dict(DEFAULTS)
     if backend == "xllama":
         defaults["n_ctx"] = XLLAMA_DEFAULT_N_CTX

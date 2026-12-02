@@ -141,3 +141,34 @@ def test_details_say_the_download_size_and_where_sampling_comes_from(
     _labels, details = _captured(monkeypatch, rows, "pull-me")
     assert "xlr model pull pull-me (about 1.5 GB)" in details["pull-me"]
     assert "Cannot be downloaded now" in details["blocked"]
+
+
+def test_details_say_a_value_comes_from_a_trained_models_base(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """xllama #1072: a trained model's catalogue facts are its base's."""
+    from xllama_remote.ui.model_picker import profile_summary
+
+    entry = {
+        "id": "personalized",
+        "origin": "trained",
+        "trained": {"base": "lfm25-350m"},
+    }
+    prof = resolve("personalized", backend="xllama", entry=entry, overrides={}, database={})
+    assert "temperature 0.1 (xlr catalogue, base lfm25-350m)" in profile_summary(prof)
+    rows = [
+        ModelChoice(
+            "personalized",
+            "Personalized",
+            True,
+            True,
+            True,
+            origin="trained",
+            trained_from="lfm25-350m",
+        )
+    ]
+    labels, details = _captured(monkeypatch, rows, "personalized")
+    assert labels["personalized"] == (
+        "personalized  chat · loaded · trained  Personalized · base lfm25-350m"
+    )
+    assert "[trained from lfm25-350m]" in details["personalized"]

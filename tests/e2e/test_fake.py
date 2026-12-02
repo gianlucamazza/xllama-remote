@@ -155,3 +155,14 @@ def test_finish_beside_a_call_is_answered_with_an_error(tmp_path: Path) -> None:
     saved = [m for m in result.new_messages if m["role"] == "tool"]
     assert len(saved) == 1  # the read_file result; the control call is never saved
     assert result.stopped == "done"  # the next reply, after the tool result, is a finish
+
+
+def test_models_carry_their_origin_and_a_trained_models_base() -> None:
+    """xllama #1072, as the fake lists it: ``origin`` on every entry."""
+    trained = {"base": "lfm25-350m", "base_source": "catalogue", "samples": 3}
+    with FakeXllama(models=("m", "personalized"), trained={"personalized": trained}) as fake:
+        listed = {m.id: m for m in XllamaClient(fake.url).list_models()}
+    assert listed["m"].origin == "catalogue" and listed["m"].trained is None
+    assert listed["personalized"].is_trained
+    assert listed["personalized"].trained is not None
+    assert listed["personalized"].trained.base == "lfm25-350m"

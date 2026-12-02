@@ -5,7 +5,9 @@ It speaks the part of the contract xlr uses (xllama ``docs/api-endpoint.md``,
 v1.10), deterministically, with no model, and as strictly as the console:
 
 - ``GET /health`` (version, contract ``api``, capabilities, accepted
-  ``sampling`` fields) and ``GET /v1/models`` (one active chat model);
+  ``sampling`` fields) and ``GET /v1/models`` (one active chat model, each
+  entry with its ``origin``; ``trained`` lists models trained on the console,
+  xllama #1072);
 - ``POST /v1/chat/completions``, JSON or SSE. A stream starts with a role
   delta, then ``content`` (and ``reasoning_content``) deltas, then a chunk with
   ``finish_reason`` and ``usage`` (``prompt_tokens_details.cached_tokens``,
@@ -95,8 +97,12 @@ class FakeXllama:
         *,
         keepalive_s: float = 5.0,
         prefill_s: float = 0.0,
+        trained: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         self.models = models
+        # Model id -> its "trained" object: those models are listed with
+        # origin "trained", the others with "catalogue".
+        self.trained = dict(trained or {})
         self.keepalive_s = keepalive_s
         self.prefill_s = prefill_s
         self.requests: list[dict[str, Any]] = []  # every chat request body, in order
@@ -264,10 +270,14 @@ class _Handler(BaseHTTPRequestHandler):
                     "n_ctx": 4096,
                     "kind": "gguf",
                     "role": "chat",
+                    "origin": "trained" if name in self.fake.trained else "catalogue",
                     "capabilities": {"tools": True},
                 }
                 for i, name in enumerate(self.fake.models)
             ]
+            for entry in data:
+                if entry["id"] in self.fake.trained:
+                    entry["trained"] = self.fake.trained[entry["id"]]
             self._json(200, {"object": "list", "data": data})
         else:
             self._error(404, "no such endpoint")

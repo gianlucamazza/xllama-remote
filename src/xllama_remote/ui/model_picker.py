@@ -67,6 +67,9 @@ ORIGINS = {
 
 def _origin(source: str) -> str:
     said = ORIGINS.get(source)
+    if said is None and source.startswith("xllama (base "):
+        # A trained model's value from its base's catalogue entry (xllama #1072).
+        said = f"xlr catalogue, {source.removeprefix('xllama (').removesuffix(')')}"
     return f" ({said})" if said else ""
 
 

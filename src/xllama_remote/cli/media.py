@@ -137,6 +137,9 @@ def train_status(ctx: typer.Context, as_json: JsonOpt = False) -> None:
         con.print(f"last run: {message}", markup=False)
     for line in _result_lines(body):
         con.print(line, markup=False)
+    model_line = _model_line(body)
+    if model_line:
+        con.print(model_line, markup=False)
 
 
 def _sample_lines(body: dict[str, Any]) -> list[str]:
@@ -175,3 +178,30 @@ def _result_lines(body: dict[str, Any]) -> list[str]:
     if numbers and (base or trained):
         lines.append(f"retention loss (nats/token): base {base} · trained {trained}")
     return lines
+
+
+def _model_line(body: dict[str, Any]) -> str | None:
+    """The trained model the console publishes (xllama #1072 ``model``):
+    ``model: personalized · trained from lfm25-350m (catalogue) · 12 samples ·
+    2026-12-01T21:00:00Z``; a base the console cannot name shows where it
+    came from instead. None when there is none, or from an older console."""
+    model = body.get("model")
+    if not isinstance(model, dict) or not isinstance(model.get("id"), str) or not model["id"]:
+        return None
+
+    def text(key: str) -> str | None:
+        value = model.get(key)
+        return value if isinstance(value, str) and value else None
+
+    base, source = text("base"), text("base_source")
+    parts = [model["id"]]
+    if base:
+        parts.append(f"trained from {base}" + (f" ({source})" if source else ""))
+    elif source:
+        parts.append(f"base: {source}")
+    samples = model.get("samples")
+    if isinstance(samples, int) and not isinstance(samples, bool) and samples >= 0:
+        parts.append(f"{samples} sample" + ("" if samples == 1 else "s"))
+    if text("created"):
+        parts.append(str(text("created")))
+    return "model: " + " · ".join(parts)

@@ -379,6 +379,10 @@ def test_pull_takes_the_consoles_catalogue_spelling_and_reports_its_404(
         )
     )
     respx.post(f"{ORIGIN}/api/pull").mock(side_effect=handler)
+    # Read only for an id the catalogue lacks (is it a trained model?).
+    respx.get(f"{ORIGIN}/v1/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m"}]})
+    )
     text = cli_output(runner.invoke(app, ["model", "pull", "lfm25-8B-a1b"]))
     assert sent == ["lfm25-8b-a1b"]
     assert "using catalogue id lfm25-8b-a1b" in text
@@ -388,6 +392,61 @@ def test_pull_takes_the_consoles_catalogue_spelling_and_reports_its_404(
     )
     refused = cli_output(runner.invoke(app, ["model", "pull", "big-one"]))
     assert "not downloadable now" in refused
+
+
+TRAINED_ENTRY = {
+    "id": "personalized",
+    "object": "model",
+    "created": 0,
+    "owned_by": "xllama",
+    "display": "Personalized (from your feedback)",
+    "kind": "gguf",
+    "role": "",
+    "origin": "trained",
+    "trained": {
+        "base": "lfm25-350m",
+        "base_source": "catalogue",
+        "method": "partial_ft",
+        "created": "2026-12-01T21:00:00Z",
+        "samples": 12,
+    },
+    "capabilities": {"tools": True},
+}
+
+
+@respx.mock
+def test_pull_of_a_model_trained_on_the_console_says_it_cannot_be_pulled(
+    runner: CliRunner, configured_env: str
+) -> None:
+    """xllama #1072: a trained model is no catalogue id; no pull is sent."""
+    respx.get(f"{ORIGIN}/health").mock(return_value=httpx.Response(200, json=CATALOG_HEALTH))
+    respx.get(f"{ORIGIN}/api/catalog").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m", "pullable": True}]})
+    )
+    respx.get(f"{ORIGIN}/v1/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m"}, TRAINED_ENTRY]})
+    )
+    pull = respx.post(f"{ORIGIN}/api/pull").mock(return_value=httpx.Response(500))
+    result = runner.invoke(app, ["model", "pull", "personalized"])
+    text = cli_output(result)
+    assert result.exit_code != 0 and not pull.called
+    assert "trained on the console (from lfm25-350m)" in text and "cannot be pulled" in text
+    assert "not in the console's catalogue" not in text
+
+
+@respx.mock
+def test_pull_of_a_trained_model_is_refused_when_the_catalogue_is_empty(
+    runner: CliRunner, configured_env: str
+) -> None:
+    """An empty or unreadable catalogue still asks /v1/models before pulling."""
+    respx.get(f"{ORIGIN}/health").mock(return_value=httpx.Response(200, json=CATALOG_HEALTH))
+    respx.get(f"{ORIGIN}/api/catalog").mock(return_value=httpx.Response(200, json={"data": []}))
+    respx.get(f"{ORIGIN}/v1/models").mock(
+        return_value=httpx.Response(200, json={"data": [TRAINED_ENTRY]})
+    )
+    pull = respx.post(f"{ORIGIN}/api/pull").mock(return_value=httpx.Response(500))
+    text = cli_output(runner.invoke(app, ["model", "pull", "personalized"]))
+    assert not pull.called and "cannot be pulled" in text
 
 
 @respx.mock
@@ -1095,3 +1154,88 @@ def test_train_status_shows_samples_by_origin_and_the_lan_switch(
     route.mock(return_value=httpx.Response(200, json={"state": "idle", "usable_samples": 3}))
     text = runner.invoke(app, ["train", "status"]).stdout
     assert "LAN API" not in text and "usable samples: 3" in text
+
+
+@respx.mock
+def test_train_status_names_the_published_trained_model(
+    runner: CliRunner, configured_env: str
+) -> None:
+    """xllama #1072: ``model`` is the in-app model the last job published."""
+    respx.get(f"{ORIGIN}/health").mock(
+        return_value=httpx.Response(200, json={"status": "ok", "service": "xllama"})
+    )
+    route = respx.get(f"{BASE_URL}/training/status")
+    body = {
+        "state": "idle",
+        "usable_samples": 12,
+        "model": {
+            "id": "personalized",
+            "display": "Personalized (from your feedback)",
+            "base": "lfm25-350m",
+            "base_source": "catalogue",
+            "created": "2026-12-01T21:00:00Z",
+            "samples": 12,
+        },
+    }
+    route.mock(return_value=httpx.Response(200, json=body))
+    text = runner.invoke(app, ["train", "status"]).stdout
+    assert (
+        "model: personalized · trained from lfm25-350m (catalogue) · 12 samples · "
+        "2026-12-01T21:00:00Z"
+    ) in text
+    assert json.loads(runner.invoke(app, ["train", "status", "--json"]).stdout) == body
+
+    # A base the console cannot name: where it came from instead.
+    unnamed = {**body, "model": {**body["model"], "base": None, "base_source": "custom"}}
+    route.mock(return_value=httpx.Response(200, json=unnamed))
+    text = runner.invoke(app, ["train", "status"]).stdout
+    assert "model: personalized · base: custom · 12 samples" in text
+
+    # A console before #1072 (or nothing published): no line.
+    route.mock(return_value=httpx.Response(200, json={"state": "idle", "usable_samples": 3}))
+    assert "model:" not in runner.invoke(app, ["train", "status"]).stdout
+
+
+@respx.mock
+def test_model_ls_and_show_say_a_model_was_trained_on_the_console(
+    runner: CliRunner, configured_env: str
+) -> None:
+    """xllama #1072: origin and the trained model's base, in text and --json."""
+    listed = [{"id": "lfm25-350m", "active": True, "origin": "catalogue"}, TRAINED_ENTRY]
+    respx.get(f"{BASE_URL}/models").mock(return_value=httpx.Response(200, json={"data": listed}))
+    rows = runner.invoke(app, ["model", "ls"]).stdout.splitlines()
+    trained_row = next(line for line in rows if line.startswith("personalized"))
+    assert "trained" in trained_row and "base lfm25-350m" in trained_row
+    assert "Personalized (from your feedback)" in trained_row
+    assert "trained" not in next(line for line in rows if line.startswith("lfm25-350m"))
+
+    data = json.loads(runner.invoke(app, ["model", "ls", "--json"]).stdout)
+    by_id = {d["id"]: d for d in data}
+    assert by_id["lfm25-350m"]["origin"] == "catalogue" and by_id["lfm25-350m"]["trained"] is None
+    assert by_id["personalized"]["origin"] == "trained"
+    assert by_id["personalized"]["trained"] == TRAINED_ENTRY["trained"]
+
+    shown = runner.invoke(app, ["model", "show", "personalized"]).stdout
+    for line in (
+        "origin: trained on the console",
+        "base: lfm25-350m (catalogue)",
+        "method: partial_ft",
+        "created: 2026-12-01T21:00:00Z",
+        "samples: 12",
+    ):
+        assert line in shown, shown
+    # What the server leaves out comes from the base's catalogue entry, and says so.
+    assert "languages: en, ar" in shown and "[xllama (base lfm25-350m)]" in shown
+
+
+@respx.mock
+def test_model_show_on_a_console_that_does_not_say_the_origin(
+    runner: CliRunner, configured_env: str
+) -> None:
+    respx.get(f"{BASE_URL}/models").mock(
+        return_value=httpx.Response(200, json={"data": [{"id": "lfm25-350m", "active": True}]})
+    )
+    shown = runner.invoke(app, ["model", "show", "lfm25-350m"]).stdout
+    assert "origin" not in shown and "base:" not in shown
+    data = json.loads(runner.invoke(app, ["model", "show", "lfm25-350m", "--json"]).stdout)
+    assert data["origin"] is None and data["trained"] is None

@@ -316,6 +316,8 @@ class Service:
                     "active": r.active,
                     "on_backend": r.on_backend,
                     "pullable": r.pullable,
+                    "origin": r.origin,
+                    "trained_from": r.trained_from,
                 }
                 for r in rows
             ]

@@ -15,6 +15,10 @@ included) and the backend kind; no I/O, so every rule is testable.
   from a copy kept by xlr; a console without it gets no suggestions. Other backends may serve
   ids they do not list (OpenRouter ``:online`` variants, Ollama bare names,
   proxies with partial lists), so an unlisted id is tried, with a warning.
+* A model trained on the console (xllama #1072 ``origin: trained``) is a
+  model of its own, not one "outside the catalogue": its rows say what it
+  was trained from. Older consoles do not say a model's origin, and their
+  rows stay as they were.
 * When the backend lists nothing (an empty or failed ``/v1/models``) nothing
   can be checked: the id is used as given, without a note.
 """
@@ -63,6 +67,29 @@ class ModelChoice:
     # Rows to download: the approximate size and whether a pull would pass now.
     size_bytes: int = 0
     pullable: bool = True
+    # Where the files came from (xllama #1072; None: the server does not say)
+    # and, for a model trained on the console, the catalogue id of its base.
+    origin: str | None = None
+    trained_from: str | None = None
+
+    @property
+    def trained(self) -> bool:
+        return self.origin == "trained"
+
+
+def trained_note(base: str | None) -> str:
+    """What a trained model was trained from: ``trained from lfm25-350m``, or
+    ``trained on the console`` when the console cannot name a base."""
+    return f"trained from {base}" if base else "trained on the console"
+
+
+def _outside_catalogue(model: ModelInfo, display: str | None) -> bool:
+    """A downloaded xllama model the catalogue does not describe. The
+    console's ``origin`` says so when it reports one; an older console
+    does not, and a model without a display name is taken to be one."""
+    if model.origin is not None:
+        return model.origin == "custom"
+    return display is None
 
 
 def _close(model_id: str, ids: Sequence[str]) -> list[str]:
@@ -152,7 +179,9 @@ def choices(
                 True,
                 tools=_flag(m.raw, "tools"),
                 reasoning=_flag(m.raw, "reasoning"),
-                outside_catalogue=backend == "xllama" and display is None,
+                outside_catalogue=backend == "xllama" and _outside_catalogue(m, display),
+                origin=m.origin,
+                trained_from=m.trained.base if m.trained else None,
             )
         )
     rows.sort(key=lambda r: (not r.active, r.id))
@@ -202,7 +231,7 @@ def ordered(
 
 def row_status(row: ModelChoice, *, current: str | None = None) -> str:
     """The short status words of a list row: ``chat · default``, ``loaded``,
-    ``not downloaded`` ('' for none)."""
+    ``trained``, ``not downloaded`` ('' for none)."""
     words = []
     if row.id == current:
         words.append("chat")
@@ -210,6 +239,8 @@ def row_status(row: ModelChoice, *, current: str | None = None) -> str:
         words.append("default")
     if row.active:
         words.append("loaded")
+    if row.trained:
+        words.append("trained")
     if not row.on_backend:
         words.append("not downloaded" if row.pullable else "cannot download now")
     return " · ".join(words)
@@ -224,9 +255,13 @@ def row_abilities(row: ModelChoice) -> str:
 
 
 def row_name(row: ModelChoice) -> str:
-    """The backend's name for the model, or why there is none."""
-    if row.display and row.display != row.id:
-        return row.display
+    """The backend's name for the model, or why there is none; a trained
+    model's adds its base (``Personalized · base lfm25-350m``)."""
+    name = row.display if row.display and row.display != row.id else ""
+    if row.trained and row.trained_from:
+        return " · ".join(filter(None, (name, f"base {row.trained_from}")))
+    if name:
+        return name
     return "not in the catalogue" if row.outside_catalogue else ""
 
 
@@ -265,9 +300,13 @@ def row_label(row: ModelChoice, *, current: str | None = None, show_name: bool =
         marks.append("[default]")
     if row.active:
         marks.append("[active on backend]")
+    if row.trained:
+        marks.append(f"[{trained_note(row.trained_from)}]")
     if not row.on_backend:
         marks.append("[not downloaded]" if row.pullable else "[cannot download now]")
     fields = [row.id]
-    if show_name and row_name(row):
-        fields.append(row_name(row))
+    # A trained model's base is in its mark, so only its display name here.
+    name = (row.display if row.display != row.id else None) if row.trained else row_name(row)
+    if show_name and name:
+        fields.append(name)
     return "  ".join(fields + marks)

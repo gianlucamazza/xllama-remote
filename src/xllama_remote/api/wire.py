@@ -16,9 +16,31 @@ from xllama_remote.api.errors import (
 Message = dict[str, Any]
 
 
+ORIGINS = ("catalogue", "override", "trained", "custom")
+
+
+@dataclass(frozen=True)
+class TrainedInfo:
+    """Where a model trained on the console comes from (xllama #1072): the
+    catalogue model it was trained from (None when the console cannot name
+    one), what ``base_source`` that base was, the method, when and on how
+    many samples. Any field the server leaves out is None."""
+
+    base: str | None = None
+    base_source: str | None = None
+    method: str | None = None
+    created: str | None = None
+    samples: int | None = None
+
+
 @dataclass(frozen=True)
 class ModelInfo:
-    """One entry from ``GET /v1/models``; ``active`` marks the resident model."""
+    """One entry from ``GET /v1/models``; ``active`` marks the resident model.
+
+    ``origin`` says where the files came from (xllama #1072): ``catalogue``,
+    ``override``, ``trained`` or ``custom``; None for a server that does not
+    say (consoles before #1072, other backends). ``trained`` describes a
+    model trained on the console."""
 
     id: str
     object: str = "model"
@@ -26,6 +48,12 @@ class ModelInfo:
     created: int | None = None
     active: bool = False
     raw: dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
+    origin: str | None = None
+    trained: TrainedInfo | None = None
+
+    @property
+    def is_trained(self) -> bool:
+        return self.origin == "trained"
 
 
 @dataclass(frozen=True)
@@ -148,6 +176,37 @@ def parse_usage(payload: dict[str, Any]) -> dict[str, int]:
     return out
 
 
+def origin_of(entry: dict[str, Any]) -> str | None:
+    """A ``/v1/models`` entry's ``origin`` (xllama #1072); None when absent or
+    not one of the known words, so an unknown value keeps today's behaviour."""
+    value = entry.get("origin")
+    return value if value in ORIGINS else None
+
+
+def trained_of(entry: dict[str, Any]) -> TrainedInfo | None:
+    """A trained model's ``trained`` object (xllama #1072), read tolerantly:
+    a field of the wrong type is dropped, never an error. None unless the
+    entry's origin is ``trained``."""
+    if origin_of(entry) != "trained":
+        return None
+    raw = entry.get("trained")
+    if not isinstance(raw, dict):
+        return TrainedInfo()
+
+    def text(key: str) -> str | None:
+        value = raw.get(key)
+        return value if isinstance(value, str) and value else None
+
+    samples = _as_int(raw.get("samples"))
+    return TrainedInfo(
+        base=text("base"),
+        base_source=text("base_source"),
+        method=text("method"),
+        created=text("created"),
+        samples=samples if samples is not None and samples >= 0 else None,
+    )
+
+
 def parse_model(entry: dict[str, Any]) -> ModelInfo:
     model_id = entry.get("id")
     if not isinstance(model_id, str) or not model_id:
@@ -161,6 +220,8 @@ def parse_model(entry: dict[str, Any]) -> ModelInfo:
         created=_as_int(entry.get("created")),
         active=entry.get("active") is True,
         raw=dict(entry),
+        origin=origin_of(entry),
+        trained=trained_of(entry),
     )
 
 
