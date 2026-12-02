@@ -345,6 +345,13 @@ def eval_cmd(
     if suite not in evals.SUITES:
         fail(XlrError(f"Unknown suite {suite!r}. Known: {', '.join(evals.SUITES)}."))
     cases = [c for c in evals.load_cases(suite) if only in (None, c.category)]
+    baseline: dict[str, Any] | None = None
+    if compare_to:  # before the run: a baseline scored differently is refused now
+        baseline = json.loads(compare_to.read_text(encoding="utf-8"))
+        try:
+            evals.check_comparable(evals.version(suite), baseline)
+        except evals.IncomparableReports as exc:
+            fail(XlrError(f"Cannot compare with {compare_to}: {exc}."))
 
     def show(r: evals.CaseResult) -> None:
         if as_json:
@@ -393,8 +400,8 @@ def eval_cmd(
     data = report.as_dict()
     if save:
         data["saved_to"] = str(evals.save(report))
-    if compare_to:
-        data["compare"] = evals.compare(data, json.loads(compare_to.read_text(encoding="utf-8")))
+    if baseline is not None:
+        data["compare"] = evals.compare(data, baseline)
     if as_json:
         output.emit_json(data)
         return
@@ -403,7 +410,7 @@ def eval_cmd(
     low, high = summary["pass_rate_ci95"]
     trials = f", {repeat} trials" if repeat > 1 else ""
     out.print(
-        f"{model} [{variant}] suite {report.suite}: {summary['passed']}/{summary['total']}"
+        f"{model} [{variant}] suite {report.suite_version}: {summary['passed']}/{summary['total']}"
         f" (pass rate {summary['pass_rate']:.0%}, 95% CI {low:.0%}–{high:.0%}{trials})",
         markup=False,
         soft_wrap=True,
