@@ -16,6 +16,14 @@ before the latest message moved the point where requests differ back to the
 previous turn; on hybrid models (LFM2), which can only restore saved
 checkpoints, that cost 500-700 re-evaluated tokens per turn instead of ~125
 (local LFM2.5-1.2B, llama.cpp, 2026-11-26).
+
+The working folder and whether it is in a git repository are facts for the
+agent path only, whose tools act in that folder. Plain chat has no tools, so
+its block carries what the model can use without them (date, zone, OS): given
+the folder, lfm25-350m answered "what files are here?" with the path, and
+read ``<git_repo>no</git_repo>`` as a file named "no" (suite v1, Series S,
+2026-12-02). The git fact is a sentence for the same reason: a bare yes/no
+next to a path reads as a name.
 """
 
 from __future__ import annotations
@@ -64,7 +72,13 @@ def _git_repo(cwd: Path) -> bool:
     return any((p / ".git").exists() for p in (cwd, *cwd.parents))
 
 
+GIT_INSIDE = "cwd is inside a git repository"
+GIT_OUTSIDE = "cwd is not inside a git repository"
+
+
 def block(cwd: Path | None, *, now: datetime | None = None) -> str:
+    """The block; ``cwd`` (the agent's folder) adds it and its git fact, and
+    plain chat passes ``None``."""
     # Local time with its offset; an aware ``now`` is kept as given.
     moment = (
         now if now is not None and now.tzinfo is not None else (now or datetime.now()).astimezone()
@@ -72,7 +86,7 @@ def block(cwd: Path | None, *, now: datetime | None = None) -> str:
     lines = [TAG]
     if cwd is not None:
         lines.append(f"  <cwd>{cwd}</cwd>")
-        lines.append(f"  <git_repo>{'yes' if _git_repo(cwd) else 'no'}</git_repo>")
+        lines.append(f"  <git>{GIT_INSIDE if _git_repo(cwd) else GIT_OUTSIDE}</git>")
     lines.append(f"  <current_date>{moment.isoformat(timespec='minutes')}</current_date>")
     zone = iana_timezone()
     if zone:
@@ -83,7 +97,8 @@ def block(cwd: Path | None, *, now: datetime | None = None) -> str:
 
 
 def message(cwd: Path | None) -> dict[str, str]:
-    """The block as the user message stored before a turn."""
+    """The block as the user message stored before a turn (``cwd`` as in
+    :func:`block`)."""
     return {"role": "user", "content": block(cwd)}
 
 

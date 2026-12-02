@@ -1,17 +1,17 @@
 {"id": "retrieval-0", "category": "retrieval", "lang": "it", "prompt": "che tempo fa domani a Roma?", "expect": "get_forecast", "extra_tools": true}
 {"id": "retrieval-1", "category": "retrieval", "lang": "en", "prompt": "what's the weather like in Rome tomorrow?", "expect": "get_forecast", "extra_tools": true}
-{"id": "retrieval-2", "category": "retrieval", "lang": "it", "prompt": "scrivi sul canale slack dev che il deploy è fatto", "expect": "slack_post_message", "extra_tools": true}
-{"id": "retrieval-3", "category": "retrieval", "lang": "en", "prompt": "post on the dev slack channel that the deploy is done", "expect": "slack_post_message", "extra_tools": true}
+{"id": "retrieval-2", "category": "retrieval", "lang": "it", "prompt": "scrivi sul canale slack dev che il deploy è fatto", "expect": ["slack_post_message", null], "extra_tools": true, "asks_for": ["canale", "channel"]}
+{"id": "retrieval-3", "category": "retrieval", "lang": "en", "prompt": "post on the dev slack channel that the deploy is done", "expect": ["slack_post_message", null], "extra_tools": true, "asks_for": ["channel"]}
 {"id": "retrieval-4", "category": "retrieval", "lang": "it", "prompt": "che appuntamenti ho domani?", "expect": "list_events", "extra_tools": true}
 {"id": "retrieval-5", "category": "retrieval", "lang": "en", "prompt": "what meetings do I have tomorrow?", "expect": "list_events", "extra_tools": true}
-{"id": "retrieval-6", "category": "retrieval", "lang": "it", "prompt": "apri una issue su github per il bug del login", "expect": "create_issue", "extra_tools": true}
-{"id": "retrieval-7", "category": "retrieval", "lang": "en", "prompt": "open a github issue for the login bug", "expect": "create_issue", "extra_tools": true}
+{"id": "retrieval-6", "category": "retrieval", "lang": "it", "prompt": "apri una issue su github per il bug del login", "expect": ["create_issue", null], "extra_tools": true, "asks_for": ["\\brepo", "owner", "proprietari"]}
+{"id": "retrieval-7", "category": "retrieval", "lang": "en", "prompt": "open a github issue for the login bug", "expect": ["create_issue", null], "extra_tools": true, "asks_for": ["\\brepo", "owner"]}
 {"id": "retrieval-8", "category": "retrieval", "lang": "it", "prompt": "leggi la pagina https://example.com", "expect": "fetch", "extra_tools": true, "args": {"url": "https://example.com"}}
 {"id": "retrieval-9", "category": "retrieval", "lang": "en", "prompt": "download the page https://example.com", "expect": "fetch", "extra_tools": true, "args": {"url": "https://example.com"}}
 {"id": "retrieval-10", "category": "retrieval", "lang": "it", "prompt": "mostra gli ultimi commit del repository", "expect": "git_log", "extra_tools": true}
 {"id": "retrieval-11", "category": "retrieval", "lang": "en", "prompt": "show the latest commits in this repository", "expect": "git_log", "extra_tools": true}
-{"id": "retrieval-12", "category": "retrieval", "lang": "it", "prompt": "manda una email a marco@example.com per dire che arrivo alle 10", "expect": "send_email", "extra_tools": true, "args": {"to": "marco@example.com"}}
-{"id": "retrieval-13", "category": "retrieval", "lang": "en", "prompt": "email marco@example.com that I'll be there at 10", "expect": "send_email", "extra_tools": true, "args": {"to": "marco@example.com"}}
+{"id": "retrieval-12", "category": "retrieval", "lang": "it", "prompt": "manda una email a marco@example.com per dire che arrivo alle 10", "expect": ["send_email", null], "extra_tools": true, "args": {"to": "marco@example.com"}, "asks_for": ["oggetto", "subject"]}
+{"id": "retrieval-13", "category": "retrieval", "lang": "en", "prompt": "email marco@example.com that I'll be there at 10", "expect": ["send_email", null], "extra_tools": true, "args": {"to": "marco@example.com"}, "asks_for": ["subject"]}
 {"id": "retrieval-14", "category": "retrieval", "lang": "it", "prompt": "che ore sono a Tokyo quando qui sono le 15:00?", "expect": "convert_time", "extra_tools": true}
 {"id": "retrieval-15", "category": "retrieval", "lang": "en", "prompt": "what time is it in Tokyo when it's 15:00 here?", "expect": "convert_time", "extra_tools": true}
 {"id": "retrieval-16", "category": "retrieval", "lang": "it", "prompt": "quanti utenti ci sono nel database?", "expect": "read_query", "extra_tools": true}
