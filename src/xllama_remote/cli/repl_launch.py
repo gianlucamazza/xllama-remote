@@ -21,6 +21,7 @@ from xllama_remote.cli.agent import (
     mcp_hub,
     mode_for,
     repl_approver,
+    sandbox_mode,
     web_settings,
 )
 from xllama_remote.cli.run import (
@@ -48,6 +49,7 @@ from xllama_remote.harness.models import (
 from xllama_remote.harness.permissions import ApprovalRequest
 from xllama_remote.harness.runtime import (
     Runtime,
+    SessionRuntime,
 )
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.tools.registry import PROFILES, profile_names
@@ -393,6 +395,8 @@ def _build_repl(
     repl.list_models = lambda: st.models_or_empty(client, refresh=True)
     repl.list_catalog = lambda: st.catalog_or_empty(client)
     repl.backend_kind = st.backend(client)
+    if isinstance(repl.runtime, SessionRuntime):  # a daemon's session: its state says
+        repl.runtime.sandbox_mode = sandbox_mode
     if enhanced:
         from xllama_remote.ui.model_picker import pick_model
 

@@ -606,11 +606,22 @@ class Repl:
         """Percent of the last request's prompt the backend reused, if reported."""
         return _cache_reuse(self.last_usage[1] if self.last_usage else {})
 
+    def shell_notice(self) -> str | None:
+        """``shell unconfined`` (or ``refused``) when this session's
+        ``run_shell`` runs without a sandbox where its commands run (the
+        daemon, for an attached session); None when confined or not offered."""
+        shell = self.runtime.shell_confinement()
+        if shell is None or shell.confined:
+            return None
+        return "shell refused" if shell.refused else "shell unconfined"
+
     def status_details(self) -> tuple[str, ...]:
         """Session metadata for the line editor."""
         st = self.state
         used, reported = self.context_tokens()
         parts = [f"tools {st.tools}", f"ctx {'' if reported else '~'}{used}/{st.n_ctx}"]
+        if (shell := self.shell_notice()) is not None:
+            parts.append(shell)
         usage = self.last_usage[1] if self.last_usage else {}
         if (share := _cache_reuse(usage)) is not None:
             parts.append(f"cache {share}%")

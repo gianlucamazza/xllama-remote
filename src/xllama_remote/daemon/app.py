@@ -10,7 +10,9 @@ Every request passes two checks before it reaches a route:
    name rebound to 127.0.0.1, cannot reach the daemon. A request without
    ``Origin`` (the CLI, scripts) is accepted.
 3. ``Authorization: Bearer <token>``; otherwise ``401`` with
-   ``WWW-Authenticate: Bearer``. The token is never read from the URL.
+   ``WWW-Authenticate: Bearer``. The token is never read from the URL. It is
+   what the token file holds now (:class:`~xllama_remote.daemon.auth.TokenFile`):
+   a rotation takes effect on the next request.
 
 HTTP and WebSocket scopes are both checked; only ``lifespan`` passes through.
 Errors are ``{"error": {"code": ..., "message": ...}}`` (ADR 0001).
@@ -87,7 +89,9 @@ def _error(status: int, code: str, message: str, **headers: str) -> JSONResponse
 class EndpointGuard:
     """Host/Origin allowlist, then the bearer token (see the module docstring)."""
 
-    def __init__(self, app: ASGIApp, *, token: str, allowed_hosts: Iterable[str]) -> None:
+    def __init__(
+        self, app: ASGIApp, *, token: auth.TokenFile, allowed_hosts: Iterable[str]
+    ) -> None:
         self.app = app
         self.token = token
         self.allowed = frozenset(h.lower() for h in allowed_hosts)
@@ -118,7 +122,7 @@ class EndpointGuard:
             scope["type"] == "http"
             and scope.get("method") in ("GET", "HEAD")
             and scope.get("path") in PAGES
-        ) and not auth.matches(self.token, headers.get("authorization")):
+        ) and not auth.matches(self.token.current(), headers.get("authorization")):
             response = _error(
                 401,
                 "unauthorized",
@@ -393,7 +397,7 @@ async def _unexpected(_request: Request, exc: Exception) -> Response:
 
 def build(
     *,
-    token: str,
+    token: auth.TokenFile,
     bind: str,
     port: int,
     allowed_hosts: Iterable[str],

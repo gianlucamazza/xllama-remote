@@ -10,7 +10,7 @@ import typer
 from xllama_remote.api import config as cfgmod
 from xllama_remote.api import discovery
 from xllama_remote.api.errors import EXIT_ERROR, ConfigError, XlrError
-from xllama_remote.cli.agent import interactive_tools, sandbox_mode, web_settings
+from xllama_remote.cli.agent import allow_shell, interactive_tools, sandbox_mode, web_settings
 from xllama_remote.cli.state import JsonOpt, fail, state
 from xllama_remote.harness.tools.registry import known_profile
 from xllama_remote.ui import doctor, output
@@ -158,10 +158,10 @@ def doctor_cmd(ctx: typer.Context, as_json: JsonOpt = False) -> None:
     """Check config, TCP, /health, /v1/models and a one-token chat, in order."""
     st = state(ctx)
     try:
-        mode, web = sandbox_mode(), web_settings()
+        mode, allow, web = sandbox_mode(), allow_shell(), web_settings()
     except XlrError as exc:
         fail(exc)
-    checks = doctor.run(st.cfg(), st.client, sandbox_mode=mode, web=web)
+    checks = doctor.run(st.cfg(), st.client, sandbox_mode=mode, allow_shell=allow, web=web)
     if as_json:
         output.emit_json([c.as_dict() for c in checks])
     else:
