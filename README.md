@@ -85,6 +85,7 @@ xlr model ls
 | `xlr model ls\|show\|use\|pull\|eval` | Backend models: list, inspect, set the default, pull, or run the tool-use eval suite |
 | `xlr embed` · `xlr image` | Embeddings · image generation |
 | `xlr train status\|prefs` | On-device training snapshot · preference samples |
+| `xlr train capture\|experiences\|send` | Record a finished turn with its evidence (your rating, or a check command xlr runs) in a local ledger · list it · send chosen candidates to the console |
 | `xlr config show\|set\|use\|tools\|profile add\|rm\|ls` | Console address, named profiles, and the tool profile new interactive sessions start with |
 | `xlr doctor` · `xlr health` | Step-by-step reachability check · liveness |
 | `xlr discover [--save]` | Find consoles on this network |

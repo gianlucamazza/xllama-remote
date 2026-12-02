@@ -125,6 +125,36 @@ The CLI resolves the requested session ID once and passes the same snapshot to t
 
 A complete turn is appended as a single record. Settings changes, clear and compaction use atomic replacement and check the file revision under the store lock. Read-only continuations restore the snapshot into memory. `sessions rm` asks the running daemon to delete the session so its controller and active-turn checks apply.
 
+### Experience ledger
+
+`harness/experience.py` keeps a local, append-only `experiences.jsonl` next to the sessions directory (xllama #1110, #202). It turns a finished turn of a saved session into a training candidate only on deterministic evidence. Records are never rewritten: `xlr train capture` appends an `experience` record, and `xlr train send` appends a `sent` record after each sample the console accepted. A writer holds `experiences.jsonl.lock`; a reader skips an unfinished last line.
+
+```json
+{"type": "experience", "schema": 1, "id": "exp-…", "created": 1764700000.0,
+ "session": "<session id>", "turn": 2, "user": "<question>", "assistant": "<final answer>",
+ "evidence": [{"kind": "tool_exit", "command": "pytest", "exit": 0},
+              {"kind": "rating", "rating": "like", "at": 1764700000.0},
+              {"kind": "check", "command": "pytest -q", "exit": 0, "output": "<last 2000 chars>"}],
+ "preferred_assistant": "<only with a correction>"}
+{"type": "sent", "id": "exp-…", "at": 1764700100.0, "label": "like", "path": "<console file>"}
+```
+
+`turn` is the question's 1-based number. `assistant` holds the replies without tool calls, with reasoning stripped (`display_exchanges`).
+
+Evidence and what it decides (`candidate()`):
+
+| Kind | Where it comes from | Effect |
+| --- | --- | --- |
+| `rating` `like` | the user, `--like` | candidate `like` |
+| `rating` `correction` | the user, `--correction TEXT` | candidate `correction` with `TEXT` as `preferred_assistant` |
+| `rating` `dislike` | the user, `--dislike` | never a candidate: not a language-model target |
+| `check` | a command the user names (`--check CMD`), run by xlr in the session's directory, 600 s limit | exit 0 makes a candidate `like`; any other exit, or a timeout, excludes the turn even if the user liked it |
+| `tool_exit` | the `exit N` line of each `run_shell` result in the turn | recorded only, never decides: the model chose those commands |
+
+The assistant's text is never read for a verdict. A turn with no rating and no check is recorded but is not a candidate.
+
+Capture makes no network request. `send` posts the ids it is given, through `POST /v1/preferences`, and sends nothing when one of them is not a candidate or was already sent. The console stores the samples as `origin: lan`, and its in-app training ignores those unless its settings opt in (xllama #929). Trusting an authenticated client more than an anonymous LAN sender waits for xllama #968.
+
 User defaults and trusted folders live in the platform configuration directory. Updates to `config.toml` take a lock across the read and edit, then publish the complete file by atomic replacement. Session commands update the conversation header. `xlr config tools PROFILE` updates the default for future conversations.
 
 ## Agent loop
