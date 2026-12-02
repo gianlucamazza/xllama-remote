@@ -139,11 +139,20 @@ def web_settings() -> web_settings_mod.WebSettings:
     return web_settings_mod.parse(cfgmod.table("web"))
 
 
+def allow_shell() -> list[str]:
+    """``[agent] allow_shell`` patterns from the config file."""
+    return [s for s in cfgmod.section("agent").get("allow_shell", []) if isinstance(s, str)]
+
+
 def permissions(cwd: Path, mode: Mode) -> Permissions:
     agent_cfg = cfgmod.section("agent")
     web = web_settings()
-    allow = [s for s in agent_cfg.get("allow_shell", []) if isinstance(s, str)]
+    allow = allow_shell()
     deny = [s for s in agent_cfg.get("deny", []) if isinstance(s, str)]
+    confine = sandbox_mode()
+    # Refused at load, before any command: unattended and unconfined together.
+    if refusal := sandbox.allow_shell_refusal(confine, allow):
+        raise ConfigError(f"[agent] {refusal}")
     return Permissions(
         cwd=cwd,
         mode=mode,
@@ -151,7 +160,7 @@ def permissions(cwd: Path, mode: Mode) -> Permissions:
         allow_mcp=mcp_mod.allowed(mcp_servers()),
         deny=deny,
         ask=tty_approver(),
-        sandbox=sandbox_mode(),
+        sandbox=confine,
         sandbox_read=sandbox_read(agent_cfg.get("sandbox_read", [])),
         allow_web=web.allow_domains,
         allow_search=web.allow_search,

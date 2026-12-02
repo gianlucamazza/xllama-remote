@@ -55,12 +55,22 @@ def test_the_runtime_applies_it_to_plain_chat(tmp_path: Path) -> None:
     prof = models.resolve("m", backend="openai", overrides={"environment": "system"}, database={})
     repl.apply_profile(prof)  # the one rule at startup and on /model
     assert st.environment == "system"
-    built, added = chat_turn([], "ciao", language=None, cwd=tmp_path, placement=st.environment)
+    built, added = chat_turn([], "ciao", language=None, placement=st.environment)
     # In the system message, not a user message before "ciao".
     assert [m["role"] for m in added] == ["user"] and added[0]["content"] == "ciao"
     assert environment.TAG in built[0]["content"]
-    user_first, _ = chat_turn([], "ciao", language=None, cwd=tmp_path, placement="user")
+    user_first, _ = chat_turn([], "ciao", language=None, placement="user")
     assert environment.is_block(user_first[1])
+
+
+def test_the_agent_block_keeps_the_folder_and_a_git_sentence(tmp_path: Path) -> None:
+    outside = environment.block(tmp_path)
+    assert f"<cwd>{tmp_path}</cwd>" in outside
+    assert f"<git>{environment.GIT_OUTSIDE}</git>" in outside
+    (tmp_path / ".git").mkdir()
+    inside = environment.block(tmp_path / "sub")
+    assert f"<git>{environment.GIT_INSIDE}</git>" in inside
+    assert ">no<" not in outside and ">yes<" not in inside  # never a bare word
 
 
 def test_the_agent_gets_the_models_placement(tmp_path: Path) -> None:

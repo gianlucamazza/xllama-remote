@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import socket
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -50,7 +50,9 @@ def _tcp(host: str, port: int, timeout: float) -> Check:
     return Check("tcp", True, f"{host}:{port} open in {(time.monotonic() - start) * 1000:.0f} ms")
 
 
-def sandbox_check(mode: SandboxMode, status: sandbox.Status | None = None) -> Check:
+def sandbox_check(
+    mode: SandboxMode, status: sandbox.Status | None = None, *, allow_shell: Sequence[str] = ()
+) -> Check:
     """How ``run_shell`` will be confined (local; no console needed)."""
     if mode == "off":
         return Check("sandbox", True, "off: shell commands run unconfined")
@@ -58,6 +60,8 @@ def sandbox_check(mode: SandboxMode, status: sandbox.Status | None = None) -> Ch
     if status.available:
         return Check("sandbox", True, f"bubblewrap ({status.reason}): no network, cwd only")
     hint = "Install bubblewrap, or allow unprivileged user namespaces."
+    if refusal := sandbox.allow_shell_refusal(mode, allow_shell, status):
+        return Check("sandbox", False, refusal, hint + " Tool runs refuse this config until then.")
     if mode == "bwrap":
         return Check("sandbox", False, status.reason, hint + " run_shell refuses to run.")
     return Check("sandbox", True, f"unavailable, commands run unconfined: {status.reason}", hint)
@@ -110,11 +114,12 @@ def run(
     tcp_timeout: float = 3.0,
     probe: Callable[[str, int, float], Check] = _tcp,
     sandbox_mode: SandboxMode = "auto",
+    allow_shell: Sequence[str] = (),
     web: WebSettings | None = None,
 ) -> list[Check]:
     checks = [
         Check("config", True, f"{cfg.base_url} (from {cfg.source})"),
-        sandbox_check(sandbox_mode),
+        sandbox_check(sandbox_mode, allow_shell=allow_shell),
     ]
     if web is not None:
         checks.append(web_check(web))

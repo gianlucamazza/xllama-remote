@@ -215,7 +215,8 @@ def run_shell(args: dict[str, Any], ctx: ToolContext) -> str:
 
 def get_current_time(args: dict[str, Any], ctx: ToolContext) -> str:
     """Same facts as the environment block, on demand (pattern of the MCP
-    reference ``time`` server)."""
+    reference ``time`` server). Hence ``on_demand``: offered only to a request
+    about the time, or greetings call it (suite v1, 2026-12-02)."""
     from datetime import datetime
 
     from xllama_remote.harness.environment import iana_timezone
@@ -230,7 +231,14 @@ def _s(desc: str) -> dict[str, str]:
 
 
 def _obj(required: list[str], **props: dict[str, str]) -> dict[str, Any]:
-    return {"type": "object", "properties": props, "required": required}
+    # Closed: a server that builds its grammar from the schema (llama.cpp) then cannot
+    # produce an argument the tool does not take, and Tool.validate refuses one.
+    return {
+        "type": "object",
+        "properties": props,
+        "required": required,
+        "additionalProperties": False,
+    }
 
 
 def _preview(args: dict[str, Any], key: str, limit: int = 400) -> str:
@@ -245,6 +253,7 @@ ALL: list[Tool] = [
         _obj([]),
         "read",
         get_current_time,
+        on_demand=True,
     ),
     Tool(
         "read_file",

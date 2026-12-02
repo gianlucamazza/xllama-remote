@@ -44,6 +44,9 @@ class Tool:
     server: str | None = None  # MCP server that provides it; None = built-in
     remote_name: str | None = None  # the server's own name, if it had to be changed
     doc: str = ""  # extra text tool retrieval matches against (e.g. a long MCP description)
+    # Offered only to a request that retrieval matches (tool_retrieval.select), even when
+    # the profile fits max_tools: for a tool that repeats what the prompt already says.
+    on_demand: bool = False
 
     @property
     def qualified(self) -> str:
@@ -71,13 +74,15 @@ class Tool:
             if key not in args:
                 raise ToolError(f"missing required argument {key!r}: {MISSING_HINT}")
         types = {"string": str, "integer": int, "boolean": bool}
-        # No declared properties, or additionalProperties allowed: any key is valid.
-        closed = bool(props) and self.parameters.get("additionalProperties") is not True
+        # Closed when the schema says so, or when it declares properties and does not
+        # allow others; an MCP schema with neither is taken as the server gives it (open).
+        extra = self.parameters.get("additionalProperties")
+        closed = extra is False or (bool(props) and extra is not True)
         for key, value in args.items():
             if key not in props:
                 if closed:
-                    valid = ", ".join(props)
-                    raise ToolError(f"unknown argument {key!r}; valid arguments: {valid}")
+                    valid = f"valid arguments: {', '.join(props)}" if props else "it takes none"
+                    raise ToolError(f"unknown argument {key!r}; {valid}")
                 continue
             want = types.get(props[key].get("type", ""))
             if want and (not isinstance(value, want) or (want is int and isinstance(value, bool))):
