@@ -13,8 +13,9 @@ import respx
 
 from tests.conftest import BASE_URL
 from xllama_remote.api.client import XllamaClient
-from xllama_remote.api.errors import XlrError
+from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.api.wire import ModelInfo
+from xllama_remote.harness import sandbox
 from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.permissions import ApprovalRequest, Permissions
@@ -320,3 +321,30 @@ def test_the_chat_prompt_names_the_model_from_its_profile_and_follows_a_switch(
     assert "The model is m." in systems[0]
     assert "The model is Model M." in systems[1]
     assert "The model is other." in systems[2] and "Model M" not in systems[2]
+
+
+def test_the_shell_confinement_follows_the_tools_and_the_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the daemon's ``shell`` state field and the REPL header show (#170)."""
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(False, "no bwrap"))
+    rt, _ = _runtime(tmp_path, tools="shell")
+    assert rt.shell_confinement() is None  # the caller did not say (tests, scripts)
+    rt.sandbox_mode = lambda: "auto"
+    assert rt.shell_confinement() == sandbox.Confinement(False, "no bwrap")
+    rt.state.tools = "auto"  # an alias of "all", which has run_shell
+    assert rt.shell_confinement() == sandbox.Confinement(False, "no bwrap")
+    rt.state.tools = "read"
+    assert rt.shell_confinement() is None
+    rt.state.tools = "shell"
+    rt.state.model_calls_tools = False  # the backend says the model calls none
+    assert rt.shell_confinement() is None
+    rt.state.model_calls_tools = True
+
+    def broken() -> sandbox.SandboxMode:
+        raise ConfigError("[agent] sandbox must be one of auto, bwrap, off, not 'on'.")
+
+    rt.sandbox_mode = broken  # the agent could not be built: no command runs
+    shell = rt.shell_confinement()
+    assert shell is not None and shell.refused and shell.reason is not None
+    assert "[agent] sandbox" in shell.reason

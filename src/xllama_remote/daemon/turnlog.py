@@ -23,6 +23,16 @@ class TurnLog:
 
     def __init__(self, epoch: str, turn: int) -> None:
         self.prefix = f"{epoch}.{turn}"
+        # Every event of the turn, kept for late and reconnecting readers until
+        # the next turn replaces the log. Not capped, by measurement (#179,
+        # scripts/bench_turnlog.py, CPython 3.12): about 250 bytes per event,
+        # one event per streamed token, so 24 MiB at 100 000 tokens and 239 MiB
+        # at 1 000 000. A turn's tokens are bounded by its steps (8 by default,
+        # 50 at most) times one reply each, and a reply by the model's context
+        # (xllama's chat models: 4096 at most), so about 205 000 tokens and
+        # 49 MiB at worst on a console; the default 8 x 512-token replies hold
+        # about 1 MiB. Revisit if a backend with a far larger context makes
+        # million-token turns real.
         self.events: list[Event] = []
         self.done = False
         self.readers = 0  # event streams reading this turn now (approval grace)

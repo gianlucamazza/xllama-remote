@@ -85,7 +85,7 @@ xlr model ls
 | `xlr model ls\|show\|use\|pull\|eval` | Backend models: list, inspect, set the default, pull, or run the tool-use eval suite |
 | `xlr embed` · `xlr image` | Embeddings · image generation |
 | `xlr train status\|prefs` | On-device training snapshot · preference samples |
-| `xlr config show\|set\|use\|profile add\|rm\|ls` | Console address and named profiles |
+| `xlr config show\|set\|use\|tools\|profile add\|rm\|ls` | Console address, named profiles, and the tool profile new interactive sessions start with |
 | `xlr doctor` · `xlr health` | Step-by-step reachability check · liveness |
 | `xlr discover [--save]` | Find consoles on this network |
 | `xlr trust [PATH]` | Allow tools in a folder without asking each time |
@@ -95,7 +95,7 @@ xlr model ls
 
 `xlr --help` and `xlr <command> --help` list options, environment variables, and exit codes.
 
-<img src="https://raw.githubusercontent.com/gianlucamazza/xllama-remote/main/docs/media/xlr-help.png" alt="The xlr --help page from the installed 0.11.2 binary, including the project disclaimer and the LAN-trust note." width="600">
+<img src="https://raw.githubusercontent.com/gianlucamazza/xllama-remote/main/docs/media/xlr-help.png" alt="The xlr --help page of xlr 0.13.1, including the project disclaimer, the LAN-trust note and the shell-completion hint." width="600">
 
 ### Terminal UI
 
@@ -122,7 +122,7 @@ The console's LAN API is OpenAI-compatible at `http://<console-address>:<port>/v
 
 - **Model id.** Take it from `xlr model ls`.
 - **Context size.** `xlr model show <id>` prints it (the console reports `n_ctx`). With a small context window, a large system prompt and many tool definitions may not fit. That is a limit of the model setup, not something a client setting fixes.
-- **One compute slot.** A second request at the same time gets `503 busy`. Tools that retry on 503 cope; others show an error.
+- **One compute slot.** A second request sent straight to the console at the same time gets `503 busy`. Tools that retry on 503 cope; others show an error. `xlr` itself retries for `--wait` seconds (30 by default). Through the local daemon (`xlr daemon start`), a new turn of another session waits for the console instead, for up to `[daemon] queue_wait_s` (300 s by default; `0` keeps the immediate `503 busy`); the daemon answers `503 busy` only when its queue is full (4 waiting turns).
 - **Trusted LAN only.** The same rule applies as for `xlr`: see [Security](#security).
 
 Step-by-step setups for specific tools will be added after they have been tried against a console.
