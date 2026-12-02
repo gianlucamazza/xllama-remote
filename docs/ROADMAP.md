@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.13.1 (released 2026-12-02)
+
+`xlr model show` prints where the environment block goes.
+
 ## v0.13.0 (released 2026-12-02)
 
 The environment block's placement is a property of the model, chosen by eval; lfm25-350m puts it in the system message (suite v1 on Series S: 215/320 against 181/320) (#169).
