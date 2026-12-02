@@ -55,7 +55,8 @@ class ReviewPane(UIControl):
         if key != self._last:
             self._body = Transcript()
             if self._wrap_words:
-                lines = Text(text).wrap(Console(width=width), width)
+                # Layout only: never a legacy Windows console (see transcript).
+                lines = Text(text).wrap(Console(width=width, legacy_windows=False), width)
                 text = "\n".join(line.plain for line in lines)
             self._body.write(text, role="plain")
             self._body.top = 0

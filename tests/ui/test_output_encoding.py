@@ -16,8 +16,8 @@ def test_streams_in_another_encoding_are_switched_to_utf8(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     raw_out, raw_err = io.BytesIO(), io.BytesIO()
-    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw_out, encoding="cp1252"))
-    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(raw_err, encoding="cp1252"))
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw_out, encoding="cp1252", newline="\n"))
+    monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(raw_err, encoding="cp1252", newline="\n"))
     output.utf8_streams()
     print("● read_file", file=sys.stderr, flush=True)
     output.emit_jsonl({"answer": "il numero è 42 ⎿ �"})
