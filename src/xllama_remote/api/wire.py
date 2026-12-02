@@ -24,13 +24,16 @@ class TrainedInfo:
     """Where a model trained on the console comes from (xllama #1072): the
     catalogue model it was trained from (None when the console cannot name
     one), what ``base_source`` that base was, the method, when and on how
-    many samples. Any field the server leaves out is None."""
+    many samples. ``adapter`` (xllama #1076) is True for a LoRA adapter the
+    console applies at load to ``base``. Any field the server leaves out is
+    None."""
 
     base: str | None = None
     base_source: str | None = None
     method: str | None = None
     created: str | None = None
     samples: int | None = None
+    adapter: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -213,12 +216,14 @@ def trained_of(entry: dict[str, Any]) -> TrainedInfo | None:
         return value if isinstance(value, str) and value else None
 
     samples = _as_int(raw.get("samples"))
+    adapter = raw.get("adapter")
     return TrainedInfo(
         base=text("base"),
         base_source=text("base_source"),
         method=text("method"),
         created=text("created"),
         samples=samples if samples is not None and samples >= 0 else None,
+        adapter=adapter if isinstance(adapter, bool) else None,
     )
 
 

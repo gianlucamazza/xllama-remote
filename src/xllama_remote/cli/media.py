@@ -181,7 +181,8 @@ def _result_lines(body: dict[str, Any]) -> list[str]:
 
 
 def _model_line(body: dict[str, Any]) -> str | None:
-    """The trained model the console publishes (xllama #1072 ``model``):
+    """The trained model the last in-app run published (xllama #1072
+    ``model``; each run has its own id since #1076):
     ``model: personalized · trained from lfm25-350m (catalogue) · 12 samples ·
     2026-12-01T21:00:00Z``; a base the console cannot name shows where it
     came from instead. None when there is none, or from an older console."""

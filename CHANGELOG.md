@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A LoRA adapter trained model is shown as one** (xllama #1076). The console can now hold a trained model that is a LoRA adapter applied at load to its catalogue base, and reports it as `"adapter": true` in the `trained` object of `/v1/models`. `xlr model ls` names it `LoRA on <base>` instead of `base <base>`, and `xlr model show` adds `weights: LoRA adapter applied to <base> at load`. Each in-app training run now publishes its own id; `xlr train status` already shows the one the last run published.
+
 ## [0.14.0] - 2026-12-02
 
 ### Added

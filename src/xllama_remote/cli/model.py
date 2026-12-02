@@ -54,7 +54,8 @@ def format_model_lines(models: list[ModelInfo], *, default: str | None = None) -
         name = catalog.facts(m.id, m.raw)["display"] or ""
         name = name if name != m.id else ""
         if m.trained and m.trained.base:
-            name = " · ".join(filter(None, (name, f"base {m.trained.base}")))
+            on = "LoRA on" if m.trained.adapter else "base"
+            name = " · ".join(filter(None, (name, f"{on} {m.trained.base}")))
         cells.append((m.id, model_status(m, default=default), name))
     return model_choice.columns(cells)
 
@@ -167,6 +168,9 @@ def origin_lines(origin: str | None, trained: dict[str, Any] | None) -> list[str
         lines.append(f"base: {base}" + (f" ({source})" if source else ""))
     elif source:
         lines.append(f"base: {source}")
+    if trained.get("adapter"):
+        # xllama #1076: the base's file loads, with this adapter applied.
+        lines.append(f"weights: LoRA adapter applied to {base} at load")
     known = {k: trained.get(k) for k in ("method", "created", "samples")}
     lines += [f"{k}: {v}" for k, v in known.items() if v is not None]
     return lines
