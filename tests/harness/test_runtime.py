@@ -163,6 +163,21 @@ def test_a_chat_turn_streams_and_saves_the_answer_without_reasoning(tmp_path: Pa
 
 
 @respx.mock
+@pytest.mark.parametrize("placement", ["user", "system"])
+def test_a_chat_turn_tells_no_folder_or_git_fact(tmp_path: Path, placement: str) -> None:
+    """Without tools the folder is noise: lfm25-350m answered "what files are
+    here?" with the path and read ``<git_repo>no</git_repo>`` as a file name."""
+    route = respx.post(CHAT_URL).mock(return_value=_sse("Non posso vedere file."))
+    rt, _ = _runtime(tmp_path, tools="none")
+    rt.state.environment = "user" if placement == "user" else "system"
+    rt.chat_turn("che file ci sono?")
+    sent = json.loads(route.calls[0].request.content)["messages"]
+    text = "\n".join(str(m["content"]) for m in sent)
+    assert "<environment_context>" in text and "<current_date>" in text and "<os>" in text
+    assert str(tmp_path) not in text and "<cwd>" not in text and "<git" not in text
+
+
+@respx.mock
 def test_a_failed_chat_stream_saves_nothing_and_still_ends_the_display(tmp_path: Path) -> None:
     respx.post(CHAT_URL).mock(return_value=httpx.Response(400, json={"error": {"message": "x"}}))
     rt, store = _runtime(tmp_path, tools="none")
