@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The README, package description and SECURITY match 0.13** (#177). The command table lists `xlr config tools`. "Use with other tools" says that a second request straight to the console gets `503 busy`, that `xlr` retries for `--wait` seconds, and that through the daemon a new turn waits for the console for up to `[daemon] queue_wait_s` (300 s; `0` keeps the immediate 503). The package description names the agent harness, the local daemon and the web client instead of "Thin remote CLI". SECURITY says what the daemon does with a WebSocket: closed with `1008` before it is accepted when the checks fail, and closed anyway when they pass (no route serves WebSockets; a test now covers that case). The `xlr --help` screenshot and its asciinema source are re-recorded from 0.13.1 (the epilog's shell-completion hint was missing), and the alt text names that version.
+
 ### Added
 
 - **Each release gets its GitHub Release.** After PyPI publishes a tag, the release workflow creates the GitHub Release with the version's CHANGELOG section as its notes and the wheel and sdist attached (`scripts/release_notes.py`). v0.12.0 to v0.13.1 had been published to PyPI without one.
