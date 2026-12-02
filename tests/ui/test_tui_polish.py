@@ -49,6 +49,20 @@ def test_tool_result_shows_its_first_lines_indented(capsys: pytest.CaptureFixtur
     assert lines[0] == "  ⎿ l0" and lines[1] == "     l1" and lines[-1] == "     … 3 more lines"
 
 
+def test_unconfined_sandbox_warning_is_a_yellow_note(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """xlr run and the line REPL print the same turn warning the TUI shows."""
+    notice = (
+        "shell commands run without an OS sandbox (no bwrap); "
+        'set [agent] sandbox = "off" to silence this or "bwrap" to require it.'
+    )
+    event = AgentEvent("warning", notice)
+    assert render.format_event(event, None) == ("yellow", f"! {notice}")
+    render.print_event(event)
+    assert "without an OS sandbox" in capsys.readouterr().err
+
+
 def test_status_line_before_and_after_a_turn() -> None:
     state = ReplState(model="lfm25-8b-a1b", tools="read", n_ctx=8192)
     state.history = [{"role": "user", "content": "x" * 300}]

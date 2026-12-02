@@ -67,7 +67,10 @@ jobs:
           # The sandbox and web-client tests fail instead of skipping.
           XLR_REQUIRE_SANDBOX: "1"
           XLR_REQUIRE_NODE: "1"
-        run: uv run pytest -rs -n auto --cov --cov-report=term-missing:skip-covered
+        # The floor is the total measured in CI with subprocess coverage on
+        # (#176: 93.36% on all three Pythons); raise it with a measurement,
+        # never lower it to let a drop through.
+        run: uv run pytest -rs -n auto --cov --cov-report=term-missing:skip-covered --cov-fail-under=93
 
   # Windows and macOS: no bubblewrap there (sandbox.probe() says so and the
   # sandbox tests skip on that probe), so XLR_REQUIRE_SANDBOX is not set.

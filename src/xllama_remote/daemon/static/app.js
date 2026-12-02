@@ -273,6 +273,8 @@ async function openSession(id) {
     state.info = { model: session.model, tools: session.tools || "none", cwd: session.cwd };
     resetSettings();
     banner("");
+    showShell(null);
+    if (state.info.tools !== "none") loadShell(id);
     renderHistory(session.messages || []);
     show("chat");
     if (session.turn && session.turn.running) {
@@ -357,6 +359,30 @@ $("stop").addEventListener("click", async () => {
 
 function sessionPath(session) {
   return "/v1/sessions/" + encodeURIComponent(session);
+}
+
+// Whether run_shell runs in a sandbox on the PC ("shell" in the session's
+// state; null: its tools have no run_shell). The daemon's own terminal is not
+// where a phone looks, so a command is never approved here without knowing.
+function showShell(shell) {
+  let text = "";
+  if (shell && shell.confined === false) {
+    const reason = shell.reason ? " (" + visible(shell.reason) + ")" : "";
+    text = shell.refused
+      ? "Shell commands are refused: there is no sandbox on the PC" + reason + "."
+      : "Shell commands run without an OS sandbox on the PC" + reason + ".";
+  }
+  $("shell-note").textContent = text;
+  $("shell-note").hidden = !text;
+}
+
+async function loadShell(session) {
+  try {
+    const reply = await api("GET", sessionPath(session) + "/state");
+    if (state.session === session) showShell(reply.shell);
+  } catch {
+    // Nothing to draw: a turn reports whatever keeps the session from opening.
+  }
 }
 
 function settingsError(text) {
@@ -457,6 +483,7 @@ async function loadModels(session) {
 // What a PATCH answered is the session now: model, tools and folder as applied.
 function applied(reply) {
   state.info = { model: reply.model, tools: reply.tools || "none", cwd: reply.cwd };
+  showShell(reply.shell);
   renderModels();
   renderTools();
   showWhere();

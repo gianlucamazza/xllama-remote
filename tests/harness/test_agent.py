@@ -8,10 +8,12 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 import respx
 
 from tests.conftest import BASE_URL
 from xllama_remote.api.client import XllamaClient
+from xllama_remote.harness import sandbox
 from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.agent_types import AgentEvent, StepTrace
 from xllama_remote.harness.permissions import Permissions
@@ -534,3 +536,33 @@ def test_an_answer_with_text_has_no_warning(tmp_path: Path) -> None:
     events: list[AgentEvent] = []
     _agent(tmp_path, events).run("che file ci sono?")
     assert [e for e in events if e.kind == "warning"] == []
+
+
+def _sandbox_warnings(events: list[AgentEvent]) -> list[str]:
+    return [
+        e.message for e in events if e.kind == "warning" and "without an OS sandbox" in e.message
+    ]
+
+
+@respx.mock
+def test_unconfined_auto_sandbox_is_a_warning_on_the_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Direct path: the client event stream, not process stderr, carries the notice."""
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(False, "no bwrap"))
+    respx.post(CHAT_URL).mock(return_value=_text("ok"))
+    events: list[AgentEvent] = []
+    _agent(tmp_path, events, profile="shell").run("ciao")
+    notices = _sandbox_warnings(events)
+    assert len(notices) == 1 and "no bwrap" in notices[0]
+
+
+@respx.mock
+def test_confined_auto_sandbox_is_silent_on_the_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(True, "/usr/bin/bwrap"))
+    respx.post(CHAT_URL).mock(return_value=_text("ok"))
+    events: list[AgentEvent] = []
+    _agent(tmp_path, events, profile="shell").run("ciao")
+    assert _sandbox_warnings(events) == []

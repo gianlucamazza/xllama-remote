@@ -30,7 +30,7 @@ from xllama_remote.api.client import ProgressCallback, XllamaClient
 from xllama_remote.api.errors import ApiError, ContextLengthError
 from xllama_remote.api.sampling import Sampling
 from xllama_remote.api.wire import Completion, StreamEvent, ToolCall
-from xllama_remote.harness import environment
+from xllama_remote.harness import environment, sandbox
 from xllama_remote.harness.agent_types import (
     DEFAULT_MAX_STEPS,
     AgentEvent,
@@ -458,6 +458,10 @@ class Agent:
         run = _Run(messages, tools, self._controls(tools), self.n_ctx, self.model)
         # (messages, schemas, server prompt_tokens) of the last request; per run only.
         self._previous = None
+        if any(t.name == "run_shell" for t in tools) and (
+            notice := sandbox.unconfined_notice(self.permissions.sandbox)
+        ):
+            self._emit("warning", notice)
 
         if self.web is not None:
             self.web.begin(task, base)

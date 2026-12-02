@@ -33,8 +33,20 @@ pytest.importorskip("starlette", reason="the [daemon] extra")
 
 KEEPALIVE_S = 0.5  # the console's is 5 s; short here, same behaviour
 # On Windows, USERPROFILE is the home folder, and SYSTEMROOT, TEMP and TMP are
-# what Python itself needs (sockets, temporary files).
-PASSED = ("PATH", "HOME", "PYTHONPATH", "VIRTUAL_ENV", "USERPROFILE", "SYSTEMROOT", "TEMP", "TMP")
+# what Python itself needs (sockets, temporary files). COVERAGE_PROCESS_CONFIG
+# is set by coverage's subprocess patch (pyproject) so a coverage run measures
+# these processes too; absent otherwise.
+PASSED = (
+    "PATH",
+    "HOME",
+    "PYTHONPATH",
+    "VIRTUAL_ENV",
+    "USERPROFILE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "COVERAGE_PROCESS_CONFIG",
+)
 
 
 class Env:

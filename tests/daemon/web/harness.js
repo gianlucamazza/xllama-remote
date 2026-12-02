@@ -39,7 +39,7 @@ class El {
 function makeEnv(storeInit = {}, windowName = "") {
   const ids = {};
   const get = (id) => (ids[id] ||= new El("x", id));
-  for (const id of ["login", "sessions", "chat", "back", "logout", "chat-banner"]) get(id).hidden = true;
+  for (const id of ["login", "sessions", "chat", "back", "logout", "chat-banner", "shell-note"]) get(id).hidden = true;
   const main = new El("main");
   const storage = new Map(Object.entries(storeInit));
   const sessionStorage = {

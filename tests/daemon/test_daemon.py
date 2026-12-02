@@ -332,6 +332,18 @@ def test_websockets_are_checked_too() -> None:
     assert sent == [{"type": "websocket.close", "code": 1008}]
 
 
+def test_a_websocket_that_passes_the_checks_is_closed_too() -> None:
+    """SECURITY.md: the daemon offers no WebSocket interface at all."""
+    headers = [
+        (b"host", f"127.0.0.1:{PORT}".encode()),
+        (b"authorization", f"Bearer {TOKEN}".encode()),
+    ]
+    for path in ("/", "/v1/sessions"):
+        scope = {"type": "websocket", "path": path, "headers": headers}
+        sent = _call(_asgi(), scope, {"type": "websocket.connect"})
+        assert [m["type"] for m in sent] == ["websocket.close"]  # never accepted
+
+
 def test_two_first_starts_agree_on_one_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
