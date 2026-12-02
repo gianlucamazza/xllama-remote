@@ -298,6 +298,16 @@ def test_the_web_page_is_served_and_the_daemon_stops_cleanly(env: Env, daemon: D
     assert not (env.root / "run" / "xlr" / "daemon.json").exists()
 
 
+def _settings(attrs: list[Any]) -> list[Any]:
+    """The terminal's settings without PENDIN, which is the kernel's state, not
+    a setting: macOS (BSD) sets it whenever ICANON is turned back on, so that
+    input typed meanwhile is reprocessed, and clears it on the next read."""
+    import termios
+
+    lflag = attrs[3] & ~termios.PENDIN
+    return [*attrs[:3], lflag, *attrs[4:]]
+
+
 @pytest.mark.parametrize("terminate", [False, True], ids=["exit", "sigterm"])
 def test_fullscreen_restores_the_terminal(env: Env, terminate: bool) -> None:
     import pty
@@ -335,7 +345,7 @@ def test_fullscreen_restores_the_terminal(env: Env, terminate: bool) -> None:
         while select.select([master], [], [], 0)[0]:
             output.extend(os.read(master, 65536))
         assert b"\x1b[?1049l" in output
-        assert termios.tcgetattr(slave) == original
+        assert _settings(termios.tcgetattr(slave)) == _settings(original)
     finally:
         if proc is not None and proc.poll() is None:
             proc.kill()
