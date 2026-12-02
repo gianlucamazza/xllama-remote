@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.12.0 (released 2026-12-02)
+
+Models trained on the console say so and what they were trained from (xllama #1072; #163); a new daemon turn queues for the console instead of a 503 (#159); PyPI-first README (#160); the built package is smoke-tested as installed before publishing (#161).
+
 ## v0.11.3 (released 2026-12-01)
 
 The README renders on PyPI: absolute image URLs, the project banner, and Source, Changelog and Releases links (#158).

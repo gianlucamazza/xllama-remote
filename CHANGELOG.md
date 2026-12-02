@@ -7,21 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-02
+
+Since v0.11.3, tagged `v0.12.0`: models trained on the console say so and what they were trained from (xllama #1072; #163), a new daemon turn waits for the console instead of getting 503 (#159), the README installs from PyPI (#160), and the built package is tested as installed before it is published (#161).
+
 ### Added
 
 - **Shell completion is documented** (xlr --install-completion / --show-completion), and the --help footer points to it.
 - **«Use with other tools»** in the README: pointing an OpenAI-compatible tool at the console, with its limits.
 - The README shows the terminal UI in a conversation (docs/media/xlr-tui-conversation.gif).
 - **Models trained on the console say so, and what they were trained from** (xllama #1072). xlr reads the new `origin` and `trained` fields of /v1/models when present: `xlr model ls`, the /model picker and the web client mark a trained model with its base, `xlr model show` prints its origin, base, method, date and samples (also in `--json`), its context and languages fall back to the base's catalogue entry where the console reports none, and `xlr model pull` of a trained id says it cannot be pulled. `xlr train status` names the published model. Older consoles omit the fields and nothing changes.
+- **The built package is tested as installed.** CI and the release job install the wheel in a clean virtual environment, with and without extras, and run xlr --version, --help and doctor (against the test fake, and against a closed port, where it must fail) before anything reaches PyPI.
 
 ### Changed
 
 - **PyPI first.** The README installs from PyPI (uv tool, pipx, uvx); git installs move under «From git».
 - **A new daemon turn waits for the console instead of getting 503.** While another session uses the console, a new turn queues (up to 4 waiting, at most [daemon] queue_wait_s, default 300 s), shows how many requests are ahead in the terminal UI and the web client, and can be cancelled while it waits. 503 busy now means the queue is full; queue_wait_s = 0 restores the old behaviour.
-
-### Added
-
-- **The built package is tested as installed.** CI and the release job install the wheel in a clean virtual environment, with and without extras, and run xlr --version, --help and doctor (against the test fake, and against a closed port, where it must fail) before anything reaches PyPI.
 
 ## [0.11.3] - 2026-12-01
 
