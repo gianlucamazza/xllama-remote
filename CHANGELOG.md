@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Each release gets its GitHub Release.** After PyPI publishes a tag, the release workflow creates the GitHub Release with the version's CHANGELOG section as its notes and the wheel and sdist attached (`scripts/release_notes.py`). v0.12.0 to v0.13.1 had been published to PyPI without one.
 
+### Changed
+
+- **CI measures the `xlr` processes the tests start and fails under the measured coverage** (#176). The daemon and CLI code that the e2e and daemon tests run in real subprocesses was not counted (`daemon/server.py` 64%, `cli/daemon.py` 67%, `__main__.py` 0%). Coverage's subprocess patch (`[tool.coverage.run] patch = ["subprocess"]`) now measures them (98%, 93%, 100%), and the total rose from 92% to 93.36% on Python 3.11, 3.12 and 3.13. The test job fails under 93% (`--cov-fail-under=93`).
+
 ### Fixed
 
 - **Attached clients are told when `run_shell` runs without a sandbox** (#170). With `[agent] sandbox = "auto"`, a missing or failing bubblewrap printed a one-time note only on the process stderr. When the shell ran inside the daemon, the TUI, `xlr run` and the web client never saw it. The same wording is now a turn `warning` in the event stream, so every client path shows it; the daemon process still prints it once. The daemon's session state (`GET /v1/sessions/{id}/state`) has a `shell` field (`confined`, the probe's `reason` when not, `refused` for `sandbox = "bwrap"` without one; null when the tools have no `run_shell`), and the terminal header and status line (`shell unconfined` or `shell refused`) and the web client (a note above the messages) show it before any command is approved.
