@@ -81,6 +81,11 @@ def test_parse_model_reads_origin_and_trained_when_present() -> None:
     assert info.trained == TrainedInfo(
         "lfm25-350m", "catalogue", "partial_ft", "2026-12-01T21:00:00Z", 12
     )
+    # xllama #1076: a LoRA adapter on its base; a non-boolean is "not said".
+    entry["trained"]["adapter"] = True
+    assert parse_model(entry).trained.adapter is True
+    entry["trained"]["adapter"] = "yes"
+    assert parse_model(entry).trained.adapter is None
     assert parse_model({"id": "a", "origin": "catalogue"}).trained is None
     # Older consoles omit both; an unknown origin is "not said".
     old = parse_model({"id": "a"})
@@ -117,3 +122,31 @@ def test_model_lines_mark_a_trained_model_and_its_base() -> None:
     ]
     nobase = parse_model({"id": "own", "origin": "trained", "trained": {"base": None}})
     assert format_model_lines([nobase])[0].split() == ["own", "trained"]
+    lora = parse_model(
+        {
+            "id": "coach",
+            "origin": "trained",
+            "trained": {"base": "qwen25-coder-0.5b", "adapter": True},
+        }
+    )
+    assert format_model_lines([lora])[0].split() == [
+        "coach",
+        "trained",
+        "LoRA",
+        "on",
+        "qwen25-coder-0.5b",
+    ]
+
+
+def test_origin_lines_say_an_adapter_loads_on_its_base() -> None:
+    from xllama_remote.cli.model import origin_lines
+
+    lines = origin_lines(
+        "trained", {"base": "qwen25-coder-0.5b", "base_source": "host", "adapter": True}
+    )
+    assert lines == [
+        "origin: trained on the console",
+        "base: qwen25-coder-0.5b (host)",
+        "weights: LoRA adapter applied to qwen25-coder-0.5b at load",
+    ]
+    assert not any("LoRA" in x for x in origin_lines("trained", {"base": "b", "adapter": False}))

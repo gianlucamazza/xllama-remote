@@ -1224,7 +1224,8 @@ def test_model_ls_and_show_say_a_model_was_trained_on_the_console(
     by_id = {d["id"]: d for d in data}
     assert by_id["lfm25-350m"]["origin"] == "catalogue" and by_id["lfm25-350m"]["trained"] is None
     assert by_id["personalized"]["origin"] == "trained"
-    assert by_id["personalized"]["trained"] == TRAINED_ENTRY["trained"]
+    # A console that does not say whether it is an adapter (before xllama #1076).
+    assert by_id["personalized"]["trained"] == {**TRAINED_ENTRY["trained"], "adapter": None}
 
     shown = runner.invoke(app, ["model", "show", "personalized"]).stdout
     for line in (
