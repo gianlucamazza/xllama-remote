@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **CI measures the `xlr` processes the tests start and fails under the measured coverage** (#176). The daemon and CLI code that the e2e and daemon tests run in real subprocesses was not counted (`daemon/server.py` 64%, `cli/daemon.py` 67%, `__main__.py` 0%). Coverage's subprocess patch (`[tool.coverage.run] patch = ["subprocess"]`) now measures them (98%, 93%, 100%), and the total rose from 92% to 93.36% on Python 3.11, 3.12 and 3.13. The test job fails under 93% (`--cov-fail-under=93`).
+
 ## [0.13.1] - 2026-12-02
 
 Since v0.13.0, tagged `v0.13.1`: `xlr model show` prints the environment placement.
