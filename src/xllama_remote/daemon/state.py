@@ -22,7 +22,18 @@ from xllama_remote.api.errors import XlrError
 
 
 def default_dir() -> Path:
-    return Path(user_runtime_dir("xlr", "gianlucamazza"))
+    """The user's runtime directory for xlr (``$XDG_RUNTIME_DIR/xlr``).
+
+    platformdirs raises :class:`PermissionError` when there is none it can
+    use (no ``/run/user/<uid>`` and an unsafe temporary fallback, as in some
+    containers and ``su`` shells); that is an :class:`XlrError` here."""
+    try:
+        return Path(user_runtime_dir("xlr", "gianlucamazza"))
+    except PermissionError as exc:
+        raise XlrError(
+            f"No usable runtime directory for the daemon ({exc}). Set XDG_RUNTIME_DIR "
+            "to a directory you own that only you can use (mode 0700)."
+        ) from exc
 
 
 @dataclass(frozen=True)
@@ -101,8 +112,16 @@ def _parse(raw: object) -> DaemonState | None:
 
 
 def read(directory: Path | None = None) -> DaemonState | None:
-    """The running daemon's state, or None when no daemon holds the lock."""
-    directory = directory or default_dir()
+    """The running daemon's state, or None when no daemon holds the lock.
+
+    Without a usable runtime directory no daemon can run from this
+    environment (``xlr daemon start`` says why), so that is None too: a
+    command that only looks for one still runs in-process."""
+    if directory is None:
+        try:
+            directory = default_dir()
+        except XlrError:
+            return None
     path = directory / "daemon.json"
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))

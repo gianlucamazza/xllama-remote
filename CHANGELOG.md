@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **An unusable runtime directory is explained.** Where platformdirs finds no runtime directory it can use (no `/run/user/<uid>` and an unsafe temporary fallback, as in some containers and `su` shells), `xlr daemon start` printed a `PermissionError` traceback. It now fails with one line that says to set `XDG_RUNTIME_DIR` to a directory only you can use, and the commands that only look for a running daemon (`xlr`, `xlr run`, `xlr daemon status`) treat it as no daemon instead of crashing (#173).
+
 ## [0.13.1] - 2026-12-02
 
 Since v0.13.0, tagged `v0.13.1`: `xlr model show` prints the environment placement.
