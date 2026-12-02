@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **`allow_shell` needs the sandbox.** With `sandbox = "auto"` (the default) and no OS sandbox (bubblewrap missing or unable to create one), a command matching `allow_shell` ran without asking and unconfined, with only a one-time notice. Such a config is now refused when it loads, with a message naming `allow_shell` and the sandbox, and `xlr doctor` fails its sandbox check; make bubblewrap work, remove `allow_shell`, or set `sandbox = "off"` to run those commands unconfined on purpose. `sandbox = "bwrap"` still refuses to run commands without a sandbox (#171).
+
 ## [0.13.1] - 2026-12-02
 
 Since v0.13.0, tagged `v0.13.1`: `xlr model show` prints the environment placement.
