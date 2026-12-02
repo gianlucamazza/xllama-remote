@@ -370,6 +370,26 @@ def test_env_history_variant_stores_a_block_before_every_past_turn() -> None:
 
 
 @respx.mock
+def test_env_history_blocks_follow_the_path() -> None:
+    """Chat cases store blocks without the folder, agent cases with it."""
+    history = ({"role": "user", "content": "ciao"}, {"role": "assistant", "content": "Ciao!"})
+    chat = evals.Case(
+        "c", "abstention", "it", "che file ci sono?", (None,), mode="chat", history=history
+    )
+    agent = evals.Case("a", "multiturn", "it", "leggi notes.txt", ("read_file",), history=history)
+    route = respx.post(f"{BASE_URL}/chat/completions").mock(
+        side_effect=[_text("Non vedo file."), _call("read_file", {"path": "notes.txt"})]
+    )
+    with XllamaClient(BASE_URL) as client:
+        evals.run(client, "m", cases=[chat, agent], variant="env-history")
+    sent = [json.loads(c.request.content)["messages"] for c in route.calls]
+    chat_blocks = [str(m["content"]) for m in sent[0] if str(m["content"]).startswith("<env")]
+    agent_blocks = [str(m["content"]) for m in sent[1] if str(m["content"]).startswith("<env")]
+    assert len(chat_blocks) == 2 and all("<cwd>" not in b for b in chat_blocks)
+    assert len(agent_blocks) == 2 and all("<cwd>" in b and "<git>" in b for b in agent_blocks)
+
+
+@respx.mock
 def test_reports_prompt_tokens_the_backend_reused() -> None:
     cases = [
         evals.Case("a", "irrelevance", "en", "hi", (None,)),

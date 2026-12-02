@@ -503,7 +503,6 @@ def _run_chat(s: _Setup) -> _Run:
         history,
         s.case.prompt,
         language=s.language,
-        cwd=s.root,
         placement=s.environment,
         style=s.variant.get("style"),
         mirror=s.variant.get("mirror"),
@@ -549,7 +548,8 @@ def _one(
         pool += EXTRA
     if case.mode == "task":
         return _one_task(client, model, case, judge, options, variant, prof, pool, start)
-    history = _history(case, root, stored_env=bool(variant.get("history_env")))
+    # Retrieval reads past user requests and skips environment blocks, so the
+    # tools come from the plain history; the stored blocks follow the path.
     tools = (
         []
         if case.mode == "chat"
@@ -557,9 +557,10 @@ def _one(
             pool,
             case.prompt,
             max_tools=prof.max_tools if prof is not None else 6,
-            history=history,
+            history=list(case.history),
         )
     )
+    history = _history(case, root if tools else None, stored_env=bool(variant.get("history_env")))
     setup = _Setup(client, model, case, root, history, tools, variant, prof, options)
     error = None
     try:
@@ -680,14 +681,15 @@ def _case_result(
     )
 
 
-def _history(case: Case, root: Path, *, stored_env: bool) -> list[dict[str, Any]]:
-    """The case's prior turns; with ``stored_env``, as a session stores them."""
+def _history(case: Case, cwd: Path | None, *, stored_env: bool) -> list[dict[str, Any]]:
+    """The case's prior turns; with ``stored_env``, as a session stores them
+    (``cwd`` on the agent path, ``None`` in plain chat)."""
     if not stored_env:
         return list(case.history)
     out: list[dict[str, Any]] = []
     for m in case.history:
         if m.get("role") == "user":
-            out.append(environment.message(root))
+            out.append(environment.message(cwd))
         out.append(dict(m))
     return out
 

@@ -117,17 +117,17 @@ def model_name(profile: ModelProfile | None, model: str | None) -> str | None:
 
 def chat_system(
     language: str | None,
-    cwd: Path | None = None,
     placement: Placement = "user",
     *,
     style: Style | None = None,
     mirror: bool | None = None,
     model: str | None = None,
 ) -> Message:
-    """System message for the plain chat path (no tools offered)."""
+    """System message for the plain chat path (no tools offered): its
+    environment block has no folder (see harness/environment.py)."""
     text = base_prompt(model, CHAT_RULES)
     if placement == "system":
-        text += "\n\n" + environment.block(cwd)
+        text += "\n\n" + environment.block(None)
     return {"role": "system", "content": text + instruction(language, style, mirror=mirror)}
 
 
