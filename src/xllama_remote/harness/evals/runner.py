@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from importlib.resources.abc import Traversable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from xllama_remote import __version__
 from xllama_remote.api.client import XllamaClient
@@ -31,7 +31,7 @@ from xllama_remote.harness import compaction, environment, sandbox
 from xllama_remote.harness.agent import DEFAULT_N_CTX, Agent, model_name
 from xllama_remote.harness.agent_types import SUCCEEDED
 from xllama_remote.harness.context import estimate_tokens, reply_reserve
-from xllama_remote.harness.environment import DEFAULT_PLACEMENT
+from xllama_remote.harness.environment import DEFAULT_PLACEMENT, Placement
 from xllama_remote.harness.evals.cases import PYTHON, SUITE, Case, fixture_folder, load_cases
 from xllama_remote.harness.evals.checks import Outcome, score
 from xllama_remote.harness.evals.extra_tools import EXTRA
@@ -44,45 +44,45 @@ from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
 
 # Named options measured against each other; never model-specific patches.
 VARIANTS: dict[str, dict[str, Any]] = {
-    "base": {"environment": DEFAULT_PLACEMENT, "explicit_language": False},
+    "base": {"environment": None, "explicit_language": False},
     "env-user": {"environment": "user", "explicit_language": False},
     # History as sessions store it: an environment block before every past turn.
     "env-history": {
-        "environment": DEFAULT_PLACEMENT,
+        "environment": None,
         "explicit_language": False,
         "history_env": True,
     },
     "env-system": {"environment": "system", "explicit_language": False},
     "env-off": {"environment": "off", "explicit_language": False},
-    "lang": {"environment": DEFAULT_PLACEMENT, "explicit_language": True, "style": "short"},
-    "lang-full": {"environment": DEFAULT_PLACEMENT, "explicit_language": True, "style": "full"},
-    "mirror": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "mirror": True},
+    "lang": {"environment": None, "explicit_language": True, "style": "short"},
+    "lang-full": {"environment": None, "explicit_language": True, "style": "full"},
+    "mirror": {"environment": None, "explicit_language": False, "mirror": True},
     # Every agent case gets the extra tools too: do they distract the model?
-    "extra-tools": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "extra": True},
-    "web": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "web": True},
+    "extra-tools": {"environment": None, "explicit_language": False, "extra": True},
+    "web": {"environment": None, "explicit_language": False, "web": True},
     # The turn protocol (ADR 0003, point 7); "base" runs DEFAULT_PROTOCOL.
     "protocol-auto": {
-        "environment": DEFAULT_PLACEMENT,
+        "environment": None,
         "explicit_language": False,
         "protocol": "auto",
     },
     "protocol-required": {
-        "environment": DEFAULT_PLACEMENT,
+        "environment": None,
         "explicit_language": False,
         "protocol": "required",
     },
     "protocol-after-call": {
-        "environment": DEFAULT_PLACEMENT,
+        "environment": None,
         "explicit_language": False,
         "protocol": "after-call",
     },
     # Both axes at once: does the environment block still cost anything under the protocol?
     # Context fitting (harness/context.py): "base" keeps a stable cut for the
     # run; ctx-minimal fits each request on its own (the earlier ladder).
-    "ctx-minimal": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "minimal": True},
+    "ctx-minimal": {"environment": None, "explicit_language": False, "minimal": True},
     # Recall suite: summarize the history each time it passes AUTO_COMPACT of
     # its budget (an auto-compaction), instead of letting the ladder drop turns.
-    "compact": {"environment": DEFAULT_PLACEMENT, "explicit_language": False, "compact": True},
+    "compact": {"environment": None, "explicit_language": False, "compact": True},
     "protocol-after-call-env-off": {
         "environment": "off",
         "explicit_language": False,
@@ -215,6 +215,15 @@ class _Setup:
     options: dict[str, Any]
 
     @property
+    def environment(self) -> Placement:
+        """The variant's placement, or (None) the one the model's profile
+        chose, which is what users run."""
+        chosen = self.variant["environment"]
+        if chosen is not None:
+            return cast("Placement", chosen)
+        return self.profile.environment if self.profile is not None else DEFAULT_PLACEMENT
+
+    @property
     def language(self) -> str | None:
         return self.case.lang if self.variant["explicit_language"] else None
 
@@ -244,7 +253,7 @@ def _run_agent(s: _Setup) -> _Run:
         # see what the model does with the argument error.
         max_steps=2 if s.case.category == "missing_param" else 1,
         max_tokens=256,
-        environment=s.variant["environment"],
+        environment=s.environment,
         language_style=s.variant.get("style"),
         language_mirror=s.variant.get("mirror"),
         protocol=s.variant.get("protocol"),
@@ -385,7 +394,7 @@ def _run_task(s: _Setup) -> _Run:
         model=s.model,
         max_steps=s.case.max_steps,
         max_tokens=TASK_MAX_TOKENS,
-        environment=s.variant["environment"],
+        environment=s.environment,
         language_style=s.variant.get("style"),
         language_mirror=s.variant.get("mirror"),
         protocol=s.variant.get("protocol"),
@@ -495,7 +504,7 @@ def _run_chat(s: _Setup) -> _Run:
         s.case.prompt,
         language=s.language,
         cwd=s.root,
-        placement=s.variant["environment"],
+        placement=s.environment,
         style=s.variant.get("style"),
         mirror=s.variant.get("mirror"),
         model=_model_name(s),

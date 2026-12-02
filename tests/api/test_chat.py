@@ -77,9 +77,11 @@ def sse_body(*contents: str, done: bool = True) -> str:
 def test_chat_non_stream(runner: CliRunner, configured_env: str) -> None:
     def _check(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
+        # lfm25-350m's catalogue entry puts the environment block in the
+        # system message (an eval chose it), not in a user message before.
         assert body["messages"][0]["role"] == "system"
-        assert body["messages"][1]["content"].startswith("<environment_context>")
-        assert body["messages"][2:] == [{"role": "user", "content": "Say hi"}]
+        assert "<environment_context>" in body["messages"][0]["content"]
+        assert body["messages"][1:] == [{"role": "user", "content": "Say hi"}]
         assert body["max_tokens"] == 512
         # The REPL's path: the request streams; without a terminal the answer
         # is printed once, when it is complete.

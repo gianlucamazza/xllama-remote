@@ -37,6 +37,9 @@ class CatalogEntry:
     top_p: float | None = None
     top_k: int | None = None
     repetition_penalty: float | None = None
+    # Where the turn's environment block goes when an eval chose for this
+    # model (harness/environment Placement); None = the harness default.
+    environment: str | None = None
 
 
 CATALOG: dict[str, CatalogEntry] = {
@@ -47,7 +50,11 @@ CATALOG: dict[str, CatalogEntry] = {
     "gemma3-270m": CatalogEntry("Gemma 3 270M", "gguf"),
     "gemma4-e2b": CatalogEntry("Gemma 4 E2B", "gguf"),
     "lfm25-230m": CatalogEntry("LFM2.5 230M", "gguf", tools=True),
-    "lfm25-350m": CatalogEntry("LFM2.5 350M", "gguf", tools=True),
+    # Environment block in the system message: suite v1 on Series S
+    # (1.12.0.3509, 2026-12-02, 2 trials) env-system 215/320 against env-user
+    # 181/320, abstention 24/42 against 6/42, empty replies 2 against 30. As a
+    # user message the block read as a request ("environment_context.txt").
+    "lfm25-350m": CatalogEntry("LFM2.5 350M", "gguf", tools=True, environment="system"),
     "lfm25-1.2b-instruct": CatalogEntry("LFM2.5 1.2B Instruct", "gguf", tools=True),
     "lfm2-2.6b": CatalogEntry("LFM2 2.6B", "gguf", tools=True),
     "llama32-3b": CatalogEntry("Llama 3.2 3B", "gguf", tools=True),
