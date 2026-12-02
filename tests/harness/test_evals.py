@@ -217,7 +217,9 @@ def test_extra_tools_variant_offers_them_on_every_agent_case() -> None:
     with XllamaClient(BASE_URL) as client:
         base = evals.run(client, "m", cases=[case])
         extra = evals.run(client, "m", cases=[case], variant="extra-tools")
-    assert len(base.results[0].offered) == 4 and len(extra.results[0].offered) == 6
+    # "hello" is not about the time: the on-demand get_current_time is left out.
+    assert base.results[0].offered == ["list_dir", "read_file", "grep"]
+    assert len(extra.results[0].offered) == 6
     sent = json.loads(route.calls[-1].request.content)
     assert len(sent["tools"]) == 6
 
@@ -233,7 +235,8 @@ def test_web_cases_and_variant_offer_the_web_tools() -> None:
         web = evals.run(client, "m", cases=[case], variant="web")
     assert {"web_search", "web_fetch"} <= set(web.results[0].offered)
     sent = json.loads(route.calls[-1].request.content)
-    assert len(sent["tools"]) == 6  # read (4) + web (2): exactly max_tools
+    # read (3, without the on-demand get_current_time) + web (2)
+    assert len(sent["tools"]) == 5
 
 
 def test_variant_help_names_every_variant() -> None:

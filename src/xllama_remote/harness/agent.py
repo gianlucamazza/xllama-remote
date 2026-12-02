@@ -87,9 +87,11 @@ IDENTITY = (
 # Measured on the console (lfm25-1.2b-instruct, Italian prompts, 2026-11-25):
 # this wording called list_dir in 6/8 cases; adding the absolute cwd or "you
 # can use the tools to look at files" dropped that to 0–4/8. The cwd is given
-# to the model through tool results (list_dir prints it) instead.
+# to the model through tool results (list_dir prints it) instead. "Files or
+# commands" became "a tool's result" (2026-12-02): the old words steered away
+# from the web and MCP tools, which are neither.
 TOOL_RULES = (
-    "Use tools only when the request needs files or commands; otherwise just answer. "
+    "Use tools only when the request needs a tool's result; otherwise just answer. "
     "Never claim you looked at files unless a tool returned them."
 )
 CHAT_RULES = (

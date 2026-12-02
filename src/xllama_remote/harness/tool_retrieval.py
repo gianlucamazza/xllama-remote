@@ -3,8 +3,12 @@
 
 The standard pattern (Anthropic tool search, "Less-is-More", DATE 2025):
 keep a few core tools always loaded and retrieve the rest per request. It
-only runs when the offered set exceeds ``ModelProfile.max_tools``: with MCP
+trims only when the offered set exceeds ``ModelProfile.max_tools``: with MCP
 servers, or a large profile such as ``all`` on a model with few tool slots.
+An on-demand tool (``get_current_time``, whose facts the environment block
+already gives) is left out of any request it does not match: offered to
+every turn, lfm25-350m and lfm25-1.2b-instruct called it for "ciao", "ok"
+and "buongiorno" (suite v1, 2026-12-02).
 The query is the previous user request plus the current one
 (:func:`xllama_remote.harness.turn.retrieval_query`).
 
@@ -42,14 +46,22 @@ def rank(tools: list[Tool], query: str) -> list[Tool]:
 
 
 def select(tools: list[Tool], query: str, limit: int) -> list[Tool]:
-    """Core tools plus the best-ranked others, ``limit`` total, in profile order.
+    """The tools to offer for ``query``: ``limit`` at most, in profile order.
+
+    An on-demand tool (``Tool.on_demand``) is offered only when ``query``
+    matches it (a BM25 score above 0), even if the set fits ``limit``. A set
+    that still exceeds ``limit`` keeps the core tools plus the best-ranked
+    others.
 
     Profile order, not rank order: the same set then gives the same request
     bytes, so a server that reuses the cached prompt prefix (llama.cpp,
     xllama) does not re-evaluate it because two tools swapped places."""
-    if len(tools) <= limit:
-        return list(tools)
-    core = [t for t in tools if t.name in CORE][:limit]
-    rest = [t for t in rank(tools, query) if t not in core]
+    scored = list(zip(tools, bm25.scores([document(t) for t in tools], query), strict=True))
+    scored = [(t, s) for t, s in scored if not t.on_demand or s > 0]
+    if len(scored) <= limit:
+        return [t for t, _ in scored]
+    core = [t for t, _ in scored if t.name in CORE][:limit]
+    ranked = sorted(scored, key=lambda pair: -pair[1])  # stable: ties keep profile order
+    rest = [t for t, _ in ranked if t not in core]
     chosen = {t.name for t in core + rest[: limit - len(core)]}  # names are unique per request
-    return [t for t in tools if t.name in chosen]
+    return [t for t, _ in scored if t.name in chosen]
