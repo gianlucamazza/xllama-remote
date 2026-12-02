@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.12.2 (released 2026-12-02)
+
+/model shows what the console measured (tok/s, peak MiB), the format, the size and the recommended model (xllama #1064; #167).
+
 ## v0.12.1 (released 2026-12-02)
 
 A model the console reports cannot call tools runs without them, and the picker and header say so (#165).
