@@ -137,7 +137,8 @@ def show(
     for line in origin_lines(info["origin"], info["trained"]):
         con.print(f"  {line}", markup=False)
     src = info["sources"]
-    for name in ("n_ctx", "tools", "reasoning", "languages", *SAMPLING_FIELDS, "max_tools"):
+    shown_fields = ("n_ctx", "tools", "reasoning", "languages", *SAMPLING_FIELDS, "max_tools")
+    for name in (*shown_fields, "environment"):
         value = info[name]
         shown = ", ".join(value) if isinstance(value, list) else value
         ignored = "  (ignored by this backend)" if name in info["sampling_ignored"] else ""

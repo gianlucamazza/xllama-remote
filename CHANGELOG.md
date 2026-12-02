@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-02
+
+Since v0.13.0, tagged `v0.13.1`: `xlr model show` prints the environment placement.
+
+### Fixed
+
+- **`xlr model show` prints where the environment block goes** (`environment: system  [xllama]`), as `--json` already did (#169).
+
 ## [0.13.0] - 2026-12-02
 
 Since v0.12.2, tagged `v0.13.0`: where each turn's environment block goes is chosen per model (`[models."<id>"] environment`), and lfm25-350m gets it in the system message, measured on Series S (#169).
