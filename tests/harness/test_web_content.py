@@ -22,7 +22,7 @@ from xllama_remote.harness.web.provenance import UrlLedger, find, normalize
 
 def test_bm25_rank_is_stable_and_unicode() -> None:
     docs = ["read a file", "città e perché", "write a file", "nothing"]
-    assert bm25.rank(docs, "perché")[0] == 1
+    assert bm25.rank(docs, "città")[0] == 1
     assert bm25.rank(docs, "zzz") == [0, 1, 2, 3]  # ties keep the given order
     assert bm25.rank(docs, "write file")[0] == 2
 
@@ -212,3 +212,34 @@ def test_settings() -> None:
     ):
         with pytest.raises(ConfigError):
             settings.parse(bad)
+
+
+def test_bm25_drops_function_words_in_every_covered_language() -> None:
+    assert bm25.tokens("What's the time in Rome?") == ["time", "rome"]
+    assert bm25.tokens("che ore sono a Roma?") == ["ore", "roma"]
+    assert bm25.tokens("¿qué hora es en Madrid?") == ["hora", "madrid"]
+    assert bm25.tokens("quelle heure est-il à Paris ?") == ["heure", "paris"]
+    assert bm25.tokens("wie spät ist es in Berlin?") == ["spät", "berlin"]
+    assert bm25.tokens("que horas são em Lisboa?") == ["horas", "lisboa"]
+
+
+def test_bm25_reads_a_url_as_one_term() -> None:
+    assert bm25.tokens("open https://example.com/a?b=c and www.example.org/x") == [
+        "open",
+        "url",
+        "url",
+    ]
+    # A document that is only function words or a URL's pieces matches nothing.
+    assert bm25.scores(["post to the channel", "the calendar"], "the https://example.com") == [
+        0.0,
+        0.0,
+    ]
+
+
+def test_no_retrieval_word_is_a_stop_word() -> None:
+    """A tool's retrieval words (tools/keywords.py) must survive tokenizing."""
+    from xllama_remote.harness.tools.keywords import SEARCH_TERMS
+
+    for name, words in SEARCH_TERMS.items():
+        dropped = set(bm25.TOKEN.findall(words.lower())) & bm25.STOP_WORDS
+        assert not dropped, (name, dropped)

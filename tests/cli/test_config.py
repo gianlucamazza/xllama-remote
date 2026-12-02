@@ -178,7 +178,7 @@ def test_failed_config_replace_keeps_previous_preferences(
     old = b'[agent]\ninteractive_tools = "read"\n'
     isolated_config.write_bytes(old)
 
-    def disk_full(*args: object) -> None:
+    def disk_full(*args: object, **kwargs: object) -> None:
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", disk_full)

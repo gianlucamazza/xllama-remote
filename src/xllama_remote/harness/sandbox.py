@@ -36,7 +36,10 @@ that is ``/``, your home or contains it is refused: it would expose home.
 
 ``sandbox = "auto"`` (default) uses it when bubblewrap works here and runs
 commands unconfined otherwise, with a notice; ``"bwrap"`` refuses to run
-without it; ``"off"`` never uses it.
+without it; ``"off"`` never uses it. ``allow_shell`` (commands that run
+without asking) needs the sandbox under ``auto``: without one the config is
+refused (:func:`allow_shell_refusal`), so no command runs both unattended and
+unconfined unless ``"off"`` says so.
 """
 
 from __future__ import annotations
@@ -46,7 +49,7 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -118,6 +121,28 @@ def active(mode: SandboxMode) -> bool:
     if mode == "bwrap" and not status.available:
         raise SandboxUnavailable(f'sandbox = "bwrap" but {status.reason}')
     return status.available
+
+
+def allow_shell_refusal(
+    mode: SandboxMode, allow_shell: Sequence[str], status: Status | None = None
+) -> str | None:
+    """Why ``allow_shell`` cannot be used with ``mode`` here, or None.
+
+    A matching command runs without asking. Under ``auto`` with no sandbox it
+    would also run unconfined, so the config is refused before any command.
+    ``off`` runs every command unconfined on purpose, and ``bwrap`` refuses to
+    run any, so both keep ``allow_shell``."""
+    if mode != "auto" or not allow_shell:
+        return None
+    status = status or probe()
+    if status.available:
+        return None
+    return (
+        "allow_shell runs matching commands without asking, but there is no OS sandbox "
+        f'for sandbox = "auto" ({status.reason}), so they would also run unconfined. '
+        'Make bubblewrap work, remove allow_shell, or set sandbox = "off" to run '
+        "them unconfined on purpose."
+    )
 
 
 def _protected_entries(

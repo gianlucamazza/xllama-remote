@@ -19,6 +19,7 @@ from starlette.testclient import TestClient
 
 from tests.conftest import cli_output
 from tests.support import processes
+from tests.support.token import token_file
 from xllama_remote.api.errors import ConfigError
 from xllama_remote.cli import app
 from xllama_remote.daemon import app as app_mod
@@ -100,7 +101,10 @@ def test_a_lan_bind_needs_an_existing_token(tmp_path: Path) -> None:
 def test_on_the_lan_the_token_is_still_required() -> None:
     bind = bind_address("192.168.1.10", allow_lan=True)
     asgi = app_mod.build(
-        token=TOKEN, bind=bind.address, port=PORT, allowed_hosts=allowed_hosts(bind, PORT, ())
+        token=token_file(TOKEN),
+        bind=bind.address,
+        port=PORT,
+        allowed_hosts=allowed_hosts(bind, PORT, ()),
     )
     client = TestClient(asgi, base_url=f"http://192.168.1.10:{PORT}")
     missing = client.get("/health")
