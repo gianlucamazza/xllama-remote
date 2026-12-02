@@ -345,6 +345,14 @@ def _xllama_required(entry: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
+def backend_refuses_tools(prof: ModelProfile) -> bool:
+    """The backend itself reports that the model cannot call tools (xllama's
+    per-model ``capabilities.tools``): a request with tools can only fail, so
+    a turn offers none. A default or database "no" is a guess and does not
+    count; a ``[models."<id>"] tools = true`` override wins."""
+    return not prof.tools and prof.sources.get("tools") == "backend"
+
+
 def from_xllama_catalogue(model_id: str) -> dict[str, Any]:
     entry = catalog.entry(model_id)
     # A server without per-model capabilities: its age says nothing about

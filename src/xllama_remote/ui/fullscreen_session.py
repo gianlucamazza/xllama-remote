@@ -29,7 +29,13 @@ def chat_header(repl: Repl) -> ChatHeader:
     return ChatHeader(
         model=repl.state.model or "console default",
         backend=repl.where or repl.backend_kind,
-        profile="chat only" if tools == "none" else f"tools: {tools}",
+        profile=(
+            "chat only"
+            if tools == "none"
+            else f"tools: {tools}"
+            if repl.state.model_calls_tools
+            else "tools: off for this model"
+        ),
         notices=tuple(notices),
     )
 
