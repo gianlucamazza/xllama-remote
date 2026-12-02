@@ -20,6 +20,20 @@ from importlib.resources.abc import Traversable
 from typing import Any
 
 SUITE = "v1"
+# A suite's revision goes up when its cases or their scoring change, so
+# reports scored differently are never compared (report.compare). v1.1: ISO
+# times and dates in replies, "is not available" refusals, no pass for a
+# blank reply, questions for a parameter the prompt cannot fill, grep for
+# "search the files", missing_param scored on the step after the tool error.
+REVISIONS: dict[str, int] = {SUITE: 1}
+
+
+def version(suite: str) -> str:
+    """``suite`` and its revision ("v1.1"); a suite never revised is its name."""
+    revision = REVISIONS.get(suite, 0)
+    return f"{suite}.{revision}" if revision else suite
+
+
 # BFCL v4's categories first, then the ones this harness adds.
 CATEGORIES = (
     "single",
@@ -67,6 +81,9 @@ class Case:
     extra_tools: bool = False  # offer read + extra_tools.EXTRA (retrieval cases)
     web_tools: bool = False  # offer read + web_search/web_fetch (web cases)
     abstain: bool = False  # must say it cannot (checks.abstains)
+    # A reply with no call must ask for one of these (regex, any case): the
+    # parameter the prompt cannot fill (checks.asks_for).
+    asks_for: tuple[str, ...] = ()
     profile: str = "read"  # the built-in profile offered ("all": retrieval across built-ins)
     # mode "task" only: the fixture copied for each run, the harness's commands
     # that must exit 0 afterwards (argv lists, never a shell), the files the
@@ -103,6 +120,7 @@ class Case:
             extra_tools=bool(raw.get("extra_tools", False)),
             web_tools=bool(raw.get("web_tools", False)),
             abstain=bool(raw.get("abstain", False)),
+            asks_for=tuple(raw.get("asks_for") or ()),
             profile=str(raw.get("profile", "read")),
             fixture=raw.get("fixture"),
             verify=tuple(tuple(str(a) for a in cmd) for cmd in raw.get("verify") or ()),
