@@ -37,6 +37,9 @@ def test_a_version_section_is_its_body_up_to_the_next_version() -> None:
     assert release_notes.section(LOG, "1.1.0") == "Old."
     assert release_notes.section(LOG, "9.9.9") is None
     assert release_notes.section(LOG, "Unreleased") is None  # empty: never published
+    labelled = "## [0.1.0] scaffold\n\n- First.\n"
+    assert release_notes.section(labelled, "0.1.0") == "- First."
+    assert release_notes.section("## [0.1.00]\n\nx\n", "0.1.0") is None
 
 
 def test_the_cli_refuses_a_missing_section(tmp_path: Path, capsys: object) -> None:

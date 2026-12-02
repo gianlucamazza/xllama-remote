@@ -14,8 +14,8 @@ from pathlib import Path
 
 
 def section(changelog: str, version: str) -> str | None:
-    """The body under ``## [VERSION] - date`` up to the next ``## [``."""
-    head = re.compile(rf"^## \[{re.escape(version)}\](?: - .*)?$", re.M)
+    """The body under ``## [VERSION]`` (and its date or label) up to the next ``## [``."""
+    head = re.compile(rf"^## \[{re.escape(version)}\](?:\s.*)?$", re.M)
     found = head.search(changelog)
     if found is None:
         return None
