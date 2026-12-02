@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The tests no longer depend on your terminal settings.** With `FORCE_COLOR=0` (rich forces colour for any non-empty value) six rendering tests failed, and with `NO_COLOR=1 TERM=dumb` two did. An autouse fixture in `tests/conftest.py` now clears the colour and terminal variables rich, prompt_toolkit and xlr read and pins `COLUMNS`/`LINES`, so every test starts from the same settings; a test that needs one sets it itself (#172).
+
 ## [0.13.1] - 2026-12-02
 
 Since v0.13.0, tagged `v0.13.1`: `xlr model show` prints the environment placement.
