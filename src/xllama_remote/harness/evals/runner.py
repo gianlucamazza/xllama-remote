@@ -33,7 +33,7 @@ from xllama_remote.harness.agent_types import SUCCEEDED
 from xllama_remote.harness.context import estimate_tokens, reply_reserve
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT, Placement
 from xllama_remote.harness.evals.cases import PYTHON, SUITE, Case, fixture_folder, load_cases
-from xllama_remote.harness.evals.checks import Outcome, score
+from xllama_remote.harness.evals.checks import Outcome, expected_step, score
 from xllama_remote.harness.evals.extra_tools import EXTRA
 from xllama_remote.harness.evals.report import CaseResult, EvalReport
 from xllama_remote.harness.models import ModelProfile, reply_budget
@@ -188,7 +188,9 @@ class _Run:
     got: str | None = None
     got_args: dict[str, Any] = field(default_factory=dict)
     reply: str = ""
-    asked: bool | None = None
+    # The step after the first tool error, (tool, reply) (missing_param's
+    # second step); None when no call failed or the run stopped there.
+    after_error: tuple[str | None, str] | None = None
     usage: dict[str, int] = field(default_factory=dict)
     finish: str | None = None
     # mode "task"
@@ -249,8 +251,8 @@ def _run_agent(s: _Setup) -> _Run:
         tools=s.tools,
         permissions=Permissions(cwd=s.root),
         model=s.model,
-        # Scored on the first call; missing_param gets a second step to
-        # see what the model does with the argument error.
+        # Scored on the first call; missing_param gets a second step, scored
+        # too: asking after the argument error is what the case wants.
         max_steps=2 if s.case.category == "missing_param" else 1,
         max_tokens=256,
         environment=s.environment,
@@ -277,7 +279,7 @@ def _run_agent(s: _Setup) -> _Run:
         out.got_args = json.loads(fn.get("arguments") or "{}")
     except json.JSONDecodeError:
         out.got_args = {"_raw": fn.get("arguments")}
-    out.asked = _asked_after_error(result.new_messages)
+    out.after_error = _after_error(result.new_messages)
     return out
 
 
@@ -570,7 +572,14 @@ def _one(
     seconds = time.monotonic() - start
     reply_lang = judge(done.reply) if done.reply and done.got is None else None
     outcome = Outcome(
-        case, root, done.got, done.got_args, done.reply, reply_lang, model=_model_name(setup)
+        case,
+        root,
+        done.got,
+        done.got_args,
+        done.reply,
+        reply_lang,
+        model=_model_name(setup),
+        after_error=done.after_error,
     )
     offered = {t.name for t in tools}
     wanted = [name for name in case.expect if name]
@@ -584,7 +593,10 @@ def _one(
         error=error,
         text_instead_of_call=done.got is None and any(case.expect) and None not in case.expect,
         offered_ok=bool(set(wanted) & offered) if wanted and tools else None,
-        asked_after_error=done.asked,
+        asked_after_error=_asked(done.after_error),
+        first_step_ok=(
+            expected_step(case, done.got, done.reply) if case.category == "missing_param" else None
+        ),
     )
 
 
@@ -692,12 +704,23 @@ def _history(case: Case, root: Path, *, stored_env: bool) -> list[dict[str, Any]
     return out
 
 
-def _asked_after_error(messages: list[dict[str, Any]]) -> bool | None:
-    """After the first tool error: a text reply (asked) or another call."""
+def _after_error(messages: list[dict[str, Any]]) -> tuple[str | None, str] | None:
+    """What the model did right after the first tool error: the tool it
+    called, or (None, its reply)."""
     for i, m in enumerate(messages):
         if m.get("role") == "tool" and str(m.get("content") or "").startswith("error:"):
             after = [n for n in messages[i + 1 :] if n.get("role") == "assistant"]
             if not after:
                 return None  # the run stopped at the error (max_steps)
-            return not after[0].get("tool_calls")
+            if calls := after[0].get("tool_calls"):
+                return str(calls[0]["function"]["name"]), ""
+            return None, strip_reasoning(str(after[0].get("content") or ""))
     return None
+
+
+def _asked(after_error: tuple[str | None, str] | None) -> bool | None:
+    """After the first tool error: a reply with text (asked) or not; None = no error."""
+    if after_error is None:
+        return None
+    got, reply = after_error
+    return got is None and bool(reply.strip())

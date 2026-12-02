@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The eval suite scores what its cases mean (suite v1.1).** Read from the Series S runs of 2026-12-02 (lfm25-350m, lfm25-1.2b-instruct): `{hour}` and `{day}` failed replies in the environment block's own ISO 8601 format (`2026-12-02T12:12+01:00`) and now read ISO datetimes and dates, in local time; "is not available" / "non è disponibile" and "real-time access" count as saying it cannot, a value such as "size: not available" does not; a blank reply no longer passes a case that expects no call; the `retrieval` cases whose tool needs a parameter the prompt cannot give (Slack channel id, GitHub owner and repository, email subject: retrieval-2, -3, -6, -7, -12, -13) also pass when the reply asks for it (new check `asks`, metric `asks_for_param`); "search the files" / "cerca nei file" accept `grep`; `missing_param` is scored on the step after the tool error, with `first_step_ok` keeping the first step visible. Reports carry `suite_version` (`v1.1`), and `--compare` refuses a baseline of another version (earlier reports read as `v1`) before running.
+
 ## [0.13.1] - 2026-12-02
 
 Since v0.13.0, tagged `v0.13.1`: `xlr model show` prints the environment placement.
