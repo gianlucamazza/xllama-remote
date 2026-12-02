@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`scripts/bench_turnlog.py` measures the daemon's turn event log** (#179). A turn keeps every event it streamed until the next turn, so a late or reconnecting client can replay it; nothing capped that list. Measured on CPython 3.12 (one event per streamed token, token-sized text): about 250 bytes per event, 2.4 MiB at 10 000 tokens, 24 MiB at 100 000 and 239 MiB at 1 000 000; a full replay of 100 000 events serializes 5.5 MiB in 0.2 s. A turn is bounded by its steps (8 by default, at most 50) times one reply each, and a reply by the model's context (4096 tokens at most for xllama's chat models): about 205 000 tokens and 49 MiB in the worst case, about 1 MiB with the defaults. No cap is added; the figures and the bound are in `daemon/turnlog.py`.
+
+### Added
+
 - **Each release gets its GitHub Release.** After PyPI publishes a tag, the release workflow creates the GitHub Release with the version's CHANGELOG section as its notes and the wheel and sdist attached (`scripts/release_notes.py`). v0.12.0 to v0.13.1 had been published to PyPI without one.
 
 ### Fixed
