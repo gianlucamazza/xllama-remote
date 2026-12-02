@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import codecs
+import io
 import json
 import os
 import sys
@@ -54,6 +56,19 @@ def interactive() -> bool:
     """The full-screen-capable terminal the editor, pickers and the alternate
     screen need: all three streams are terminals and ``TERM`` is not dumb."""
     return can_ask() and is_tty(sys.stdout) and os.environ.get("TERM") != "dumb"
+
+
+def utf8_streams() -> None:
+    """Write stdout and stderr as UTF-8 on every OS.
+
+    A terminal already takes any character (Windows: Python writes its console
+    through the wide-character API). A pipe or a file on Windows gets the ANSI
+    code page (cp1252), which holds neither xlr's marks (●, ⎿) nor most of a
+    model's reply, and Python raises on the first such character: ``xlr run``
+    piped or with ``-o json`` failed there. Called once at start."""
+    for stream in (sys.stdout, sys.stderr):
+        if isinstance(stream, io.TextIOWrapper) and codecs.lookup(stream.encoding).name != "utf-8":
+            stream.reconfigure(encoding="utf-8")
 
 
 def out() -> Console:

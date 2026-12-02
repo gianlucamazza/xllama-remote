@@ -217,10 +217,10 @@ def serve(
             "or addresses clients will use (this PC's LAN address, pc.local, a tailnet name)."
         )
     token_path = token_path or auth.default_path()
-    lan_secret: str | None = None
+    lan_token: auth.TokenFile | None = None
     if bind.lan:
         try:  # off loopback, the token must exist before anything listens
-            lan_secret = auth.read(token_path)
+            lan_token = auth.TokenFile(token_path)
         except FileNotFoundError:
             raise ConfigError(
                 "Create the token first with `xlr daemon token`, then copy it to the "
@@ -230,20 +230,26 @@ def serve(
     instance = Instance(state_dir)
     instance.acquire()  # before the socket: a second start fails on the lock
     sock: socket.socket | None = None
-    # SIGTERM and SIGHUP (a closed terminal) end the process with a
-    # SystemExit, so the ``finally`` removes the state file. Uvicorn handles
-    # them while it serves and raises them again after its shutdown, which
-    # lands here too. Ctrl+C is a KeyboardInterrupt.
+    # SIGTERM, SIGHUP (a closed terminal) and, on Windows, SIGBREAK (Ctrl+Break
+    # or a closed console window) end the process with a SystemExit, so the
+    # ``finally`` removes the state file. Uvicorn handles SIGTERM and SIGBREAK
+    # while it serves and raises them again after its shutdown, which lands
+    # here too; without a handler, SIGBREAK would end the process there and
+    # leave the state file behind. Ctrl+C is a KeyboardInterrupt.
     main = threading.current_thread() is threading.main_thread()
-    handled = [signal.SIGTERM, *([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])]
+    handled = [
+        signal.SIGTERM,
+        *(getattr(signal, name) for name in ("SIGHUP", "SIGBREAK") if hasattr(signal, name)),
+    ]
     previous = {sig: signal.signal(sig, _terminate) for sig in handled} if main else {}
     try:
         # On the LAN, the token just read: never a new one created meanwhile.
-        secret = lan_secret if lan_secret is not None else auth.ensure(token_path)
+        # Either way the daemon follows the file from now on (a rotation).
+        token = lan_token if lan_token is not None else auth.TokenFile(token_path, create=True)
         sock = bind_socket(address, port)
         bound_port = sock.getsockname()[1]
         asgi = app_mod.build(
-            token=secret,
+            token=token,
             bind=address,
             port=bound_port,
             allowed_hosts=allowed_hosts(bind, bound_port, extra_hosts),

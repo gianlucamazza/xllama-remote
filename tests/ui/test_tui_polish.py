@@ -49,6 +49,20 @@ def test_tool_result_shows_its_first_lines_indented(capsys: pytest.CaptureFixtur
     assert lines[0] == "  ⎿ l0" and lines[1] == "     l1" and lines[-1] == "     … 3 more lines"
 
 
+def test_unconfined_sandbox_warning_is_a_yellow_note(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """xlr run and the line REPL print the same turn warning the TUI shows."""
+    notice = (
+        "shell commands run without an OS sandbox (no bwrap); "
+        'set [agent] sandbox = "off" to silence this or "bwrap" to require it.'
+    )
+    event = AgentEvent("warning", notice)
+    assert render.format_event(event, None) == ("yellow", f"! {notice}")
+    render.print_event(event)
+    assert "without an OS sandbox" in capsys.readouterr().err
+
+
 def test_status_line_before_and_after_a_turn() -> None:
     state = ReplState(model="lfm25-8b-a1b", tools="read", n_ctx=8192)
     state.history = [{"role": "user", "content": "x" * 300}]
@@ -109,6 +123,10 @@ def test_slash_menu_opens_only_for_commands() -> None:
 def test_menu_opens_while_typing_a_command_and_history_search_otherwise() -> None:
     import asyncio
 
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
     from xllama_remote.ui.prompt import prompt_session
 
     async def check() -> None:  # setting the text starts completion, which needs a loop
@@ -119,7 +137,9 @@ def test_menu_opens_while_typing_a_command_and_history_search_otherwise() -> Non
         buffer.text = "leggi il file"
         assert not buffer.complete_while_typing()
 
-    asyncio.run(check())
+    # No terminal needed, on any OS (Windows has no console under CI).
+    with create_pipe_input() as inp, create_app_session(input=inp, output=DummyOutput()):
+        asyncio.run(check())
 
 
 def test_a_long_path_is_shortened_before_it_is_cut(
@@ -134,7 +154,11 @@ def test_a_long_path_is_shortened_before_it_is_cut(
     assert shown.startswith("● read_file path=ddd") and str(tmp_path) not in shown
 
 
-def test_short_paths_only_replaces_whole_components(tmp_path: Path) -> None:
+def test_short_paths_only_replaces_whole_components(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A home that does not contain tmp_path (on Windows the temp folder is in it).
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
     root = tmp_path / "a"
     text = f"{root}b/x and {root}/y and /x{root}/z and {root}"
     assert render.short_paths(text, root) == f"{root}b/x and y and /x{root}/z and ."

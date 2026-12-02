@@ -53,7 +53,7 @@ def test_read_file_of_many_lines_counts_the_rest_without_keeping_it(tmp_path: Pa
 
 
 def test_read_file_offset_and_short_lines_are_unchanged(tmp_path: Path) -> None:
-    (tmp_path / "a.txt").write_text("one\ntwo\r\nthree")
+    (tmp_path / "a.txt").write_bytes(b"one\ntwo\r\nthree")  # bytes: no newline translation
     out = _tool("read_file").run({"path": "a.txt", "offset": 2}, _ctx(tmp_path))
     assert out == "    2  two\n    3  three"
 

@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import stat
 import subprocess
 import sys
@@ -22,6 +21,9 @@ from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.conftest import cli_output
+from tests.support import processes
+from tests.support.token import token_file, write_token
+from xllama_remote.api.atomic import POSIX_MODES
 from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.cli import app
 from xllama_remote.daemon import app as app_mod
@@ -37,7 +39,10 @@ REAL_DEFAULT_DIR = state_mod.default_dir
 
 def _client(**headers: str) -> TestClient:
     asgi = app_mod.build(
-        token=TOKEN, bind="127.0.0.1", port=PORT, allowed_hosts=app_mod.loopback_hosts(PORT)
+        token=token_file(TOKEN),
+        bind="127.0.0.1",
+        port=PORT,
+        allowed_hosts=app_mod.loopback_hosts(PORT),
     )
     return TestClient(asgi, base_url=f"http://127.0.0.1:{PORT}", headers=headers)
 
@@ -46,14 +51,14 @@ def test_token_file_is_created_once_private_and_rotates(tmp_path: Path) -> None:
     path = tmp_path / "cfg" / "daemon-token"
     first = auth.ensure(path)
     assert auth.ensure(path) == first and len(first) >= 32
-    if os.name == "posix":
+    if POSIX_MODES:
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
     auth.rotate(path)
     assert auth.ensure(path) != first
     assert [p.name for p in path.parent.iterdir()] == ["daemon-token"]  # no temp left
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+@pytest.mark.skipif(not POSIX_MODES, reason="permission bits are not enforced here")
 def test_a_token_others_can_read_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "daemon-token"
     auth.ensure(path)
@@ -268,7 +273,10 @@ def _call(
 
 def _asgi() -> object:
     return app_mod.build(
-        token=TOKEN, bind="127.0.0.1", port=PORT, allowed_hosts=app_mod.loopback_hosts(PORT)
+        token=token_file(TOKEN),
+        bind="127.0.0.1",
+        port=PORT,
+        allowed_hosts=app_mod.loopback_hosts(PORT),
     )
 
 
@@ -324,14 +332,26 @@ def test_websockets_are_checked_too() -> None:
     assert sent == [{"type": "websocket.close", "code": 1008}]
 
 
+def test_a_websocket_that_passes_the_checks_is_closed_too() -> None:
+    """SECURITY.md: the daemon offers no WebSocket interface at all."""
+    headers = [
+        (b"host", f"127.0.0.1:{PORT}".encode()),
+        (b"authorization", f"Bearer {TOKEN}".encode()),
+    ]
+    for path in ("/", "/v1/sessions"):
+        scope = {"type": "websocket", "path": path, "headers": headers}
+        sent = _call(_asgi(), scope, {"type": "websocket.connect"})
+        assert [m["type"] for m in sent] == ["websocket.close"]  # never accepted
+
+
 def test_two_first_starts_agree_on_one_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "daemon-token"
-    real_read = auth.read
+    real_read = auth._read
     calls = 0
 
-    def racing_read(p: Path) -> str:
+    def racing_read(p: Path) -> tuple[str, auth.FileKey]:
         nonlocal calls
         calls += 1
         if calls == 1:  # the other process creates the file right after our miss
@@ -341,13 +361,13 @@ def test_two_first_starts_agree_on_one_token(
             raise FileNotFoundError(p)
         return real_read(p)
 
-    monkeypatch.setattr(auth, "read", racing_read)
+    monkeypatch.setattr(auth, "_read", racing_read)
     assert auth.ensure(path) == "o" * 43
     assert path.read_text().strip() == "o" * 43
     assert [p.name for p in tmp_path.iterdir()] == ["daemon-token"]
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX file types")
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs FIFOs (POSIX file types)")
 def test_a_token_path_that_is_not_a_regular_file_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "daemon-token"
     os.mkfifo(path, 0o600)
@@ -362,7 +382,7 @@ def test_a_token_path_that_is_not_a_regular_file_is_refused(tmp_path: Path) -> N
 
 
 @pytest.mark.skipif(
-    os.name != "posix" or getattr(os, "getuid", lambda: 0)() == 0,
+    not POSIX_MODES or getattr(os, "getuid", lambda: 0)() == 0,
     reason="needs a non-root POSIX user",
 )
 def test_an_unwritable_config_dir_is_an_error_not_a_traceback(tmp_path: Path) -> None:
@@ -383,41 +403,132 @@ def test_without_the_extra_start_says_how_to_install(monkeypatch: pytest.MonkeyP
         server.serve("127.0.0.1", 0)
 
 
-@pytest.mark.skipif(os.name != "posix", reason="signals")
-@pytest.mark.parametrize("sig", ["SIGTERM", "SIGINT", "SIGHUP"])
+@pytest.mark.parametrize("sig", processes.STOP_SIGNALS)
 def test_a_real_daemon_serves_and_cleans_up_on_every_stop_signal(tmp_path: Path, sig: str) -> None:
     env = {
         **os.environ,
-        "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
-        "XDG_RUNTIME_DIR": str(tmp_path / "run"),
+        **processes.dirs(tmp_path),
         "XLR_BASE_URL": "http://xbox.invalid:11434/v1",  # never contacted: no turn runs
     }
-    (tmp_path / "run").mkdir(mode=0o700)
+    state_file, token_file = processes.daemon_files(env)
     proc = subprocess.Popen(
         [sys.executable, "-m", "xllama_remote", "daemon", "start", "--port", "0"],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
+        **processes.NEW_GROUP,
     )
-    state_file = tmp_path / "run" / "xlr" / "daemon.json"
     try:
         for _ in range(200):
             if state_file.exists():
                 break
             time.sleep(0.05)
         state = json.loads(state_file.read_text())
-        token = (tmp_path / "cfg" / "xlr" / "daemon-token").read_text().strip()
+        token = token_file.read_text().strip()
         url = f"http://127.0.0.1:{state['port']}/health"
         # Right after the state file appears: the socket already listens.
         assert httpx.get(url, headers={"authorization": f"Bearer {token}"}).status_code == 200
         assert httpx.get(url).status_code == 401
-        proc.send_signal(getattr(signal, sig))
+        processes.stop(proc, sig)
         assert proc.wait(timeout=10) == 0
     finally:
         if proc.poll() is None:
             proc.kill()
             proc.wait()
     assert not state_file.exists()
+
+
+def test_a_rotation_takes_effect_in_a_running_daemon_without_a_restart(tmp_path: Path) -> None:
+    env = {
+        **os.environ,
+        **processes.dirs(tmp_path),
+        "XLR_BASE_URL": "http://xbox.invalid:11434/v1",  # never contacted: no turn runs
+    }
+    state_file, token_path = processes.daemon_files(env)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "xllama_remote", "daemon", "start", "--port", "0"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",  # what xlr writes (output.utf8_streams)
+        **processes.NEW_GROUP,
+    )
+    try:
+        for _ in range(200):
+            if state_file.exists():
+                break
+            time.sleep(0.05)
+        url = f"http://127.0.0.1:{json.loads(state_file.read_text())['port']}/health"
+        old = token_path.read_text().strip()
+        assert httpx.get(url, headers={"authorization": f"Bearer {old}"}).status_code == 200
+        rotated = subprocess.run(
+            [sys.executable, "-m", "xllama_remote", "daemon", "token", "--rotate"],
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            check=True,
+        )
+        new = token_path.read_text().strip()
+        assert new != old
+        assert httpx.get(url, headers={"authorization": f"Bearer {old}"}).status_code == 401
+        assert httpx.get(url, headers={"authorization": f"Bearer {new}"}).status_code == 200
+        assert proc.poll() is None  # the same process: no restart
+        assert rotated.stdout.strip() == str(token_path)
+        assert "next request" in rotated.stderr
+        processes.stop(proc)
+        out, err = proc.communicate(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    for shown in (rotated.stdout, rotated.stderr, out, err):
+        assert old not in shown and new not in shown
+
+
+def test_the_app_follows_the_token_file(tmp_path: Path) -> None:
+    path = tmp_path / "daemon-token"
+    client = TestClient(
+        app_mod.build(
+            token=token_file("a" * 43, path),
+            bind="127.0.0.1",
+            port=PORT,
+            allowed_hosts=app_mod.loopback_hosts(PORT),
+        ),
+        base_url=f"http://127.0.0.1:{PORT}",
+    )
+
+    def status(token: str) -> int:
+        return client.get("/health", headers={"authorization": f"Bearer {token}"}).status_code
+
+    assert status("a" * 43) == 200
+    auth.rotate(path)
+    rotated = auth.read(path)
+    assert status("a" * 43) == 401 and status(rotated) == 200
+    with path.open("w") as fh:  # an edit in place: the same file, another length
+        fh.write("b" * 50 + "\n")
+    assert status(rotated) == 401 and status("b" * 50) == 200
+
+
+@pytest.mark.skipif(not POSIX_MODES, reason="permission bits are not enforced here")
+def test_an_unusable_token_file_accepts_no_token_until_fixed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "daemon-token"
+    token = token_file("a" * 43, path)
+    assert token.current() == "a" * 43
+    path.chmod(0o644)  # readable by others: no longer a secret
+    with caplog.at_level("WARNING", logger="xllama_remote.daemon.auth"):
+        assert token.current() is None
+        assert token.current() is None  # logged once, not on every request
+    path.unlink()
+    with caplog.at_level("WARNING", logger="xllama_remote.daemon.auth"):
+        assert token.current() is None
+    assert len(caplog.records) == 2
+    assert "open to other users" in caplog.records[0].getMessage()
+    assert all("a" * 43 not in r.getMessage() for r in caplog.records)
+    assert not auth.matches(token.current(), f"Bearer {'a' * 43}")
+    write_token(path, "c" * 43)
+    assert token.current() == "c" * 43
 
 
 def test_a_long_token_path_is_printed_on_one_line(

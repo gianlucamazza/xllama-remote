@@ -16,6 +16,7 @@ pytest.importorskip("starlette", reason="the [daemon] extra")
 from starlette.testclient import TestClient
 
 from tests.conftest import needs
+from tests.support.token import token_file
 from xllama_remote.api.wire import CatalogItem, ModelInfo, parse_model
 from xllama_remote.daemon import app as app_mod
 from xllama_remote.harness import model_choice
@@ -26,7 +27,10 @@ TOKEN = "t" * 43
 
 def _client(**headers: str) -> TestClient:
     asgi = app_mod.build(
-        token=TOKEN, bind="127.0.0.1", port=PORT, allowed_hosts=app_mod.loopback_hosts(PORT)
+        token=token_file(TOKEN),
+        bind="127.0.0.1",
+        port=PORT,
+        allowed_hosts=app_mod.loopback_hosts(PORT),
     )
     return TestClient(asgi, base_url=f"http://127.0.0.1:{PORT}", headers=headers)
 

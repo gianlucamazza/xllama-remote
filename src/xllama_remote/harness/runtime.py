@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Any, Generic, Protocol, TypeVar
 
 from xllama_remote.api.client import RequestProgress, XllamaClient
-from xllama_remote.api.errors import XlrError
+from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.api.sampling import Sampling
 from xllama_remote.api.wire import ModelInfo, StreamEvent
-from xllama_remote.harness import model_choice
+from xllama_remote.harness import model_choice, sandbox
 from xllama_remote.harness.agent import Agent, model_name
 from xllama_remote.harness.agent_types import REPLIED, AgentEvent, AgentResult, TurnLimits
 from xllama_remote.harness.cancel import CancelToken
@@ -34,6 +34,7 @@ from xllama_remote.harness.models import ModelProfile, backend_refuses_tools, re
 from xllama_remote.harness.permissions import ApprovalRequest, Decision
 from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.sessions import Session
+from xllama_remote.harness.tools.registry import profile_has
 from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
 
 log = logging.getLogger(__name__)
@@ -205,6 +206,9 @@ class SessionRuntime(RuntimeBase[S]):
         # predates it); None here when the caller does not provide it.
         self.list_catalog: Callable[[], model_choice.Downloadable] | None = None
         self.backend_kind = "openai"
+        # ``[agent] sandbox`` as the agents of this conversation read it (each
+        # turn: the config may change); None when the caller does not say.
+        self.sandbox_mode: Callable[[], sandbox.SandboxMode] | None = None
         self.last_usage: tuple[str | None, dict[str, int]] | None = None
         # Context in use as the backend counted it: the last request's prompt +
         # reply. None until a turn completes, and after clear, compaction or a
@@ -225,6 +229,23 @@ class SessionRuntime(RuntimeBase[S]):
             if session.language is not None:
                 state.language = normalize(session.language)
             state.show_thinking = session.show_thinking
+
+    def shell_confinement(self) -> sandbox.Confinement | None:
+        """How ``run_shell`` runs for this conversation's turns in this process.
+
+        None when its tools have no ``run_shell`` (the profile, or a model
+        that calls none), or when the caller does not say (tests, scripts).
+        A config the agent could not read refuses the command, so it says so."""
+        st = self.state
+        if self.sandbox_mode is None or not st.model_calls_tools:
+            return None
+        if not profile_has(st.tools, "run_shell"):
+            return None
+        try:
+            mode = self.sandbox_mode()
+        except ConfigError as exc:
+            return sandbox.Confinement(False, str(exc), refused=True)
+        return sandbox.confinement(mode)
 
     # -- model and settings ------------------------------------------------
 
@@ -597,6 +618,7 @@ class Runtime(Protocol[S]):
     def clear(self) -> None: ...
     def compact(self, *, trim: bool) -> Compacted: ...
     def context_tokens(self) -> tuple[int, bool]: ...
+    def shell_confinement(self) -> sandbox.Confinement | None: ...
     def note_context(self, usage: dict[str, int] | None) -> None: ...
     def newly_full(self) -> bool: ...
     def warm(self) -> None: ...

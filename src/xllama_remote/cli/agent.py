@@ -139,11 +139,20 @@ def web_settings() -> web_settings_mod.WebSettings:
     return web_settings_mod.parse(cfgmod.table("web"))
 
 
+def allow_shell() -> list[str]:
+    """``[agent] allow_shell`` patterns from the config file."""
+    return [s for s in cfgmod.section("agent").get("allow_shell", []) if isinstance(s, str)]
+
+
 def permissions(cwd: Path, mode: Mode) -> Permissions:
     agent_cfg = cfgmod.section("agent")
     web = web_settings()
-    allow = [s for s in agent_cfg.get("allow_shell", []) if isinstance(s, str)]
+    allow = allow_shell()
     deny = [s for s in agent_cfg.get("deny", []) if isinstance(s, str)]
+    confine = sandbox_mode()
+    # Refused at load, before any command: unattended and unconfined together.
+    if refusal := sandbox.allow_shell_refusal(confine, allow):
+        raise ConfigError(f"[agent] {refusal}")
     return Permissions(
         cwd=cwd,
         mode=mode,
@@ -151,7 +160,7 @@ def permissions(cwd: Path, mode: Mode) -> Permissions:
         allow_mcp=mcp_mod.allowed(mcp_servers()),
         deny=deny,
         ask=tty_approver(),
-        sandbox=sandbox_mode(),
+        sandbox=confine,
         sandbox_read=sandbox_read(agent_cfg.get("sandbox_read", [])),
         allow_web=web.allow_domains,
         allow_search=web.allow_search,
@@ -169,20 +178,20 @@ def sandbox_read(raw: object) -> list[Path]:
 
 
 def note_sandbox(perms: Permissions, tool_list: list[Tool]) -> None:
-    """Say once when shell commands will run unconfined under ``sandbox = "auto"``."""
+    """Say once on this process's stderr when shell commands will run unconfined.
+
+    The same wording is a turn ``warning`` from the agent, which attached
+    clients see. ``make_agent`` calls this only when it has no ``on_event``,
+    so a direct session is not told twice; the daemon still prints here.
+    """
     global _SANDBOX_NOTED
-    if perms.sandbox != "auto" or _SANDBOX_NOTED:
+    if _SANDBOX_NOTED or not any(t.name == "run_shell" for t in tool_list):
         return
-    if not any(t.name == "run_shell" for t in tool_list):
+    notice = sandbox.unconfined_notice(perms.sandbox)
+    if notice is None:
         return
-    status = sandbox.probe()
-    if not status.available:
-        _SANDBOX_NOTED = True
-        output.err().print(
-            f"[yellow]note:[/] shell commands run without an OS sandbox ({status.reason}); "
-            'set [agent] sandbox = "off" to silence this or "bwrap" to require it.',
-            highlight=False,
-        )
+    _SANDBOX_NOTED = True
+    output.err().print(f"[yellow]note:[/] {notice}", highlight=False)
 
 
 def hook_specs() -> list[HookSpec]:
@@ -258,7 +267,8 @@ def make_agent(
                 f'set [models."{model}"] tools = true if it does.'
             )
     perms = permissions(cwd, mode)
-    note_sandbox(perms, tool_list)
+    if on_event is None:
+        note_sandbox(perms, tool_list)
     has_web = any(t.name in WEB_TOOLS for t in tool_list)
     if has_web and not web_extract.available() and "web-extract" not in _WARNED:
         _WARNED.add("web-extract")

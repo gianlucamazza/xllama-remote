@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import time
@@ -38,15 +39,23 @@ STYLE = {
 RESULT_LINES = 4  # a result's first lines; the model sees all of it
 
 
+# This OS's path separators (Windows: ``\\`` and ``/``), as a regex class.
+_SEP = "[" + re.escape(os.sep + (os.altsep or "")) + "]"
+# What may not come just before a path for it to be one (a word, another path).
+_BEFORE = r"(?<![\w.~" + re.escape(os.sep + (os.altsep or "")) + "-])"
+
+
 def short_paths(text: str, cwd: Path | None) -> str:
     """Paths under the working folder as relative ones, the home folder as ``~``."""
-    if cwd is not None and (root := str(cwd.resolve())) != "/":
+    if cwd is not None and (folder := cwd.resolve()) != Path(folder.anchor):
         # Only whole path components: /tmp/a must not eat the start of /tmp/ab.
-        start = r"(?<![\w./~-])" + re.escape(root)
-        text = re.sub(start + "/", "", text)
+        start = _BEFORE + re.escape(str(folder))
+        text = re.sub(start + _SEP, "", text)
         text = re.sub(start + r"(?![^\s\"'),:;\]])", ".", text)
-    home = str(Path.home())
-    return text.replace(home + "/", "~/") if home != "/" else text
+    home = Path.home()
+    if home == Path(home.anchor):
+        return text
+    return re.sub(re.escape(str(home)) + _SEP, lambda m: "~" + m.group()[-1], text)
 
 
 def _call_line(event: AgentEvent, cwd: Path | None) -> str:

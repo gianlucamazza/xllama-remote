@@ -26,13 +26,27 @@ import httpx
 import pytest
 
 from tests.fakes.xllama import FakeXllama
+from tests.support import processes
 from tests.support.wait import until
 
 pytest.importorskip("starlette", reason="the [daemon] extra")
-pytestmark = pytest.mark.skipif(os.name != "posix", reason="POSIX processes and signals")
 
 KEEPALIVE_S = 0.5  # the console's is 5 s; short here, same behaviour
-PASSED = ("PATH", "HOME", "PYTHONPATH", "VIRTUAL_ENV", "SYSTEMROOT")
+# On Windows, USERPROFILE is the home folder, and SYSTEMROOT, TEMP and TMP are
+# what Python itself needs (sockets, temporary files). COVERAGE_PROCESS_CONFIG
+# is set by coverage's subprocess patch (pyproject) so a coverage run measures
+# these processes too; absent otherwise.
+PASSED = (
+    "PATH",
+    "HOME",
+    "PYTHONPATH",
+    "VIRTUAL_ENV",
+    "USERPROFILE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TMP",
+    "COVERAGE_PROCESS_CONFIG",
+)
 
 
 class Env:
@@ -42,14 +56,9 @@ class Env:
         self.root, self.fake = root, fake
         self.work = root / "work"
         self.work.mkdir()
-        (root / "run").mkdir(mode=0o700)
         self.vars = {name: os.environ[name] for name in PASSED if name in os.environ}
+        self.vars.update(processes.dirs(root))
         self.vars.update(
-            XDG_CONFIG_HOME=str(root / "cfg"),
-            XDG_RUNTIME_DIR=str(root / "run"),
-            XDG_DATA_HOME=str(root / "data"),
-            XDG_CACHE_HOME=str(root / "cache"),
-            XDG_STATE_HOME=str(root / "state"),
             XLR_BASE_URL=fake.url,
             XLR_OFFLINE="1",
             XLR_WAIT="15",  # the busy retry on, as by default (30 s)
@@ -66,12 +75,16 @@ class Env:
             [sys.executable, "-m", "xllama_remote", *args],
             input=stdin,
             capture_output=True,
-            text=True,
+            encoding="utf-8",  # what xlr writes on every OS (output.utf8_streams)
             env=self.vars,
             cwd=self.work,
             timeout=timeout,
             check=False,
         )
+
+    def daemon_files(self) -> tuple[Path, Path]:
+        """The daemon's state file and token, where these processes keep them."""
+        return processes.daemon_files(self.vars)
 
 
 @pytest.fixture
@@ -90,9 +103,10 @@ class Daemon:
             cwd=env.work,
             stdout=subprocess.DEVNULL,
             stderr=self.log.open("w"),
+            **processes.NEW_GROUP,
         )
         try:
-            state = env.root / "run" / "xlr" / "daemon.json"
+            state, token_file = env.daemon_files()
             deadline = time.monotonic() + 30
             while not state.exists():
                 if self.proc.poll() is not None:
@@ -101,7 +115,7 @@ class Daemon:
                     raise TimeoutError("the daemon did not start: " + self.log.read_text())
                 time.sleep(0.05)
             self.state = json.loads(state.read_text())
-            token = (env.root / "cfg" / "xlr" / "daemon-token").read_text().strip()
+            token = token_file.read_text().strip()
         except BaseException:
             self.kill()
             raise
@@ -134,7 +148,7 @@ class Daemon:
         if hasattr(self, "http"):
             self.http.close()
         if self.proc.poll() is None:
-            self.proc.send_signal(signal.SIGTERM)
+            processes.stop(self.proc)
             try:
                 self.proc.wait(timeout=30)
             except subprocess.TimeoutExpired:
@@ -156,7 +170,7 @@ def test_in_process_chat_and_tools_without_a_daemon(env: Env) -> None:
     chat = env.xlr("run", "-t", "none", "ciao console")
     assert chat.returncode == 0, chat.stderr
     assert "ok: ciao console" in chat.stdout
-    (env.work / "notes.txt").write_text("il numero è 42\n")
+    (env.work / "notes.txt").write_text("il numero è 42\n", encoding="utf-8")
     tools = env.xlr("run", "--trust", "[read notes.txt]")
     assert tools.returncode == 0, tools.stderr
     assert "done:" in tools.stdout and "42" in tools.stdout
@@ -189,7 +203,7 @@ def test_run_json_through_the_daemon_keeps_the_trace(env: Env, daemon: Daemon) -
 
 
 def test_xlr_run_goes_through_the_daemon_and_cleans_up(env: Env, daemon: Daemon) -> None:
-    (env.work / "notes.txt").write_text("il numero è 42\n")
+    (env.work / "notes.txt").write_text("il numero è 42\n", encoding="utf-8")
     result = env.xlr("run", "-t", "read", "-o", "json", "[read notes.txt]")
     assert result.returncode == 0, result.stderr
     out = json.loads(result.stdout)
@@ -295,9 +309,20 @@ def test_the_web_page_is_served_and_the_daemon_stops_cleanly(env: Env, daemon: D
     assert page.status_code == 200 and "app.js" in page.text
     assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
     assert daemon.stop() == 0
-    assert not (env.root / "run" / "xlr" / "daemon.json").exists()
+    assert not env.daemon_files()[0].exists()
 
 
+def _settings(attrs: list[Any]) -> list[Any]:
+    """The terminal's settings without PENDIN, which is the kernel's state, not
+    a setting: macOS (BSD) sets it whenever ICANON is turned back on, so that
+    input typed meanwhile is reprocessed, and clears it on the next read."""
+    import termios
+
+    lflag = attrs[3] & ~termios.PENDIN
+    return [*attrs[:3], lflag, *attrs[4:]]
+
+
+@pytest.mark.skipif(not hasattr(os, "openpty"), reason="needs a pseudo-terminal (POSIX)")
 @pytest.mark.parametrize("terminate", [False, True], ids=["exit", "sigterm"])
 def test_fullscreen_restores_the_terminal(env: Env, terminate: bool) -> None:
     import pty
@@ -335,7 +360,7 @@ def test_fullscreen_restores_the_terminal(env: Env, terminate: bool) -> None:
         while select.select([master], [], [], 0)[0]:
             output.extend(os.read(master, 65536))
         assert b"\x1b[?1049l" in output
-        assert termios.tcgetattr(slave) == original
+        assert _settings(termios.tcgetattr(slave)) == _settings(original)
     finally:
         if proc is not None and proc.poll() is None:
             proc.kill()

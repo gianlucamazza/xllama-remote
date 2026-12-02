@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 import pytest
+from prompt_toolkit import PromptSession
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
-from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.input import PipeInput, create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
 from xllama_remote.ui.prompt import prompt_session
@@ -16,20 +17,32 @@ def test_paste_and_explicit_multiline_are_one_submission() -> None:
         assert prompt.prompt("xlr> ") == "/clear\n  indented\nnext"
 
 
+def _typed(prompt: PromptSession[str], inp: PipeInput, keys: str) -> str:
+    """``keys`` typed once the prompt is on screen, as a person types them: the
+    history is loaded when the prompt is first drawn, and a search typed
+    before that finds nothing (Windows reads input that is already waiting
+    before it draws)."""
+
+    def type_keys(_app: object) -> None:
+        prompt.app.after_render -= type_keys
+        inp.send_text(keys)
+
+    prompt.app.after_render += type_keys
+    return prompt.prompt()
+
+
 def test_search_and_interrupt_use_the_editor_buffer() -> None:
     with create_pipe_input() as inp, create_app_session(input=inp, output=DummyOutput()):
         prompt = prompt_session()
-        inp.send_text("first needle\r")
-        assert prompt.prompt() == "first needle"
-        inp.send_text("discard\x03second\r")
-        assert prompt.prompt() == "second"
-        inp.send_text("\x12needle\r\r")
-        assert prompt.prompt() == "first needle"
+        assert _typed(prompt, inp, "first needle\r") == "first needle"
+        assert _typed(prompt, inp, "discard\x03second\r") == "second"
+        assert _typed(prompt, inp, "\x12needle\r\r") == "first needle"
 
 
 def test_slash_completion_reads_current_cached_values() -> None:
     cached = ["org/first"]
-    prompt = prompt_session(models=lambda: cached)
+    with create_pipe_input() as inp, create_app_session(input=inp, output=DummyOutput()):
+        prompt = prompt_session(models=lambda: cached)  # no terminal needed, on any OS
     completer = prompt.completer
     assert completer is not None
 

@@ -39,6 +39,14 @@ _LABELS = {
 }
 
 
+def _layout_console(width: int) -> Console:
+    """A Rich console that only lays text out for prompt_toolkit, ``width``
+    cells wide. Never a legacy Windows console: Rich takes a column off those
+    (conhost wraps at the last one), and this one never writes to a console,
+    so the chat was laid out a column narrower than its window on Windows."""
+    return Console(width=width, legacy_windows=False)
+
+
 def _wrap(line: str, width: int) -> Iterator[str]:
     """Wrap by terminal cells, preserving indentation and explicit empty lines."""
     cells = start = 0
@@ -193,7 +201,7 @@ class Transcript(UIControl):
         self._generation = self._rendered_generation = 0
         self._rendered = 0
         self._previous: _Role | None = None
-        self._console = Console(width=1)
+        self._console = _layout_console(1)
         self._pending_key: tuple[WriteRole, str, str] | None = None
         self._pending_rows: list[StyleAndTextTuples] = []
         self.top: int | None = None  # None follows the newest output.
@@ -261,7 +269,7 @@ class Transcript(UIControl):
             self.top = None
         if reflow:
             self._found = None  # rows move: the next search step finds it again
-            self._console = Console(width=width)
+            self._console = _layout_console(width)
             self._rows = []
             self._laid = entries
             self._start = self._rendered = count

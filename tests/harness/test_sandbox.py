@@ -97,7 +97,8 @@ def test_symlinked_protected_entries_mask_their_target(tmp_path: Path) -> None:
 def test_refuses_a_cwd_that_is_or_contains_home(tmp_path: Path) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    for cwd in (home, tmp_path, Path("/")):
+    # The root of home's drive (on Windows "/" is the current drive's root).
+    for cwd in (home, tmp_path, Path(home.anchor)):
         with pytest.raises(sandbox.SandboxRefused, match="home"):
             _argv(cwd, home)
 
@@ -114,7 +115,7 @@ def test_read_paths_that_expose_home_or_secrets_are_refused(tmp_path: Path) -> N
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
     (home / ".local" / "share" / "uv").mkdir(parents=True)
-    for bad in (home, tmp_path, Path("/"), home / ".ssh", home / "proj" / ".env"):
+    for bad in (home, tmp_path, Path(home.anchor), home / ".ssh", home / "proj" / ".env"):
         with pytest.raises(sandbox.SandboxRefused):
             sandbox.check_read_paths([bad], no_read=NO_READ_NAMES, home=home)
     ok = sandbox.check_read_paths(
@@ -162,6 +163,42 @@ def test_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(True, "/usr/bin/bwrap"))
     assert sandbox.active("auto") and sandbox.active("bwrap")
     assert sandbox.active("off") is False
+
+
+def test_unconfined_notice_follows_auto_and_the_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Clients (TUI, xlr run, the daemon event stream) share this wording."""
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(False, "no bwrap"))
+    notice = sandbox.unconfined_notice("auto")
+    assert notice is not None and "without an OS sandbox" in notice and "no bwrap" in notice
+    assert sandbox.unconfined_notice("off") is None
+    assert sandbox.unconfined_notice("bwrap") is None
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(True, "/usr/bin/bwrap"))
+    assert sandbox.unconfined_notice("auto") is None
+
+
+def test_confinement_says_how_the_shell_runs_and_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The daemon's ``shell`` state field (#170): confined, or not with the
+    probe's reason; ``bwrap`` without one refuses rather than runs unconfined."""
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(False, "no bwrap"))
+    assert sandbox.confinement("auto") == sandbox.Confinement(False, "no bwrap")
+    assert sandbox.confinement("off") == sandbox.Confinement(False, 'sandbox = "off"')
+    refused = sandbox.confinement("bwrap")
+    assert refused.refused and not refused.confined and refused.reason is not None
+    assert "no bwrap" in refused.reason
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(True, "/usr/bin/bwrap"))
+    assert sandbox.confinement("auto") == sandbox.Confinement(True)
+    assert sandbox.confinement("bwrap") == sandbox.Confinement(True)
+
+
+def test_confinement_round_trips_through_json() -> None:
+    for state in (
+        sandbox.Confinement(True),
+        sandbox.Confinement(False, "no bwrap"),
+        sandbox.Confinement(False, "why", refused=True),
+    ):
+        assert sandbox.Confinement.from_json(state.as_json()) == state
+    assert sandbox.Confinement.from_json(None) is None
+    assert sandbox.Confinement.from_json({"reason": "no confined field"}) is None
 
 
 def test_required_sandbox_refuses_to_run_unconfined(
@@ -243,9 +280,81 @@ def test_config_sandbox_read_is_checked_at_load(
     from xllama_remote.api.errors import ConfigError
     from xllama_remote.cli import agent
 
-    monkeypatch.setenv("HOME", str(tmp_path))  # what both Path.home and ~ read
+    monkeypatch.setenv("HOME", str(tmp_path))  # what Path.home and ~ read on POSIX
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))  # and on Windows
     (tmp_path / "uv").mkdir()
     assert agent.sandbox_read(["~/uv"]) == [(tmp_path / "uv").resolve()]
     for bad in (["~"], ["~/.aws"], "~/uv", [3]):
         with pytest.raises(ConfigError):  # the command turns it into an exit
             agent.sandbox_read(bad)
+
+
+NO_BWRAP = sandbox.Status(False, "no bwrap")
+BWRAP = sandbox.Status(True, "/usr/bin/bwrap")
+
+
+def test_allow_shell_needs_the_sandbox_under_auto(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sandbox, "probe", lambda: NO_BWRAP)
+    refusal = sandbox.allow_shell_refusal("auto", ["ls*"])
+    assert refusal is not None
+    assert "allow_shell" in refusal and 'sandbox = "auto"' in refusal and "no bwrap" in refusal
+    assert sandbox.allow_shell_refusal("auto", []) is None  # nothing runs unasked
+    assert sandbox.allow_shell_refusal("off", ["ls*"]) is None  # unconfined on purpose
+    assert sandbox.allow_shell_refusal("bwrap", ["ls*"]) is None  # refuses every command
+    monkeypatch.setattr(sandbox, "probe", lambda: BWRAP)
+    assert sandbox.allow_shell_refusal("auto", ["ls*"]) is None
+
+
+def _agent_config(path: Path, mode: str) -> None:
+    path.write_text(f'[agent]\nallow_shell = ["ls*"]\nsandbox = "{mode}"\n')
+
+
+def test_config_with_allow_shell_and_no_sandbox_is_refused_at_load(
+    tmp_path: Path, isolated_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xllama_remote.api.errors import ConfigError
+    from xllama_remote.cli import agent
+
+    monkeypatch.setattr(sandbox, "probe", lambda: NO_BWRAP)
+    _agent_config(isolated_config, "auto")
+    with pytest.raises(ConfigError, match=r"\[agent\] allow_shell .*sandbox = \"auto\""):
+        agent.permissions(tmp_path, "default")
+
+
+@pytest.mark.parametrize(("mode", "status"), [("auto", BWRAP), ("off", NO_BWRAP)])
+def test_config_with_allow_shell_loads_with_a_sandbox_or_off(
+    tmp_path: Path,
+    isolated_config: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    status: sandbox.Status,
+) -> None:
+    from xllama_remote.cli import agent
+
+    monkeypatch.setattr(sandbox, "probe", lambda: status)
+    _agent_config(isolated_config, mode)
+    perms = agent.permissions(tmp_path, "default")
+    assert perms.sandbox == mode
+    assert perms.check("run_shell", "exec", {"command": "ls -la"}).reason == "matches allow_shell"
+
+
+def test_config_with_allow_shell_and_bwrap_still_refuses_to_run(
+    tmp_path: Path, isolated_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from xllama_remote.cli import agent
+
+    monkeypatch.setattr(sandbox, "probe", lambda: NO_BWRAP)
+    _agent_config(isolated_config, "bwrap")
+    perms = agent.permissions(tmp_path, "default")
+    with pytest.raises(ToolError, match='sandbox = "bwrap" but no bwrap'):
+        run_shell({"command": "ls"}, ToolContext(tmp_path, perms))
+
+
+def test_doctor_fails_the_sandbox_check_for_allow_shell_without_a_sandbox() -> None:
+    from xllama_remote.ui import doctor
+
+    check = doctor.sandbox_check("auto", NO_BWRAP, allow_shell=["ls*"])
+    assert not check.ok and "allow_shell" in check.detail
+    assert doctor.sandbox_check("auto", NO_BWRAP).ok
+    assert doctor.sandbox_check("auto", BWRAP, allow_shell=["ls*"]).ok
+    assert doctor.sandbox_check("off", allow_shell=["ls*"]).ok

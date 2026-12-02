@@ -243,7 +243,7 @@ def test_environment_block() -> None:
     now = datetime(2026, 11, 25, 14, 29, tzinfo=timezone(timedelta(hours=1)))
     text = environment.block(Path("/tmp/x"), now=now)
     assert "<current_date>2026-11-25T14:29+01:00</current_date>" in text
-    assert "<cwd>/tmp/x</cwd>" in text and "<os>" in text
+    assert f"<cwd>{Path('/tmp/x')}</cwd>" in text and "<os>" in text  # the OS's own spelling
 
 
 def test_language_coverage_from_profile() -> None:
