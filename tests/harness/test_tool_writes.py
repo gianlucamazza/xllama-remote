@@ -145,6 +145,7 @@ def test_a_file_swapped_for_a_symlink_out_of_cwd_is_refused(
         (cwd / "a.txt").write_text("inside\n")
 
 
+@pytest.mark.skipif(not atomic.DIR_HANDLES, reason="writes through paths here, not a folder handle")
 def test_a_swap_between_the_last_checks_is_refused_before_the_rename(
     tmp_path: Path, outside: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -175,6 +176,7 @@ def test_a_symlink_inside_cwd_is_still_written_through(tmp_path: Path) -> None:
     assert (tmp_path / "link.txt").is_symlink()
 
 
+@pytest.mark.skipif(not atomic.POSIX_MODES, reason="permission bits are not enforced here")
 def test_an_existing_files_mode_is_kept_and_a_new_one_follows_the_umask(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path)
     script = tmp_path / "run.sh"

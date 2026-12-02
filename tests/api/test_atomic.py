@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from xllama_remote.api.atomic import POSIX_MODES, replace_file
+from xllama_remote.api.atomic import DIR_HANDLES, POSIX_MODES, replace_file
 
 
 def test_replace_keeps_permissions_and_leaves_no_temporary_file(tmp_path: Path) -> None:
@@ -57,6 +57,7 @@ def test_verify_runs_before_writing_and_before_the_rename(tmp_path: Path) -> Non
     assert sorted(p.name for p in tmp_path.iterdir()) == ["a.txt"]
 
 
+@pytest.mark.skipif(not DIR_HANDLES, reason="writes through paths here, not a folder handle")
 def test_a_folder_moved_during_the_write_is_not_renamed_into(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -10,10 +10,12 @@ import threading
 
 import pytest
 from prompt_toolkit.application import create_app_session
+from prompt_toolkit.application.current import set_app
 from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.key_binding import KeyPress
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.output import DummyOutput
-from rich.console import Console
 from tests.conftest import BASE_URL
 from tests.support.screen import Screen
 from tests.support.wait import until
@@ -23,7 +25,7 @@ from xllama_remote.harness.agent_types import AgentEvent
 from xllama_remote.harness.sessions import display_timeline
 from xllama_remote.ui.fullscreen import FullscreenChat
 from xllama_remote.ui.repl import Repl, ReplState
-from xllama_remote.ui.transcript import _Markdown
+from xllama_remote.ui.transcript import _layout_console, _Markdown
 
 HISTORY = [
     {"role": "system", "content": "rules"},
@@ -105,24 +107,31 @@ def test_ctrl_o_opens_the_whole_output_and_esc_returns() -> None:
 
         failed: list[BaseException] = []
 
-        def type_keys(keys: str) -> None:
-            # On the chat's own loop: a pipe input is not thread-safe (Windows'
-            # reader and this thread raced, and a key was lost there).
+        def press(key: Keys) -> None:
+            # The key itself, on the chat's own loop: what is tested is the
+            # viewer's bindings, not how a terminal spells the key (Windows'
+            # pipe input lost the escape sequence of an arrow).
+            def feed() -> None:
+                with set_app(chat._app):  # this thread's context has no app
+                    chat._app.key_processor.feed(KeyPress(key))
+                    chat._app.key_processor.process_keys()
+
             loop = chat._app.loop
             assert loop is not None
-            loop.call_soon_threadsafe(inp.send_text, keys)
+            loop.call_soon_threadsafe(feed)
 
         def drive() -> None:
             try:
-                assert until(lambda: chat._app.is_running)
-                type_keys("\x0f")  # Ctrl+O: the newest output
-                assert until(lambda: "2/2" in heading()), heading()
+                # Drawn once: the keys go to what is on screen.
+                assert until(lambda: chat._app.render_counter > 0), "not drawn"
+                press(Keys.ControlO)  # Ctrl+O: the newest output
+                assert until(lambda: "2/2" in heading()), "open: " + heading()
                 seen.append(heading().split("   ")[1])
-                type_keys("\x1b[D")  # ← to the older output
-                assert until(lambda: "1/2" in heading()), heading()
+                press(Keys.Left)  # ← to the older output
+                assert until(lambda: "1/2" in heading()), "older: " + heading()
                 seen.append(heading().split("   ")[1])
-                type_keys("\x1b")
-                assert until(lambda: chat._app.layout is chat._layout)
+                press(Keys.Escape)
+                assert until(lambda: chat._app.layout is chat._layout), "closed: " + heading()
                 seen.append("viewer" if chat._app.layout is not chat._layout else "chat")
             except BaseException as exc:  # reported below, after the chat has ended
                 failed.append(exc)
@@ -140,11 +149,11 @@ def test_ctrl_o_opens_the_whole_output_and_esc_returns() -> None:
 
 def test_code_blocks_are_highlighted_and_prose_stays_uncoloured() -> None:
     doc = _Markdown("Some **bold** prose.\n\n```python\ndef f():\n    return 1\n```\n")
-    rows = doc.rows(Console(width=60))
+    rows = doc.rows(_layout_console(60))
     styles = {style for row in rows for style, *_ in row}
     assert any(style.startswith("fg:ansi") for style in styles)
     prose = rows[0]
     assert all("fg:" not in style for style, *_ in prose)
     assert "".join(text for _, text, *_ in rows[2]) == "│ def f():"
-    plain = _Markdown("```\nno language\n```\n").rows(Console(width=60))
+    plain = _Markdown("```\nno language\n```\n").rows(_layout_console(60))
     assert all("fg:" not in style for row in plain for style, *_ in row)
