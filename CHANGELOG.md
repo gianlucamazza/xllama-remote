@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The tests no longer depend on your terminal settings.** With `FORCE_COLOR=0` (rich forces colour for any non-empty value) six rendering tests failed, and with `NO_COLOR=1 TERM=dumb` two did. An autouse fixture in `tests/conftest.py` now clears the colour and terminal variables rich, prompt_toolkit and xlr read and pins `COLUMNS`/`LINES`, so every test starts from the same settings; a test that needs one sets it itself (#172).
 - **An unusable runtime directory is explained.** Where platformdirs finds no runtime directory it can use (no `/run/user/<uid>` and an unsafe temporary fallback, as in some containers and `su` shells), `xlr daemon start` printed a `PermissionError` traceback. It now fails with one line that says to set `XDG_RUNTIME_DIR` to a directory only you can use, and the commands that only look for a running daemon (`xlr`, `xlr run`, `xlr daemon status`) treat it as no daemon instead of crashing (#173).
 
+### Security
+
+- **`allow_shell` needs the sandbox.** With `sandbox = "auto"` (the default) and no OS sandbox (bubblewrap missing or unable to create one), a command matching `allow_shell` ran without asking and unconfined, with only a one-time notice. Such a config is now refused when it loads, with a message naming `allow_shell` and the sandbox, and `xlr doctor` fails its sandbox check; make bubblewrap work, remove `allow_shell`, or set `sandbox = "off"` to run those commands unconfined on purpose. `sandbox = "bwrap"` still refuses to run commands without a sandbox (#171).
+
 ## [0.13.1] - 2026-12-02
 
 Since v0.13.0, tagged `v0.13.1`: `xlr model show` prints the environment placement.
