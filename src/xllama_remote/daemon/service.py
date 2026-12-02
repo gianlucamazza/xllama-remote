@@ -524,6 +524,7 @@ class Service:
             "max_tokens": st.max_tokens,
             "max_tools": st.max_tools,
             "reasoning": st.reasoning,
+            "model_calls_tools": st.model_calls_tools,
             "context": current.runtime.context_tokens()[0],
             "context_reported": current.runtime.context_reported is not None,
         }

@@ -250,3 +250,15 @@ def test_a_queued_turn_shows_its_place_a_timeout_is_busy_and_a_full_queue_says_s
         service.gate.release_waiting()
     console.gate.set()
     _wait_idle(service, holder)
+
+
+def test_an_attached_client_learns_when_the_model_cannot_call_tools(tmp_path: Path) -> None:
+    """The daemon's session state carries model_calls_tools (the backend's own
+    'no', models.backend_refuses_tools), so an attached header can say it."""
+    http, service, _store, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
+    sid = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    rt = _remote(http, sid)
+    assert rt.state.model_calls_tools is True
+    service.sessions[sid].runtime.state.model_calls_tools = False
+    rt.sync()
+    assert rt.state.model_calls_tools is False

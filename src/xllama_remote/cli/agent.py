@@ -24,7 +24,7 @@ from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.agent_types import DEFAULT_MAX_STEPS, AgentEvent
 from xllama_remote.harness.hooks import HookSpec
 from xllama_remote.harness.language import NAMES
-from xllama_remote.harness.models import ModelProfile
+from xllama_remote.harness.models import ModelProfile, backend_refuses_tools
 from xllama_remote.harness.permissions import NO_READ_NAMES, ApprovalRequest, Mode, Permissions
 from xllama_remote.harness.sandbox import SandboxMode
 from xllama_remote.harness.tools import Tool, control, get_tools
@@ -211,6 +211,14 @@ def warn_language(model: str | None, profile: ModelProfile, language: str | None
         output.err().print(f"[yellow]note:[/] {escape(output.literal(note))}", highlight=False)
 
 
+def no_tools_note(model: str | None) -> str:
+    """What a run says when the backend reports that its model cannot call tools."""
+    return (
+        f"the backend reports that {model} cannot call tools: replies come without tools; "
+        "/model to switch to a model that can"
+    )
+
+
 def mode_for(accept_edits: bool, yolo: bool) -> Mode:
     return "yolo" if yolo else "accept-edits" if accept_edits else "default"
 
@@ -236,13 +244,19 @@ def make_agent(
         raise ConfigError(str(exc)) from exc
     if tools != "none":
         tool_list += extra_tools or []
-    if profile and tool_list and not profile.tools and model not in _WARNED:
-        _WARNED.add(model or "")
+    if profile and tool_list and not profile.tools:
         source = profile.sources.get("tools", "default")
-        output.err().print(
-            f"[yellow]note:[/] {model} is not known to support tool calls (source: {source}); "
-            f'set [models."{model}"] tools = true if it does.'
-        )
+        if backend_refuses_tools(profile):
+            tool_list = []
+            if model not in _WARNED:
+                _WARNED.add(model or "")
+                output.err().print(f"[yellow]note:[/] {no_tools_note(model)}", highlight=False)
+        elif model not in _WARNED:
+            _WARNED.add(model or "")
+            output.err().print(
+                f"[yellow]note:[/] {model} is not known to support tool calls (source: {source}); "
+                f'set [models."{model}"] tools = true if it does.'
+            )
     perms = permissions(cwd, mode)
     note_sandbox(perms, tool_list)
     has_web = any(t.name in WEB_TOOLS for t in tool_list)

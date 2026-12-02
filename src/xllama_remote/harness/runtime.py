@@ -29,7 +29,7 @@ from xllama_remote.harness.compaction import SUMMARY_TOKENS, CompactionError, co
 from xllama_remote.harness.context import FitState, estimate_tokens, fit, reply_reserve
 from xllama_remote.harness.language import normalize
 from xllama_remote.harness.model_choice import ModelChoice
-from xllama_remote.harness.models import ModelProfile, reply_budget
+from xllama_remote.harness.models import ModelProfile, backend_refuses_tools, reply_budget
 from xllama_remote.harness.permissions import ApprovalRequest, Decision
 from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.sessions import Session
@@ -56,6 +56,9 @@ class ConversationState:
     max_tools: int = 6
     n_ctx: int = 2048
     reasoning: bool = False  # the model thinks before answering (reply budget, notes)
+    # False when the backend reports that the model cannot call tools: its
+    # turns offer none whatever the tool profile (models.backend_refuses_tools).
+    model_calls_tools: bool = True
     full_noted: bool = False  # "history no longer fits" said since the last compaction
     # The model profile's; unset fields are the backend's default.
     sampling: Sampling = field(default_factory=Sampling)
@@ -130,6 +133,7 @@ class RuntimeBase(Generic[S]):
         st.reasoning = prof.reasoning
         st.sampling = prof.sampling
         st.model_name = model_name(prof, prof.id)
+        st.model_calls_tools = not backend_refuses_tools(prof)
 
     def model_choices(self) -> tuple[list[ModelChoice], str | None]:
         """The models a switch can pick from ([] when the backend lists none),
@@ -262,10 +266,17 @@ class SessionRuntime(RuntimeBase[S]):
             )
         warnings = []
         if prof is not None and st.agent and not prof.tools:
-            warnings.append(
-                f"{model} is not known to support tool calls: /tools none for plain "
-                f'chat, or set [models."{model}"] tools = true if it does'
-            )
+            if backend_refuses_tools(prof):
+                # The backend says so: its turns run without tools (make_agent).
+                warnings.append(
+                    f"the backend reports that {model} cannot call tools: replies come "
+                    "without tools; /model to switch to a model that can"
+                )
+            else:
+                warnings.append(
+                    f"{model} is not known to support tool calls: /tools none for plain "
+                    f'chat, or set [models."{model}"] tools = true if it does'
+                )
         return ModelSwitch(model, previous, notes=tuple(notes), warnings=tuple(warnings))
 
     def set_tools(self, profile: str) -> None:

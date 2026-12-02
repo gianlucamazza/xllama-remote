@@ -123,3 +123,23 @@ def test_picker_only_switches_on_a_different_model(tmp_path: Path) -> None:
     repl.switch_model = switch
     repl.run()
     switch.assert_called_once_with("big")
+
+
+def test_switching_to_a_model_the_backend_says_cannot_call_tools_says_replies_come_without(
+    tmp_path: Path,
+) -> None:
+    """xllama reports per model whether it can call tools; its 'no' is a fact,
+    and the turn runs without tools (make_agent), not a guess to override."""
+    err = io.StringIO()
+    repl = _repl(tmp_path, err, lines=["/model big", "/exit"])
+    repl.profile_for = lambda m: models.resolve(
+        m,
+        backend="xllama",
+        entry={"id": m, "capabilities": {"tools": False}},
+        overrides={},
+        database={},
+    )
+    repl.run()
+    text = err.getvalue()
+    assert "the backend reports that big cannot call tools: replies come without tools" in text
+    assert "not known to support tool calls" not in text

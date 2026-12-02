@@ -247,11 +247,12 @@ def row_status(row: ModelChoice, *, current: str | None = None) -> str:
 
 
 def row_abilities(row: ModelChoice) -> str:
-    """What the backend says the model can do: ``tools · reasoning`` ('' for
-    nothing reported)."""
-    return " · ".join(
-        word for word, flag in (("tools", row.tools), ("reasoning", row.reasoning)) if flag
-    )
+    """What the backend says the model can do: ``tools · reasoning``, ``no
+    tools`` when it reports that the model cannot call them ('' for nothing
+    reported)."""
+    words = ["tools" if row.tools else "no tools" if row.tools is False else ""]
+    words.append("reasoning" if row.reasoning else "")
+    return " · ".join(word for word in words if word)
 
 
 def row_name(row: ModelChoice) -> str:

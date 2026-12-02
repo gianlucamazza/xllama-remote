@@ -117,6 +117,8 @@ class RemoteRuntime(RuntimeBase[S]):
                 setattr(st, name, remote[name])
         if isinstance(remote.get("reasoning"), bool):
             st.reasoning = remote["reasoning"]
+        if isinstance(remote.get("model_calls_tools"), bool):
+            st.model_calls_tools = remote["model_calls_tools"]
 
     def sync(self) -> None:
         """Read the daemon's view: settings and the saved messages."""
