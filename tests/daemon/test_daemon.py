@@ -20,6 +20,7 @@ from starlette.testclient import TestClient
 from typer.testing import CliRunner
 
 from tests.conftest import cli_output
+from tests.support.token import token_file, write_token
 from xllama_remote.api.errors import ConfigError, XlrError
 from xllama_remote.cli import app
 from xllama_remote.daemon import app as app_mod
@@ -33,7 +34,10 @@ TOKEN = "t" * 43
 
 def _client(**headers: str) -> TestClient:
     asgi = app_mod.build(
-        token=TOKEN, bind="127.0.0.1", port=PORT, allowed_hosts=app_mod.loopback_hosts(PORT)
+        token=token_file(TOKEN),
+        bind="127.0.0.1",
+        port=PORT,
+        allowed_hosts=app_mod.loopback_hosts(PORT),
     )
     return TestClient(asgi, base_url=f"http://127.0.0.1:{PORT}", headers=headers)
 
@@ -214,7 +218,10 @@ def _call(
 
 def _asgi() -> object:
     return app_mod.build(
-        token=TOKEN, bind="127.0.0.1", port=PORT, allowed_hosts=app_mod.loopback_hosts(PORT)
+        token=token_file(TOKEN),
+        bind="127.0.0.1",
+        port=PORT,
+        allowed_hosts=app_mod.loopback_hosts(PORT),
     )
 
 
@@ -274,10 +281,10 @@ def test_two_first_starts_agree_on_one_token(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = tmp_path / "daemon-token"
-    real_read = auth.read
+    real_read = auth._read
     calls = 0
 
-    def racing_read(p: Path) -> str:
+    def racing_read(p: Path) -> tuple[str, auth.FileKey]:
         nonlocal calls
         calls += 1
         if calls == 1:  # the other process creates the file right after our miss
@@ -287,7 +294,7 @@ def test_two_first_starts_agree_on_one_token(
             raise FileNotFoundError(p)
         return real_read(p)
 
-    monkeypatch.setattr(auth, "read", racing_read)
+    monkeypatch.setattr(auth, "_read", racing_read)
     assert auth.ensure(path) == "o" * 43
     assert path.read_text().strip() == "o" * 43
     assert [p.name for p in tmp_path.iterdir()] == ["daemon-token"]
@@ -364,6 +371,102 @@ def test_a_real_daemon_serves_and_cleans_up_on_every_stop_signal(tmp_path: Path,
             proc.kill()
             proc.wait()
     assert not state_file.exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="signals")
+def test_a_rotation_takes_effect_in_a_running_daemon_without_a_restart(tmp_path: Path) -> None:
+    env = {
+        **os.environ,
+        "XDG_CONFIG_HOME": str(tmp_path / "cfg"),
+        "XDG_RUNTIME_DIR": str(tmp_path / "run"),
+        "XLR_BASE_URL": "http://xbox.invalid:11434/v1",  # never contacted: no turn runs
+    }
+    (tmp_path / "run").mkdir(mode=0o700)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "xllama_remote", "daemon", "start", "--port", "0"],
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    state_file = tmp_path / "run" / "xlr" / "daemon.json"
+    token_path = tmp_path / "cfg" / "xlr" / "daemon-token"
+    try:
+        for _ in range(200):
+            if state_file.exists():
+                break
+            time.sleep(0.05)
+        url = f"http://127.0.0.1:{json.loads(state_file.read_text())['port']}/health"
+        old = token_path.read_text().strip()
+        assert httpx.get(url, headers={"authorization": f"Bearer {old}"}).status_code == 200
+        rotated = subprocess.run(
+            [sys.executable, "-m", "xllama_remote", "daemon", "token", "--rotate"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        new = token_path.read_text().strip()
+        assert new != old
+        assert httpx.get(url, headers={"authorization": f"Bearer {old}"}).status_code == 401
+        assert httpx.get(url, headers={"authorization": f"Bearer {new}"}).status_code == 200
+        assert proc.poll() is None  # the same process: no restart
+        assert rotated.stdout.strip() == str(token_path)
+        assert "next request" in rotated.stderr
+        proc.send_signal(signal.SIGTERM)
+        out, err = proc.communicate(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    for shown in (rotated.stdout, rotated.stderr, out, err):
+        assert old not in shown and new not in shown
+
+
+def test_the_app_follows_the_token_file(tmp_path: Path) -> None:
+    path = tmp_path / "daemon-token"
+    client = TestClient(
+        app_mod.build(
+            token=token_file("a" * 43, path),
+            bind="127.0.0.1",
+            port=PORT,
+            allowed_hosts=app_mod.loopback_hosts(PORT),
+        ),
+        base_url=f"http://127.0.0.1:{PORT}",
+    )
+
+    def status(token: str) -> int:
+        return client.get("/health", headers={"authorization": f"Bearer {token}"}).status_code
+
+    assert status("a" * 43) == 200
+    auth.rotate(path)
+    rotated = auth.read(path)
+    assert status("a" * 43) == 401 and status(rotated) == 200
+    with path.open("w") as fh:  # an edit in place: the same file, another length
+        fh.write("b" * 50 + "\n")
+    assert status(rotated) == 401 and status("b" * 50) == 200
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+def test_an_unusable_token_file_accepts_no_token_until_fixed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "daemon-token"
+    token = token_file("a" * 43, path)
+    assert token.current() == "a" * 43
+    path.chmod(0o644)  # readable by others: no longer a secret
+    with caplog.at_level("WARNING", logger="xllama_remote.daemon.auth"):
+        assert token.current() is None
+        assert token.current() is None  # logged once, not on every request
+    path.unlink()
+    with caplog.at_level("WARNING", logger="xllama_remote.daemon.auth"):
+        assert token.current() is None
+    assert len(caplog.records) == 2
+    assert "open to other users" in caplog.records[0].getMessage()
+    assert all("a" * 43 not in r.getMessage() for r in caplog.records)
+    assert not auth.matches(token.current(), f"Bearer {'a' * 43}")
+    write_token(path, "c" * 43)
+    assert token.current() == "c" * 43
 
 
 def test_a_long_token_path_is_printed_on_one_line(

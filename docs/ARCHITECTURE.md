@@ -66,7 +66,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `ui/doctor` | Config → TCP → `/health` → `/v1/models` → one-token chat |
 | `ui/render` | Streamed replies and agent events for humans and scripts (`-o`) |
 | `ui/output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |
-| `daemon/` | `xlr daemon` (optional `[daemon]` extra, [ADR 0001](adr/0001-local-daemon.md)): Starlette app on loopback (or a private LAN address with `--allow-lan`) behind a Host/Origin allowlist and a bearer token (`0600` file), single instance by a lock held for its lifetime, state file for other processes; `service` runs sessions and turns (see [Local daemon](#local-daemon)), `turn_end` writes and reads back the `done` event that ends a turn |
+| `daemon/` | `xlr daemon` (optional `[daemon]` extra, [ADR 0001](adr/0001-local-daemon.md)): Starlette app on loopback (or a private LAN address with `--allow-lan`) behind a Host/Origin allowlist and a bearer token (`0600` file, read again when it changes, so a rotation needs no restart), single instance by a lock held for its lifetime, state file for other processes; `service` runs sessions and turns (see [Local daemon](#local-daemon)), `turn_end` writes and reads back the `done` event that ends a turn |
 | `daemon/codes`, `daemon/turnlog` | Every API error code in one place (the web client branches on them by value; a test checks it); a turn's event log and pending approvals |
 | `harness/cancel` | Cooperative cancel of a turn on another thread: checked between steps, before each tool call and on every streamed line |
 | `cli/state` | What every command shares: `State` (config, client, model profiles), the common options, `fail` |

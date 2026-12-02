@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **A rotated daemon token takes effect without a restart.** `xlr daemon token --rotate` replaced the token file, but a running daemon kept accepting the old token until it was restarted, so a rotation after a leak did nothing until then. The daemon now checks the token file on each request (one `lstat`) and reads it again when it changed: the old token gets `401` from the next request and the new one is accepted. A token file that can no longer be used (removed, open to other users, not valid) accepts no token until it is fixed, and the daemon logs why, never the token. `--rotate` now says the running daemon refuses the old token from its next request (#178).
+
 ## [0.13.1] - 2026-12-02
 
 Since v0.13.0, tagged `v0.13.1`: `xlr model show` prints the environment placement.
