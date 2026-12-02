@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **xlr works on Windows, and CI runs the suite on Windows and macOS** (#175). The tests had run on Ubuntu only; a Windows job found these, now fixed:
+  - every session check after a write said "changed on disk": the revision was taken from the writing handle (`os.fstat`), which on Windows disagrees with the path's `stat` until the handle closes. It is now read by path, under the store lock, once the file is closed;
+  - `xlr run` piped or with `-o json` raised `UnicodeEncodeError`: a Windows pipe gets the ANSI code page, which holds neither xlr's marks (`●`, `⎿`) nor most replies. xlr writes stdout and stderr as UTF-8 on every OS;
+  - tool lines and approval prompts showed absolute paths: `short_paths` knew only `/`; it now uses the OS's separators and roots;
+  - the full-screen chat was laid out one column narrower than its window where Rich saw a legacy Windows console; its layout consoles are never one;
+  - Ctrl+Break or closing the console window (`SIGBREAK`) ended `xlr daemon start` without removing its state file; it is now handled like `SIGTERM` and `SIGHUP`.
+
+  macOS needed no product change. The CI jobs do not set `XLR_REQUIRE_SANDBOX` (bubblewrap is Linux-only, and the sandbox tests skip on `sandbox.probe()`); the shell-completion answers for bash, zsh, fish and PowerShell are tested on all three systems.
+
 ## [0.13.1] - 2026-12-02
 
 Since v0.13.0, tagged `v0.13.1`: `xlr model show` prints the environment placement.
