@@ -164,6 +164,42 @@ def test_modes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert sandbox.active("off") is False
 
 
+def test_unconfined_notice_follows_auto_and_the_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Clients (TUI, xlr run, the daemon event stream) share this wording."""
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(False, "no bwrap"))
+    notice = sandbox.unconfined_notice("auto")
+    assert notice is not None and "without an OS sandbox" in notice and "no bwrap" in notice
+    assert sandbox.unconfined_notice("off") is None
+    assert sandbox.unconfined_notice("bwrap") is None
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(True, "/usr/bin/bwrap"))
+    assert sandbox.unconfined_notice("auto") is None
+
+
+def test_confinement_says_how_the_shell_runs_and_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The daemon's ``shell`` state field (#170): confined, or not with the
+    probe's reason; ``bwrap`` without one refuses rather than runs unconfined."""
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(False, "no bwrap"))
+    assert sandbox.confinement("auto") == sandbox.Confinement(False, "no bwrap")
+    assert sandbox.confinement("off") == sandbox.Confinement(False, 'sandbox = "off"')
+    refused = sandbox.confinement("bwrap")
+    assert refused.refused and not refused.confined and refused.reason is not None
+    assert "no bwrap" in refused.reason
+    monkeypatch.setattr(sandbox, "probe", lambda: sandbox.Status(True, "/usr/bin/bwrap"))
+    assert sandbox.confinement("auto") == sandbox.Confinement(True)
+    assert sandbox.confinement("bwrap") == sandbox.Confinement(True)
+
+
+def test_confinement_round_trips_through_json() -> None:
+    for state in (
+        sandbox.Confinement(True),
+        sandbox.Confinement(False, "no bwrap"),
+        sandbox.Confinement(False, "why", refused=True),
+    ):
+        assert sandbox.Confinement.from_json(state.as_json()) == state
+    assert sandbox.Confinement.from_json(None) is None
+    assert sandbox.Confinement.from_json({"reason": "no confined field"}) is None
+
+
 def test_required_sandbox_refuses_to_run_unconfined(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -178,20 +178,20 @@ def sandbox_read(raw: object) -> list[Path]:
 
 
 def note_sandbox(perms: Permissions, tool_list: list[Tool]) -> None:
-    """Say once when shell commands will run unconfined under ``sandbox = "auto"``."""
+    """Say once on this process's stderr when shell commands will run unconfined.
+
+    The same wording is a turn ``warning`` from the agent, which attached
+    clients see. ``make_agent`` calls this only when it has no ``on_event``,
+    so a direct session is not told twice; the daemon still prints here.
+    """
     global _SANDBOX_NOTED
-    if perms.sandbox != "auto" or _SANDBOX_NOTED:
+    if _SANDBOX_NOTED or not any(t.name == "run_shell" for t in tool_list):
         return
-    if not any(t.name == "run_shell" for t in tool_list):
+    notice = sandbox.unconfined_notice(perms.sandbox)
+    if notice is None:
         return
-    status = sandbox.probe()
-    if not status.available:
-        _SANDBOX_NOTED = True
-        output.err().print(
-            f"[yellow]note:[/] shell commands run without an OS sandbox ({status.reason}); "
-            'set [agent] sandbox = "off" to silence this or "bwrap" to require it.',
-            highlight=False,
-        )
+    _SANDBOX_NOTED = True
+    output.err().print(f"[yellow]note:[/] {notice}", highlight=False)
 
 
 def hook_specs() -> list[HookSpec]:
@@ -267,7 +267,8 @@ def make_agent(
                 f'set [models."{model}"] tools = true if it does.'
             )
     perms = permissions(cwd, mode)
-    note_sandbox(perms, tool_list)
+    if on_event is None:
+        note_sandbox(perms, tool_list)
     has_web = any(t.name in WEB_TOOLS for t in tool_list)
     if has_web and not web_extract.available() and "web-extract" not in _WARNED:
         _WARNED.add("web-extract")

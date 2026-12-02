@@ -27,6 +27,7 @@ from xllama_remote.harness.agent import Agent
 from xllama_remote.harness.hooks import HookSpec
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.runtime import ConversationState, SessionRuntime
+from xllama_remote.harness.sandbox import SandboxMode
 from xllama_remote.harness.sessions import Session, SessionStore
 from xllama_remote.harness.tools import get_tools
 
@@ -77,10 +78,12 @@ def _setup(
     hooks: list[HookSpec] | None = None,
     backend_kind: str = "openai",
     downloadable: Sequence[CatalogItem] | None = None,
+    sandbox_mode: SandboxMode = "auto",
 ) -> tuple[TestClient, Service, SessionStore, list[list[str]]]:
     """``models``: what the backend lists, wired as ``xlr daemon start`` does
     (the runtimes' switch checks and ``GET /v1/models``); None lists nothing.
-    ``downloadable``: the console's ``/api/catalog`` (None: it has none)."""
+    ``downloadable``: the console's ``/api/catalog`` (None: it has none).
+    ``sandbox_mode``: ``[agent] sandbox`` for the agents and the state."""
     store = SessionStore(tmp_path / "sessions")
     client = XllamaClient(BASE_URL, transport=httpx.MockTransport(console))
     closed: list[str] = []
@@ -96,7 +99,7 @@ def _setup(
             return Agent(
                 client,
                 tools=get_tools(s.tools),
-                permissions=Permissions(cwd or tmp_path),
+                permissions=Permissions(cwd or tmp_path, sandbox=sandbox_mode),
                 model=s.model,
                 hooks=hooks,
             )
@@ -107,6 +110,7 @@ def _setup(
             runtime.list_models = lambda: list(models)
         runtime.list_catalog = lambda: downloadable
         runtime.backend_kind = backend_kind
+        runtime.sandbox_mode = lambda: sandbox_mode
         return runtime, lambda: closed.append(session.id)
 
     published: list[list[str]] = []

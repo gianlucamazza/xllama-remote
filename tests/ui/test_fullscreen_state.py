@@ -75,6 +75,20 @@ def test_warnings_keep_their_role() -> None:
     assert screen.roles == ["warning", "warning", "warning"]
 
 
+def test_unconfined_sandbox_warning_is_shown_in_the_transcript() -> None:
+    """The attached TUI draws the turn warning, not only the daemon's stderr."""
+    notice = (
+        "shell commands run without an OS sandbox (no bwrap); "
+        'set [agent] sandbox = "off" to silence this or "bwrap" to require it.'
+    )
+    screen = Screen()
+    with XllamaClient(BASE_URL) as client:
+        repl = _repl(client, screen)
+        repl.agent_event(AgentEvent("warning", notice, {}))
+    assert "without an OS sandbox" in screen.transcript
+    assert screen.roles == ["warning"]
+
+
 def test_queue_status_line_shows_and_clears() -> None:
     screen = Screen()
     with XllamaClient(BASE_URL) as client:

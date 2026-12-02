@@ -24,6 +24,8 @@ def chat_header(repl: Repl) -> ChatHeader:
     notices = []
     if capacity > 0 and used * 100 >= capacity * 85:
         notices.append(f"ctx {'' if reported else '~'}{used * 100 // capacity}%")
+    if (shell := repl.shell_notice()) is not None:
+        notices.append(shell)
     if repl.session is None:
         notices.append("not saved")
     return ChatHeader(
