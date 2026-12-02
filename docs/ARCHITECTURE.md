@@ -31,7 +31,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `api/catalog` | xllama catalogue: `n_ctx`, display name, kind, role and tool capability per model id, for servers that report less; `facts`/`is_chat` prefer what `/v1/models` reports (#572) and keep embedding and image models out of the chat pick. Never a source of download suggestions: those come from the console's `GET /api/catalog` |
 | `api/discovery` | `xlr discover`: TCP connect + `/health` over a private range (this network via the Linux netmask when it has ≤1024 addresses, else the /24 around this machine), xllama replies only |
 | `api/errors` | Typed errors, each with a stable exit code |
-| `api/atomic` | `replace_file`: a temporary file in the same folder, flushed and renamed over the target (config, draft history, the models.dev cache) |
+| `api/atomic` | `replace_file`: a temporary file in the same folder, flushed and renamed over the target, through a handle on the folder on POSIX, with an optional check before writing and before the rename (config, draft history, the models.dev cache, `write_file`/`edit_file`) |
 | `api/sse` | `data:` frames with `[DONE]` tracking; NDJSON for `/api/pull` |
 | `api/sampling` | `Sampling` (temperature, top_p, top_k, repetition_penalty) and which fields a server takes: the OpenAI ones everywhere, more only where xllama's `/health` `sampling` lists them; the client negotiates once, lazily |
 | `api/wire` | The chat wire format, no I/O: `Completion`, `ToolCall`, `StreamEvent`, `ModelInfo` and their parsers (replies, tool calls, usage, reasoning fields) |
@@ -66,7 +66,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `ui/doctor` | Config → TCP → `/health` → `/v1/models` → one-token chat |
 | `ui/render` | Streamed replies and agent events for humans and scripts (`-o`) |
 | `ui/output` | stdout for data, stderr for diagnostics, `--json`, `NO_COLOR` |
-| `daemon/` | `xlr daemon` (optional `[daemon]` extra, [ADR 0001](adr/0001-local-daemon.md)): Starlette app on loopback (or a private LAN address with `--allow-lan`) behind a Host/Origin allowlist and a bearer token (`0600` file), single instance by a lock held for its lifetime, state file for other processes; `service` runs sessions and turns (see [Local daemon](#local-daemon)), `turn_end` writes and reads back the `done` event that ends a turn |
+| `daemon/` | `xlr daemon` (optional `[daemon]` extra, [ADR 0001](adr/0001-local-daemon.md)): Starlette app on loopback (or a private LAN address with `--allow-lan`) behind a Host/Origin allowlist and a bearer token (`0600` file, read again when it changes, so a rotation needs no restart), single instance by a lock held for its lifetime, state file for other processes; `service` runs sessions and turns (see [Local daemon](#local-daemon)), `turn_end` writes and reads back the `done` event that ends a turn |
 | `daemon/codes`, `daemon/turnlog` | Every API error code in one place (the web client branches on them by value; a test checks it); a turn's event log and pending approvals |
 | `harness/cancel` | Cooperative cancel of a turn on another thread: checked between steps, before each tool call and on every streamed line |
 | `cli/state` | What every command shares: `State` (config, client, model profiles), the common options, `fail` |

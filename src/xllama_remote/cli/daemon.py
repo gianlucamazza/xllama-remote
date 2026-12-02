@@ -235,4 +235,7 @@ def token_cmd(
         fail(exc)
     output.out().print(str(path), markup=False)
     if rotate:
-        output.err().print("token replaced; restart a running daemon to use it", highlight=False)
+        output.err().print(
+            "token replaced; a running daemon refuses the old one from its next request",
+            highlight=False,
+        )

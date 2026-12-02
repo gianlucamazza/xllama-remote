@@ -17,6 +17,7 @@ from starlette.testclient import TestClient
 
 from tests.conftest import BASE_URL
 from tests.support.sse import _chunk, _sse
+from tests.support.token import token_file
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.wire import CatalogItem, ModelInfo
 from xllama_remote.daemon import app as app_mod
@@ -127,7 +128,7 @@ def _setup(
     )
     client.compute_gate = service.gate.hold  # as `xlr daemon start` wires it
     asgi = app_mod.build(
-        token=TOKEN,
+        token=token_file(TOKEN),
         bind="127.0.0.1",
         port=PORT,
         allowed_hosts=app_mod.loopback_hosts(PORT),
