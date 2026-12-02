@@ -13,7 +13,7 @@ import typer
 from xllama_remote.api import config as cfgmod
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.errors import ConfigError, XlrError
-from xllama_remote.cli.agent import make_agent, mode_for, new_mcp_hub
+from xllama_remote.cli.agent import make_agent, mode_for, new_mcp_hub, sandbox_mode
 from xllama_remote.cli.state import JsonOpt, State, fail, state
 from xllama_remote.daemon import DEFAULT_PORT, auth
 from xllama_remote.daemon import state as state_mod
@@ -83,6 +83,7 @@ def _open_runtime(st: State, client: XllamaClient) -> OpenRuntime:
             runtime.list_models = lambda: st.models_or_empty(client, refresh=True)
             runtime.list_catalog = lambda: st.catalog_or_empty(client)
             runtime.backend_kind = st.backend(client)
+            runtime.sandbox_mode = sandbox_mode  # the state's "shell" field
             session.set_model(model)  # the header holds the model actually used
         except BaseException:
             stack.close()  # the MCP servers it started, whatever failed after

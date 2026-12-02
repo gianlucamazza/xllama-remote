@@ -45,6 +45,7 @@ from xllama_remote.harness.runtime import (
     NotCompacted,
     RuntimeBase,
 )
+from xllama_remote.harness.sandbox import Confinement
 
 S = TypeVar("S", bound=ConversationState)
 RECONNECTS = 5  # event stream drops in a row resumed with Last-Event-ID before giving up
@@ -79,6 +80,7 @@ class RemoteRuntime(RuntimeBase[S]):
         self.list_models: Callable[[], Sequence[ModelInfo]] | None = None
         self.list_catalog: Callable[[], Downloadable] | None = None
         self.backend_kind = "openai"
+        self._shell: Confinement | None = None  # the daemon's, from its state
         self._full = False
         # Where a turn's ``queue`` events go when the turn itself takes no
         # agent events (a chat turn); the REPL shows them as a status line.
@@ -119,6 +121,14 @@ class RemoteRuntime(RuntimeBase[S]):
             st.reasoning = remote["reasoning"]
         if isinstance(remote.get("model_calls_tools"), bool):
             st.model_calls_tools = remote["model_calls_tools"]
+        if "shell" in remote:  # null: this session's tools have no run_shell
+            self._shell = Confinement.from_json(remote["shell"])
+
+    def shell_confinement(self) -> Confinement | None:
+        """How ``run_shell`` runs in the daemon, where this session's commands
+        run (``shell`` in its state); None when its tools have no ``run_shell``
+        or the daemon predates the field."""
+        return self._shell
 
     def sync(self) -> None:
         """Read the daemon's view: settings and the saved messages."""

@@ -432,6 +432,52 @@ const checks = {
     assert.ok(text.includes("without an OS sandbox") && text.includes("no bwrap"), text);
   },
 
+  async "an unconfined shell on the PC is shown from the session state (#170)"() {
+    const unconfined = { confined: false, reason: "bwrap is not installed", refused: false };
+    let shell = unconfined;
+    const env = boot({ store: { "xlr-open": "A" }, routes: [
+      [isGet("/v1/sessions/A"), () => session("A", false, { tools: "shell", cwd: "/w" })],
+      [isGet("/v1/sessions/A/state"), () => json(200, stateOf({ tools: "shell", cwd: "/w", shell }))],
+      [isPatch("/v1/sessions/A"), () => json(200, stateOf({ tools: "read", cwd: "/w", shell: null }))],
+    ] });
+    await tick();
+    const note = env.get("shell-note");
+    assert.strictEqual(note.hidden, false);
+    assert.ok(note.textContent.includes("without an OS sandbox") &&
+              note.textContent.includes("bwrap is not installed"), note.textContent);
+    // A profile without run_shell: the PATCH reply is the state, and says null.
+    env.get("tools").value = "read";
+    await env.get("tools-form").fire("submit");
+    assert.strictEqual(note.hidden, true);
+    assert.strictEqual(note.textContent, "");
+    // Refused (sandbox = "bwrap" without one) is not "runs unconfined".
+    shell = { confined: false, reason: "sandbox = \"bwrap\" but no bwrap", refused: true };
+    const again = boot({ store: { "xlr-open": "A" }, routes: [
+      [isGet("/v1/sessions/A"), () => session("A", false, { tools: "shell", cwd: "/w" })],
+      [isGet("/v1/sessions/A/state"), () => json(200, stateOf({ tools: "shell", shell }))],
+    ] });
+    await tick();
+    assert.ok(again.get("shell-note").textContent.includes("refused"),
+              again.get("shell-note").textContent);
+  },
+
+  async "a confined shell or a chat session shows no sandbox note"() {
+    const env = boot({ store: { "xlr-open": "A" }, routes: [
+      [isGet("/v1/sessions/A"), () => session("A", false, { tools: "shell", cwd: "/w" })],
+      [isGet("/v1/sessions/A/state"), () => json(200, stateOf({ tools: "shell",
+        shell: { confined: true, reason: null, refused: false } }))],
+    ] });
+    await tick();
+    assert.strictEqual(env.get("shell-note").hidden, true);
+    const chat = boot({ store: { "xlr-open": "B" }, routes: [
+      [isGet("/v1/sessions/B"), () => session("B")],
+    ] });
+    await tick();
+    assert.strictEqual(chat.get("shell-note").hidden, true);
+    // A chat session has no run_shell: its state is not even asked for.
+    assert.ok(!chat.log.some((r) => r.path.endsWith("/state")));
+  },
+
   async "queue event shows and clears the waiting note; Stop cancels"() {
     const env = boot({ store: { "xlr-open": "A" }, routes: [
       [(p) => p === "/v1/sessions/A", () => session("A", true)],

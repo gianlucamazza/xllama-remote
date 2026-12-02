@@ -121,6 +121,42 @@ def active(mode: SandboxMode) -> bool:
     return status.available
 
 
+@dataclass(frozen=True)
+class Confinement:
+    """How ``run_shell`` runs in this process, as a client shows it."""
+
+    confined: bool
+    reason: str | None = None  # why not, when not confined
+    refused: bool = False  # ``sandbox = "bwrap"`` without one: commands fail, none runs
+
+    def as_json(self) -> dict[str, object]:
+        return {"confined": self.confined, "reason": self.reason, "refused": self.refused}
+
+    @classmethod
+    def from_json(cls, raw: object) -> Confinement | None:
+        """The daemon's ``shell`` state field; None when absent or malformed."""
+        if not isinstance(raw, dict) or not isinstance(raw.get("confined"), bool):
+            return None
+        reason = raw.get("reason")
+        return cls(
+            raw["confined"],
+            reason if isinstance(reason, str) else None,
+            raw.get("refused") is True,
+        )
+
+
+def confinement(mode: SandboxMode) -> Confinement:
+    """Whether shell commands run confined under ``mode`` here, and if not, why."""
+    if mode == "off":
+        return Confinement(False, 'sandbox = "off"')
+    status = probe()
+    if status.available:
+        return Confinement(True)
+    if mode == "bwrap":
+        return Confinement(False, f'sandbox = "bwrap" but {status.reason}', refused=True)
+    return Confinement(False, status.reason)
+
+
 def unconfined_notice(mode: SandboxMode) -> str | None:
     """When ``auto`` and bubblewrap cannot run here: the notice for clients.
 
@@ -130,11 +166,11 @@ def unconfined_notice(mode: SandboxMode) -> str | None:
     """
     if mode != "auto":
         return None
-    status = probe()
-    if status.available:
+    state = confinement(mode)
+    if state.confined:
         return None
     return (
-        f"shell commands run without an OS sandbox ({status.reason}); "
+        f"shell commands run without an OS sandbox ({state.reason}); "
         'set [agent] sandbox = "off" to silence this or "bwrap" to require it.'
     )
 

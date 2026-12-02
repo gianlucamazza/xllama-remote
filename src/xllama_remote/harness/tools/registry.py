@@ -159,6 +159,11 @@ def profile_names(profile: str, *, web: bool = False, search: bool = True) -> tu
     return tuple(name for name in names if search or name != "web_search")
 
 
+def profile_has(profile: str, name: str) -> bool:
+    """Whether the ``profile`` offers the built-in tool ``name`` (False for an unknown one)."""
+    return name in PROFILES.get(ALIASES.get(profile, profile), ())
+
+
 def get_tools(profile: str, *, web: bool = False, search: bool = True) -> list[Tool]:
     names = profile_names(profile, web=web, search=search)
     table = _builtin()

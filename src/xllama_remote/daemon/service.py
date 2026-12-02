@@ -513,6 +513,7 @@ class Service:
         """What a client shows about an open session (the REPL's status bar)."""
         st = current.runtime.state
         session = current.runtime.session
+        shell = current.runtime.shell_confinement()
         return {
             "model": st.model,
             "tools": st.tools,
@@ -527,6 +528,9 @@ class Service:
             "model_calls_tools": st.model_calls_tools,
             "context": current.runtime.context_tokens()[0],
             "context_reported": current.runtime.context_reported is not None,
+            # Whether run_shell runs confined in the daemon (null: no run_shell);
+            # the daemon's stderr is not where an attached client looks.
+            "shell": shell.as_json() if shell is not None else None,
         }
 
     def state_of(self, session_id: str, client: str = ANONYMOUS) -> dict[str, Any]:

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import io
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +27,8 @@ from xllama_remote.harness.agent_types import AgentEvent
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
 from xllama_remote.harness.permissions import ApprovalRequest
 from xllama_remote.harness.runtime import ConversationState
+from xllama_remote.ui.fullscreen_session import chat_header
+from xllama_remote.ui.repl import Repl, ReplState
 
 
 def _remote(http: object, sid: str) -> RemoteRuntime[ConversationState]:
@@ -298,3 +301,116 @@ def test_an_attached_client_is_not_told_when_the_shell_is_confined(
     rt.agent_turn("ciao", on_event=seen.append)
     assert _sandbox_warnings(seen) == []
     _wait_idle(service, sid)
+
+
+_NO_BWRAP = sandbox.Status(False, "bwrap is not installed (package: bubblewrap)")
+_BWRAP = sandbox.Status(True, "/usr/bin/bwrap")
+
+
+def test_the_session_state_says_whether_the_shell_is_confined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``GET /v1/sessions/{id}/state`` carries ``shell`` (#170): confined when
+    bubblewrap runs in the daemon, else not, with the probe's reason; null
+    when the session's tools have no run_shell. An attached client reads it."""
+    monkeypatch.setattr(sandbox, "probe", lambda: _BWRAP)
+    http, service, _, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
+    shell = http.post("/v1/sessions", json={"tools": "shell", "cwd": str(tmp_path)}).json()["id"]
+    read = http.post("/v1/sessions", json={"tools": "read", "cwd": str(tmp_path)}).json()["id"]
+    chat = http.post("/v1/sessions", json={"tools": "none"}).json()["id"]
+    assert http.get(f"/v1/sessions/{shell}/state").json()["shell"] == {
+        "confined": True,
+        "reason": None,
+        "refused": False,
+    }
+    assert http.get(f"/v1/sessions/{read}/state").json()["shell"] is None
+    assert http.get(f"/v1/sessions/{chat}/state").json()["shell"] is None
+
+    monkeypatch.setattr(sandbox, "probe", lambda: _NO_BWRAP)
+    assert http.get(f"/v1/sessions/{shell}/state").json()["shell"] == {
+        "confined": False,
+        "reason": _NO_BWRAP.reason,
+        "refused": False,
+    }
+    rt = _remote(http, shell)
+    assert rt.shell_confinement() == sandbox.Confinement(False, _NO_BWRAP.reason)
+    # A model the backend says calls no tools runs no command either.
+    service.sessions[shell].runtime.state.model_calls_tools = False
+    rt.sync()
+    assert rt.shell_confinement() is None
+    service.sessions[shell].runtime.state.model_calls_tools = True
+    rt.sync()
+    rt.set_tools("read")  # the PATCH reply is the state too
+    assert rt.shell_confinement() is None
+    rt.set_tools("all")
+    assert rt.shell_confinement() == sandbox.Confinement(False, _NO_BWRAP.reason)
+
+
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("off", {"confined": False, "reason": 'sandbox = "off"', "refused": False}),
+        (
+            "bwrap",
+            {
+                "confined": False,
+                "reason": f'sandbox = "bwrap" but {_NO_BWRAP.reason}',
+                "refused": True,
+            },
+        ),
+    ],
+)
+def test_the_shell_state_follows_the_sandbox_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: sandbox.SandboxMode, expected: object
+) -> None:
+    monkeypatch.setattr(sandbox, "probe", lambda: _NO_BWRAP)
+    http, _, _, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")), sandbox_mode=mode)
+    sid = http.post("/v1/sessions", json={"tools": "shell", "cwd": str(tmp_path)}).json()["id"]
+    assert http.get(f"/v1/sessions/{sid}/state").json()["shell"] == expected
+
+
+def _attached_repl(rt: RemoteRuntime[ReplState]) -> Repl:
+    def no_factory(_s: ReplState) -> Any:
+        raise AssertionError("the daemon runs the agent")
+
+    return Repl(
+        None,
+        rt.state,
+        session=None,
+        agent_factory=no_factory,
+        input_fn=lambda _p: "/exit",
+        out=io.StringIO(),
+        err=io.StringIO(),
+        runtime=rt,
+    )
+
+
+def test_the_attached_header_says_when_the_shell_is_unconfined(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The terminal attached to a daemon session shows the daemon's state in
+    its header and status line, not only the daemon's own stderr (#170)."""
+    monkeypatch.setattr(sandbox, "probe", lambda: _NO_BWRAP)
+    http, _, _, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")))
+    sid = http.post("/v1/sessions", json={"tools": "shell", "cwd": str(tmp_path)}).json()["id"]
+    rt: RemoteRuntime[ReplState] = RemoteRuntime(DaemonClient.over(http), ReplState(model="m"), sid)
+    rt.sync()
+    repl = _attached_repl(rt)
+    assert "shell unconfined" in chat_header(repl).notices
+    assert "shell unconfined" in repl.status_line()
+
+    monkeypatch.setattr(sandbox, "probe", lambda: _BWRAP)
+    rt.sync()
+    assert not any("shell" in notice for notice in chat_header(repl).notices)
+    assert "shell" not in repl.status_line().replace("tools shell", "")
+
+
+def test_the_attached_header_says_when_shell_commands_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sandbox, "probe", lambda: _NO_BWRAP)
+    http, _, _, _ = _setup(tmp_path, Console(lambda _r: _reply("ok")), sandbox_mode="bwrap")
+    sid = http.post("/v1/sessions", json={"tools": "shell", "cwd": str(tmp_path)}).json()["id"]
+    rt: RemoteRuntime[ReplState] = RemoteRuntime(DaemonClient.over(http), ReplState(model="m"), sid)
+    rt.sync()
+    assert "shell refused" in chat_header(_attached_repl(rt)).notices

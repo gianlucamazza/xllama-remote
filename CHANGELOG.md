@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Attached clients are told when `run_shell` runs without a sandbox** (#170). With `[agent] sandbox = "auto"`, a missing or failing bubblewrap printed a one-time note only on the process stderr. When the shell ran inside the daemon, the TUI, `xlr run` and the web client never saw it. The same wording is now a turn `warning` in the event stream, so every client path shows it; the daemon process still prints it once.
+- **Attached clients are told when `run_shell` runs without a sandbox** (#170). With `[agent] sandbox = "auto"`, a missing or failing bubblewrap printed a one-time note only on the process stderr. When the shell ran inside the daemon, the TUI, `xlr run` and the web client never saw it. The same wording is now a turn `warning` in the event stream, so every client path shows it; the daemon process still prints it once. The daemon's session state (`GET /v1/sessions/{id}/state`) has a `shell` field (`confined`, the probe's `reason` when not, `refused` for `sandbox = "bwrap"` without one; null when the tools have no `run_shell`), and the terminal header and status line (`shell unconfined` or `shell refused`) and the web client (a note above the messages) show it before any command is approved.
 
 ## [0.13.1] - 2026-12-02
 
