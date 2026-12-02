@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Plain chat gets only the environment facts it can use.** With no tools (`-t none`, the evals' chat cases), the `<environment_context>` block still carried the folder and `<git_repo>no</git_repo>`. lfm25-350m answered "what files are here?" with the folder's path and read "no" as a file or repository name (suite v1, Series S: abstain-en-1, abstain-it-9, abstain-multi-it). The plain-chat block now has the date, time zone and OS only, in either placement; the agent path keeps the folder, and its git fact is a sentence (`<git>cwd is inside a git repository</git>`) instead of a bare yes/no. The block is still built once per turn and stored with it.
+
 ## [0.13.1] - 2026-12-02
 
 Since v0.13.0, tagged `v0.13.1`: `xlr model show` prints the environment placement.
