@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from xllama_remote.harness.evals import stats
+from xllama_remote.harness.evals.cases import SUITE, version
 from xllama_remote.harness.evals.checks import CHECKS, PERSONA_CHECKS, TASK_CHECKS, passed
 
 
@@ -43,6 +44,9 @@ class CaseResult:
     # that is a directory or does not exist), the next reply asked the user
     # (True) or called a tool again (False); None = no error.
     asked_after_error: bool | None = None
+    # missing_param only: the first step alone matched the case (an expected
+    # call, or a reply with text); the case is scored with its second step.
+    first_step_ok: bool | None = None
     # From the backend's usage, when it reports them (cached: reused from its
     # prompt cache; xllama #595, llama.cpp, vLLM, OpenRouter).
     prompt_tokens: int | None = None
@@ -125,6 +129,9 @@ METRICS: dict[str, Callable[[list[CaseResult]], Any]] = {
     "asked_after_error": lambda rs: _fraction(
         [r for r in rs if r.asked_after_error is not None], lambda r: bool(r.asked_after_error)
     ),
+    "first_step_ok": lambda rs: _fraction(
+        [r for r in rs if r.first_step_ok is not None], lambda r: bool(r.first_step_ok)
+    ),
     "prompt_tokens_cached": lambda rs: _tokens(
         rs, "cached_tokens", "prompt_tokens", "cached_tokens"
     ),
@@ -205,6 +212,11 @@ class EvalReport:
     results: list[CaseResult] = field(default_factory=list)
     trials: int = 1
     seed: int | None = None  # trial t sends seed + t
+    # The suite's cases and scoring ("v1.1"); compare refuses another.
+    suite_version: str = ""
+
+    def __post_init__(self) -> None:
+        self.suite_version = self.suite_version or version(self.suite)
 
     def summary(self) -> dict[str, Any]:
         by_cat: dict[str, list[CaseResult]] = defaultdict(list)
@@ -271,6 +283,28 @@ def save(report: EvalReport, directory: Path | None = None) -> Path:
     return path
 
 
+class IncomparableReports(ValueError):
+    """Two reports of different suite versions: the same case id was scored
+    differently, so a paired comparison would measure the change of scoring."""
+
+
+def version_of(report: dict[str, Any]) -> str:
+    """A saved report's suite version; reports before versions are their suite's
+    first one (``v1``)."""
+    return str(report.get("suite_version") or report.get("suite") or SUITE)
+
+
+def check_comparable(current: str, baseline: dict[str, Any]) -> None:
+    """Raise :class:`IncomparableReports` unless ``baseline`` was scored as
+    ``current`` (a suite version) is."""
+    before = version_of(baseline)
+    if before != current:
+        raise IncomparableReports(
+            f"the baseline is suite {before} and this run is suite {current}: cases or scoring"
+            " changed between them, so the comparison would measure that; run the baseline again"
+        )
+
+
 def compare(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]:
     """Paired comparison on the cases both reports ran; the unit is the case.
 
@@ -280,7 +314,9 @@ def compare(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]
     got better vs worse (McNemar's exact test when each report has one trial).
     A case is listed as fixed or broken only when its rate moved by >= 0.5.
     Reports saved before the check registry are read too (checks.verdicts_of).
+    Reports of different suite versions are refused (:func:`check_comparable`).
     """
+    check_comparable(version_of(current), baseline)
     now, before = _per_case(current["results"]), _per_case(baseline["results"])
     common = sorted(set(now) & set(before))
 
@@ -296,6 +332,7 @@ def compare(current: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any]
         return sum(rate(per, c) for c in common) / len(common) if common else 0.0
 
     return {
+        "suite_version": version_of(current),
         "cases": len(common),
         "pass_rate": f"{mean_rate(before):.0%} → {mean_rate(now):.0%}",
         "pass_rate_change": round(mean_rate(now) - mean_rate(before), 3),

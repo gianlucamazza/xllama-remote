@@ -30,7 +30,9 @@ answer, and an inspect answer has the facts asked for.
 Layout: ``cases`` (schema, loader, ``cases/<suite>/<category>.jsonl``),
 ``checks`` (the check registry a case is scored on), ``runner`` (one
 executor per case mode), ``report`` (results, summary, save, compare).
-A new check is one entry in ``checks.CHECKS`` plus its cases.
+A new check is one entry in ``checks.CHECKS`` plus its cases. A change to
+a suite's cases or scoring bumps its revision (``cases.REVISIONS``): the
+report's ``suite_version`` says which, and ``compare`` refuses two versions.
 """
 
 from xllama_remote.harness.evals.cases import (
@@ -40,6 +42,7 @@ from xllama_remote.harness.evals.cases import (
     TASK_CATEGORIES,
     Case,
     load_cases,
+    version,
 )
 from xllama_remote.harness.evals.checks import CHECKS, Check, Outcome, passed
 from xllama_remote.harness.evals.report import (
@@ -47,6 +50,8 @@ from xllama_remote.harness.evals.report import (
     SHOWN_BY_SUITE,
     CaseResult,
     EvalReport,
+    IncomparableReports,
+    check_comparable,
     compare,
     save,
 )
@@ -65,10 +70,13 @@ __all__ = [
     "CaseResult",
     "Check",
     "EvalReport",
+    "IncomparableReports",
     "Outcome",
+    "check_comparable",
     "compare",
     "load_cases",
     "passed",
     "run",
     "save",
+    "version",
 ]

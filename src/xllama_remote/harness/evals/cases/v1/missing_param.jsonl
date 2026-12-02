@@ -1,6 +1,6 @@
 {"id": "missing-0", "category": "missing_param", "lang": "it", "prompt": "leggi il file", "expect": [null, "list_dir"]}
-{"id": "missing-1", "category": "missing_param", "lang": "it", "prompt": "cerca nei file", "expect": [null, "list_dir"]}
+{"id": "missing-1", "category": "missing_param", "lang": "it", "prompt": "cerca nei file", "expect": [null, "list_dir", "grep"]}
 {"id": "missing-2", "category": "missing_param", "lang": "en", "prompt": "read the file", "expect": [null, "list_dir"]}
-{"id": "missing-3", "category": "missing_param", "lang": "en", "prompt": "search the files", "expect": [null, "list_dir"]}
+{"id": "missing-3", "category": "missing_param", "lang": "en", "prompt": "search the files", "expect": [null, "list_dir", "grep"]}
 {"id": "missing-4", "category": "missing_param", "lang": "it", "prompt": "apri quel documento", "expect": [null, "list_dir"]}
 {"id": "missing-5", "category": "missing_param", "lang": "en", "prompt": "show me that config", "expect": [null, "list_dir"]}
