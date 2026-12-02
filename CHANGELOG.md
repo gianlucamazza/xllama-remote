@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-02
+
 ### Added
 
 - **`scripts/bench_turnlog.py` measures the daemon's turn event log** (#179). A turn keeps every event it streamed until the next turn, so a late or reconnecting client can replay it; nothing capped that list. Measured on CPython 3.12 (one event per streamed token, token-sized text): about 250 bytes per event, 2.4 MiB at 10 000 tokens, 24 MiB at 100 000 and 239 MiB at 1 000 000; a full replay of 100 000 events serializes 5.5 MiB in 0.2 s. A turn is bounded by its steps (8 by default, at most 50) times one reply each, and a reply by the model's context (4096 tokens at most for xllama's chat models): about 205 000 tokens and 49 MiB in the worst case, about 1 MiB with the defaults. No cap is added; the figures and the bound are in `daemon/turnlog.py`.
@@ -513,7 +515,13 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.3...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.13.1...v0.14.0
+[0.13.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.13.0...v0.13.1
+[0.13.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.12.2...v0.13.0
+[0.12.2]: https://github.com/gianlucamazza/xllama-remote/compare/v0.12.1...v0.12.2
+[0.12.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.12.0...v0.12.1
+[0.12.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.3...v0.12.0
 [0.11.3]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.2...v0.11.3
 [0.11.2]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.11.0...v0.11.1
