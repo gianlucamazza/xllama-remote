@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.15.0 (released 2026-12-02)
+
+xllama #1076: a trained model that is a LoRA adapter applied at load to its catalogue base is shown as one (`model ls`: `LoRA on <base>`; `model show`: the weights line). Each on-device training run now publishes its own id.
+
 ## v0.14.0 (released 2026-12-02)
 
 The harness fixes read from the Series S eval: tools offered only when the request needs them, retrieval without function words, plain chat without cwd/git facts, eval suite v1.1. Shell confinement is shown to attached clients, atomic tool writes, token rotation without restart, and CI on Windows and macOS.

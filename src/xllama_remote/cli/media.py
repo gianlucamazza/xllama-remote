@@ -10,6 +10,7 @@ from typing import Annotated, Any
 import typer
 
 from xllama_remote.api.errors import XlrError
+from xllama_remote.cli import experience
 from xllama_remote.cli.state import JsonOpt, fail, read_prompt, state
 from xllama_remote.ui import output
 
@@ -20,6 +21,7 @@ def register(app: typer.Typer) -> None:
     app.command()(embed)
     app.command()(image)
     train_app.command(name="prefs")(prefs)
+    experience.register(train_app)
     app.add_typer(train_app, name="train")
 
 
@@ -215,7 +217,8 @@ def _dataset_line(dataset: Any) -> str | None:
 
 
 def _model_line(body: dict[str, Any]) -> str | None:
-    """The trained model the console publishes (xllama #1072 ``model``):
+    """The trained model the last in-app run published (xllama #1072
+    ``model``; each run has its own id since #1076):
     ``model: personalized · trained from lfm25-350m (catalogue) · 12 samples ·
     2026-12-01T21:00:00Z``; a base the console cannot name shows where it
     came from instead. None when there is none, or from an older console."""
