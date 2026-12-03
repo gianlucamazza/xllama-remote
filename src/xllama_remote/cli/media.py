@@ -10,6 +10,7 @@ from typing import Annotated, Any
 import typer
 
 from xllama_remote.api.errors import XlrError
+from xllama_remote.cli import experience
 from xllama_remote.cli.state import JsonOpt, fail, read_prompt, state
 from xllama_remote.ui import output
 
@@ -20,6 +21,7 @@ def register(app: typer.Typer) -> None:
     app.command()(embed)
     app.command()(image)
     train_app.command(name="prefs")(prefs)
+    experience.register(train_app)
     app.add_typer(train_app, name="train")
 
 

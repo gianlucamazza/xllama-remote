@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **An experience ledger records turns that could train the console's model, with the evidence of how they went** (xllama #1110, #202).
+  - `xlr train capture [SESSION] [--turn N]` appends a turn of a saved session to a local, append-only `experiences.jsonl` with its evidence: your rating (`--like`, `--dislike`, `--correction TEXT`) or a check command xlr runs in the session's directory (`--check CMD`, exit 0 = verified).
+  - A turn is a training candidate only on that evidence. A failed check or a `dislike` leaves it out. The model's own words never count, and neither do the exit codes of the commands it chose to run, which are recorded for context only.
+  - `xlr train experiences` lists the ledger.
+  - `xlr train send ID…` posts the named candidates as preference samples, and nothing else. Capture makes no network request.
+  - The console's in-app training ignores samples sent over the LAN unless its settings opt in (xllama #929).
+
 - **A LoRA adapter trained model is shown as one** (xllama #1076). The console can now hold a trained model that is a LoRA adapter applied at load to its catalogue base, and reports it as `"adapter": true` in the `trained` object of `/v1/models`. `xlr model ls` names it `LoRA on <base>` instead of `base <base>`, and `xlr model show` adds `weights: LoRA adapter applied to <base> at load`. Each in-app training run now publishes its own id; `xlr train status` already shows the one the last run published.
 
 ## [0.14.0] - 2026-12-02
