@@ -1,5 +1,9 @@
 # Roadmap
 
+## v0.16.0 (released 2026-12-03)
+
+An experience ledger records turns that could train the console's model with the evidence of how they went, and sends only the named candidates as preference samples (xllama #1110; #202). `xlr train status` shows what the last on-device run trained on: the samples' hash and how many were read, used and skipped (xllama #1107).
+
 ## v0.15.0 (released 2026-12-02)
 
 xllama #1076: a trained model that is a LoRA adapter applied at load to its catalogue base is shown as one (`model ls`: `LoRA on <base>`; `model show`: the weights line). Each on-device training run now publishes its own id.
