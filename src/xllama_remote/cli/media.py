@@ -179,7 +179,41 @@ def _result_lines(body: dict[str, Any]) -> list[str]:
     numbers = all(isinstance(v, int | float) and not isinstance(v, bool) for v in (base, trained))
     if numbers and (base or trained):
         lines.append(f"retention loss (nats/token): base {base} · trained {trained}")
+    dataset = _dataset_line(result.get("dataset"))
+    if dataset:
+        lines.append(dataset)
     return lines
+
+
+def _dataset_line(dataset: Any) -> str | None:
+    """What the last run read and trained on (xllama ``result.dataset``):
+    ``dataset: sha256 791d9daf2c6f · 14 read · 10 used · 3412 tokens ·
+    skipped: 2 dislike, 1 not from the pad, 1 duplicate, 0 control tokens``.
+    None from a console that does not send it, or when a field is missing."""
+    if not isinstance(dataset, dict):
+        return None
+    digest = dataset.get("sha256")
+    keys = (
+        "samples_read",
+        "samples_used",
+        "tokens",
+        "skipped_dislike",
+        "skipped_origin",
+        "duplicates_dropped",
+        "refused_control_tokens",
+    )
+    counts = {k: dataset.get(k) for k in keys}
+    if not isinstance(digest, str) or not digest:
+        return None
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in counts.values()):
+        return None
+    return (
+        f"dataset: sha256 {digest[:12]} · {counts['samples_read']} read · "
+        f"{counts['samples_used']} used · {counts['tokens']} tokens · skipped: "
+        f"{counts['skipped_dislike']} dislike, {counts['skipped_origin']} not from the pad, "
+        f"{counts['duplicates_dropped']} duplicate, "
+        f"{counts['refused_control_tokens']} control tokens"
+    )
 
 
 def _model_line(body: dict[str, Any]) -> str | None:
