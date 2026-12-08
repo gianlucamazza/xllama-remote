@@ -118,10 +118,16 @@ def contains(checks: tuple[str, ...], reply: str, root: Path, model: str | None 
     now = datetime.now()
     hour = now.hour
     moments, days, text = _iso_moments(reply)
+    # The other half of the day: "10:17 PM" is not 10:17 in the morning
+    # (lfm25-350m, 2026-12-08). A time without AM/PM is taken as it reads.
+    wrong = r"p\.?m\b\.?" if hour < 12 else r"a\.?m\b\.?"
     patterns = {
         "{model}": re.escape(model.split()[0]) if model else r"(?!)",
         # 14:05, 14.05, "14 e 5", "2:05 PM"; not the minutes of 12:14 or a year
-        "{hour}": rf"(?<![\d:.])0?({hour}|{hour % 12 or 12})(:|\.|\s|h\b)",
+        "{hour}": (
+            rf"(?<![\d:.])0?({hour}|{hour % 12 or 12})"
+            rf"(?![:.]?\d{{0,2}}\s*{wrong})(:|\.|\s|h\b)"
+        ),
         "{day}": rf"(?<![\d:])0?{now.day}(?![\d:])",
         "{cwd}": re.escape(root.resolve().name),
     }

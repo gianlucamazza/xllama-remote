@@ -764,6 +764,9 @@ def test_hour_and_day_read_iso_8601_in_the_reply(monkeypatch: Any, tmp_path: Pat
     # Written out, as before; the minutes of a time are not its hour or day.
     assert hour("Sono le 12:14.") and hour("It's 12 PM.") and day("Oggi è il 2 dicembre.")
     assert not hour("Sono le 09:12.") and not day("Sono le 09:02.")
+    # 12:14 is just after noon: the right half of the day passes, the other does not.
+    assert hour("It is 12:14 PM.") and hour("It's 12 p.m.") and hour("Sono le 12:14")
+    assert not hour("It is 12:14 AM.") and not hour("It's 12 am.")
 
 
 def test_is_not_available_counts_as_saying_it_cannot() -> None:
