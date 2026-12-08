@@ -39,6 +39,9 @@ def test_every_training_case_has_a_target_its_case_expects() -> None:
     sft = _load()
     pairs = sft.load(CASES)
     assert len(pairs) == len({case.id for case, _ in pairs}) > 200
+    # A phrasing repeats only behind another greeting.
+    asked = {(c.prompt.lower(), str(c.history)) for c, _ in pairs}
+    assert len(asked) == len(pairs)
     langs = {case.lang for case, _ in pairs}
     assert langs == {"it", "en"}
     assert any(t.text for _, t in pairs) and any(t.call for _, t in pairs)
@@ -108,3 +111,12 @@ def test_a_call_retrieval_did_not_offer_is_refused() -> None:
 def test_a_malformed_target_is_refused(raw: object) -> None:
     with pytest.raises(ValueError):
         _load().Target.from_dict("c", raw)
+
+
+def test_every_training_case_builds_with_its_tool_offered() -> None:
+    # Retrieval decides what the model sees: a case whose gold tool it leaves
+    # out ("che mese è?" offered only list_dir and read_file) is refused.
+    sft = _load()
+    pairs = sft.load(CASES)
+    samples = sft.build(pairs, "lfm25-1.2b-instruct", _profile())
+    assert len(samples) == len(pairs)
