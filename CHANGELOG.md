@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The LFM language lists follow each model's card.** lfm25-230m and lfm25-8b-a1b list Italian and Portuguese, and lfm25-350m lists Portuguese, so xlr no longer warns that an Italian chat on the 230M or the 8B is outside the model card. The 1.2B models and LFM2 2.6B keep their eight languages.
+
 ## [0.16.1] - 2026-12-08
 
 ### Changed
