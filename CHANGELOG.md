@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-08
+
 ### Added
 
 - **Eval suite `it-tools`: tool calls asked in Italian, with and without a greeting first** (80 cases, the v1 checks). This is the held-out half of a fine-tuning set for lfm25-1.2b-instruct. That model stops calling `get_current_time` for "che ore sono?" after a bare "ciao" (`env-agent-4`, 0/10).
@@ -555,7 +557,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.14.0...v0.15.0
