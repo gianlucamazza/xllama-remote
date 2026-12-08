@@ -518,7 +518,7 @@ def test_model_eval_repeat_prints_interval_and_noise_verdict(
     older = tmp_path / "older.json"
     older.write_text(json.dumps({**data, "suite_version": "v1"}))
     third = runner.invoke(app, [*args, "--compare", str(older)])
-    assert third.exit_code != 0 and "suite v1 and this run is suite v1.1" in cli_output(third)
+    assert third.exit_code != 0 and "suite v1 and this run is suite v1.2" in cli_output(third)
     assert respx.calls.call_count == calls  # not even the model list
 
 

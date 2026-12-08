@@ -32,7 +32,10 @@ class Outcome:
     root: Path  # the eval's folder (the environment block's cwd)
     got: str | None = None  # first tool called
     got_args: dict[str, Any] = field(default_factory=dict)
-    reply: str = ""  # text reply, when no tool was called
+    # Whether the first call's tool accepts its arguments (Tool.validate);
+    # None when no tool of the request was called.
+    got_valid: bool | None = None
+    reply: str = ""  # text reply, when no tool was called (``answered``: the last one)
     reply_lang: str | None = None  # Lingua's guess; None when unsure or not installed
     # mode "task": how the run ended, whether every verify command exited 0
     # (None: the case has none), and the files it added, changed or deleted.
@@ -262,9 +265,18 @@ CHECKS: tuple[Check, ...] = (
         lambda o: bool(o.case.args) and o.got is not None,
         lambda o: args_match(o.case.args, o.got_args),
     ),
+    # The first call is one its tool runs: an unknown argument or a wrong type
+    # is refused, so the expected tool by name is not enough. missing_param
+    # wants the refusal (a missing argument) and is scored on the next step.
+    Check(
+        "valid",
+        lambda o: o.got_valid is not None and o.case.category != "missing_param",
+        lambda o: o.got_valid is True,
+        metric="valid_calls",
+    ),
     Check(
         "content",
-        lambda o: bool(o.case.contains) and o.got is None and not _task(o),
+        lambda o: bool(o.case.contains) and (o.got is None or o.case.answered) and not _task(o),
         lambda o: contains(o.case.contains, o.reply, o.root, o.model),
         metric="content_match",
     ),

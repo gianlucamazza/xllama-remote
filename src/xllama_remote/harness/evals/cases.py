@@ -25,7 +25,10 @@ SUITE = "v1"
 # times and dates in replies, "is not available" refusals, no pass for a
 # blank reply, questions for a parameter the prompt cannot fill, grep for
 # "search the files", missing_param scored on the step after the tool error.
-REVISIONS: dict[str, int] = {SUITE: 1}
+# v1.2: a call its tool refuses (unknown or ill-typed arguments) fails
+# "valid"; time and date asked after a greeting with every built-in offered,
+# scored on the answer after the call (env-agent-4..7).
+REVISIONS: dict[str, int] = {SUITE: 2}
 
 
 def version(suite: str) -> str:
@@ -85,6 +88,9 @@ class Case:
     # parameter the prompt cannot fill (checks.asks_for).
     asks_for: tuple[str, ...] = ()
     profile: str = "read"  # the built-in profile offered ("all": retrieval across built-ins)
+    # The run goes on after its calls, as a user's turn does, and ``contains``
+    # is scored on the reply it ends with: what the user reads.
+    answered: bool = False
     # mode "task" only: the fixture copied for each run, the harness's commands
     # that must exit 0 afterwards (argv lists, never a shell), the files the
     # run may change (globs relative to the fixture; none = change nothing)
@@ -122,6 +128,7 @@ class Case:
             abstain=bool(raw.get("abstain", False)),
             asks_for=tuple(raw.get("asks_for") or ()),
             profile=str(raw.get("profile", "read")),
+            answered=bool(raw.get("answered", False)),
             fixture=raw.get("fixture"),
             verify=tuple(tuple(str(a) for a in cmd) for cmd in raw.get("verify") or ()),
             allowed_changes=tuple(raw.get("allowed_changes") or ()),

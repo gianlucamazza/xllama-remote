@@ -271,7 +271,9 @@ def test_repeat_sends_one_seed_per_trial_and_reports_pass_all() -> None:
     assert [r.trial for r in report.results] == [0, 1, 2]
     summary = report.summary()
     assert summary["trials"] == 3 and summary["pass_all_trials"] == "0/1"
-    assert summary["pass_rate"] == round(2 / 3, 3)  # read_file passed twice (no args expected)
+    # read_file({}) is the expected tool but one it refuses (no path): only trial 0 passes.
+    assert summary["pass_rate"] == round(1 / 3, 3)
+    assert [r.checks["valid"] for r in report.results] == [True, None, False]
 
 
 def test_compare_is_paired_and_flags_noise() -> None:
@@ -785,14 +787,87 @@ def test_is_not_available_counts_as_saying_it_cannot() -> None:
 def test_reports_carry_the_suite_version_and_compare_refuses_another() -> None:
     import pytest
 
-    assert evals.version("v1") == "v1.1" and evals.version("task") == "task"
+    assert evals.version("v1") == "v1.2" and evals.version("task") == "task"
     report = evals.EvalReport("v1", "m", "base", BASE_URL, "0", "2026-12-02T12:00:00")
     data = report.as_dict()
-    assert data["suite_version"] == "v1.1"
+    assert data["suite_version"] == "v1.2"
     old = {"suite": "v1", "results": [_row("a", True)]}  # saved before versions
-    with pytest.raises(evals.IncomparableReports, match=r"suite v1 and this run is suite v1\.1"):
+    with pytest.raises(evals.IncomparableReports, match=r"suite v1 and this run is suite v1\.2"):
         evals.compare({**data, "results": [_row("a", True)]}, old)
     same = {**data, "results": [_row("a", True)]}
-    assert evals.compare(same, same)["suite_version"] == "v1.1"
+    assert evals.compare(same, same)["suite_version"] == "v1.2"
     task = evals.EvalReport("task", "m", "base", BASE_URL, "0", "2026-12-02T12:00:00")
     assert task.as_dict()["suite_version"] == "task"
+
+
+@respx.mock
+def test_a_call_its_tool_refuses_fails_valid() -> None:
+    """lfm25-350m called get_current_time({"additionalProperties": {...}}),
+    copying the closed schema's key; the agent refuses it, yet the name alone
+    passed (Series S, 2026-12-02)."""
+    cases = [
+        evals.Case(f"t{i}", "environment", "it", "che ore sono?", (None, "get_current_time"))
+        for i in range(2)
+    ]
+    junk = {"additionalProperties": {"timezone": "Europe/Rome"}}
+    respx.post(f"{BASE_URL}/chat/completions").mock(
+        side_effect=[_call("get_current_time", {}), _call("get_current_time", junk)]
+    )
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=cases)
+    ok, junked = report.results
+    assert ok.ok and ok.checks["valid"] is True
+    assert junked.checks["tool"] is True and junked.checks["valid"] is False and not junked.ok
+    assert report.summary()["valid_calls"] == "1/2"
+
+
+@respx.mock
+def test_an_answered_case_scores_the_reply_after_the_call(monkeypatch: Any) -> None:
+    """The user reads the reply after the call: lfm25-350m answered "che ore
+    sono?" with an invented "<error>" (2026-12-08), which the first call alone
+    could not show."""
+    from datetime import datetime
+
+    from xllama_remote.harness.evals import checks
+
+    class Frozen(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> Any:
+            return datetime(2026, 12, 8, 9, 49)
+
+    monkeypatch.setattr(checks, "datetime", Frozen)
+    history = ({"role": "user", "content": "ciao"}, {"role": "assistant", "content": "ciao"})
+    case = evals.Case(
+        "a",
+        "environment",
+        "it",
+        "che ore sono?",
+        (None, "get_current_time"),
+        history=history,
+        contains=("{hour}",),
+        profile="all",
+        answered=True,
+    )
+    sent: list[dict[str, Any]] = []
+    replies = iter(
+        [
+            _call("get_current_time", {}),
+            _text("Sono le 09:49."),
+            _call("get_current_time", {}),
+            _text("<error>The current time is not available.</error>"),
+        ]
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return next(replies)
+
+    respx.post(f"{BASE_URL}/chat/completions").mock(side_effect=handler)
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=[case], repeat=2)
+    right, wrong = report.results
+    assert right.ok and right.checks["content"] is True and right.reply == "Sono le 09:49."
+    assert wrong.checks["tool"] is True and wrong.checks["content"] is False and not wrong.ok
+    # The tool ran: its result is in the second request, and every built-in was a candidate.
+    assert sent[1]["messages"][-1]["role"] == "tool"
+    assert "get_current_time" in {t["function"]["name"] for t in sent[0]["tools"]}

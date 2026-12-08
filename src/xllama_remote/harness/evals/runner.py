@@ -29,7 +29,7 @@ from xllama_remote import __version__
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.harness import compaction, environment, sandbox
 from xllama_remote.harness.agent import DEFAULT_N_CTX, Agent, model_name
-from xllama_remote.harness.agent_types import SUCCEEDED
+from xllama_remote.harness.agent_types import DEFAULT_MAX_STEPS, SUCCEEDED
 from xllama_remote.harness.context import estimate_tokens, reply_reserve
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT, Placement
 from xllama_remote.harness.evals.cases import PYTHON, SUITE, Case, fixture_folder, load_cases
@@ -39,7 +39,7 @@ from xllama_remote.harness.evals.report import CaseResult, EvalReport
 from xllama_remote.harness.models import ModelProfile, reply_budget
 from xllama_remote.harness.permissions import NO_READ_NAMES, NO_WRITE_NAMES, Permissions
 from xllama_remote.harness.reasoning import strip as strip_reasoning
-from xllama_remote.harness.tools import Tool, get_tools
+from xllama_remote.harness.tools import Tool, ToolError, get_tools
 from xllama_remote.harness.turn import chat_turn, fit_chat, offered_tools
 
 # Named options measured against each other; never model-specific patches.
@@ -187,6 +187,7 @@ class _Run:
 
     got: str | None = None
     got_args: dict[str, Any] = field(default_factory=dict)
+    got_valid: bool | None = None
     reply: str = ""
     # The step after the first tool error, (tool, reply) (missing_param's
     # second step); None when no call failed or the run stopped there.
@@ -252,8 +253,11 @@ def _run_agent(s: _Setup) -> _Run:
         permissions=Permissions(cwd=s.root),
         model=s.model,
         # Scored on the first call; missing_param gets a second step, scored
-        # too: asking after the argument error is what the case wants.
-        max_steps=2 if s.case.category == "missing_param" else 1,
+        # too: asking after the argument error is what the case wants. An
+        # ``answered`` case runs as a user's turn does, to its reply.
+        max_steps=(
+            DEFAULT_MAX_STEPS if s.case.answered else 2 if s.case.category == "missing_param" else 1
+        ),
         max_tokens=256,
         environment=s.environment,
         language_style=s.variant.get("style"),
@@ -270,8 +274,9 @@ def _run_agent(s: _Setup) -> _Run:
         trace=[step.as_dict() for step in result.trace],
     )
     calls = [m for m in result.new_messages if m.get("tool_calls")]
-    if not calls:
+    if not calls or s.case.answered:
         out.reply = result.final
+    if not calls:
         return out
     fn = calls[0]["tool_calls"][0]["function"]
     out.got = fn["name"]
@@ -279,8 +284,23 @@ def _run_agent(s: _Setup) -> _Run:
         out.got_args = json.loads(fn.get("arguments") or "{}")
     except json.JSONDecodeError:
         out.got_args = {"_raw": fn.get("arguments")}
+    out.got_valid = _accepted(s.tools, out.got, fn.get("arguments"))
     out.after_error = _after_error(result.new_messages)
     return out
+
+
+def _accepted(tools: list[Tool], name: str, arguments: str | None) -> bool | None:
+    """Whether ``name``'s tool accepts ``arguments``, as the agent checks them
+    before running it; None for a call to no tool of the request (a control
+    call, or a name the ``tool`` check already fails)."""
+    tool = next((t for t in tools if t.name == name), None)
+    if tool is None:
+        return None
+    try:
+        tool.validate(json.loads(arguments or "{}"))
+    except (json.JSONDecodeError, ToolError):
+        return False
+    return True
 
 
 # Left by running Python in the folder; not a change the task made.
@@ -577,6 +597,7 @@ def _one(
         root,
         done.got,
         done.got_args,
+        done.got_valid,
         done.reply,
         reply_lang,
         model=_model_name(setup),
@@ -632,8 +653,8 @@ def _one_task(
             work,
             done.got,
             done.got_args,
-            done.reply,
-            reply_lang,
+            reply=done.reply,
+            reply_lang=reply_lang,
             stopped=done.stopped,
             verified=done.verified,
             changed=done.changed,

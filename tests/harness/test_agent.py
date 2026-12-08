@@ -98,11 +98,19 @@ def test_unknown_tool_and_bad_json_stop_after_repairs(tmp_path: Path) -> None:
             _call("read_file", {"bogus": 1}, "c3"),
         ]
     )
-    result = _agent(tmp_path).run("go")
+    events: list[AgentEvent] = []
+    result = _agent(tmp_path, events).run("go")
     assert result.stopped == "error"
     tool_msgs = [m["content"] for m in result.messages if m["role"] == "tool"]
     assert tool_msgs[0].startswith("error: unknown tool")
     assert tool_msgs[1] == "error: arguments are not valid JSON"
+    # Every refused call is shown, not only the unknown tool.
+    assert [e.message for e in events if e.kind == "warning"][:3] == [
+        "unknown tool 'rm_everything'",
+        "read_file: arguments are not valid JSON",
+        "read_file: missing required argument 'path': do not guess a value; "
+        "if the user did not give it, ask them for it",
+    ]
 
 
 @respx.mock
