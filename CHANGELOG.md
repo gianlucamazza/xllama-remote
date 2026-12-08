@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-08
+
 ### Changed
 
 - **`xlr model eval` fails a call the agent would refuse, and scores time and date questions on the answer the user reads.** Suite v1 is now revision `v1.2`; `--compare` refuses a `v1.1` baseline.
@@ -544,7 +546,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.13.1...v0.14.0
