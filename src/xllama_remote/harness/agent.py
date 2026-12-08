@@ -696,11 +696,15 @@ class Agent:
             names = ", ".join(table) or "none"
             self._emit("warning", f"unknown tool {call.name!r}")
             return f"error: unknown tool {call.name!r}. Available: {names}", False
+        # A refused call is shown too, as an unknown tool is: otherwise the
+        # reply the model writes after the error has no visible cause.
         try:
             args = tool.validate(json.loads(call.arguments or "{}"))
         except json.JSONDecodeError:
+            self._emit("warning", f"{tool.name}: arguments are not valid JSON")
             return "error: arguments are not valid JSON", False
         except ToolError as exc:
+            self._emit("warning", f"{tool.name}: {exc}")
             return f"error: {exc}", False
 
         self._emit(

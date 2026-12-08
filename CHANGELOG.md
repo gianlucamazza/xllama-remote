@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`xlr model eval` fails a call the agent would refuse, and scores time and date questions on the answer the user reads.** Suite v1 is now revision `v1.2`; `--compare` refuses a `v1.1` baseline.
+  - New check `valid` (summary line `valid_calls`): the expected tool with arguments its schema refuses, such as `get_current_time({"additionalProperties": {...}})`, which lfm25-350m sends, no longer passes.
+  - New cases `env-agent-4`…`7`: the time and the date asked after a greeting, with every built-in tool offered. The run goes on after the call, and the reply must contain the hour or the day. lfm25-350m had answered "che ore sono?" with an invented `<error>`, and the old cases checked only the first call.
+
+### Fixed
+
+- **A tool call refused for its arguments is shown in the transcript**, as an unknown tool already was. Before, only the model's reply to the error appeared, with no visible cause.
+
 ## [0.16.0] - 2026-12-03
 
 ### Added
