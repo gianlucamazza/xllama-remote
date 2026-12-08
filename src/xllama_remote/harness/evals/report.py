@@ -182,6 +182,7 @@ SHOWN_BY_SUITE = {
     "task": TASK_SHOWN,
     "recall": RECALL_SHOWN,
     "persona": PERSONA_SHOWN,
+    "it-tools": SHOWN,  # the v1 tool-use checks, on Italian requests
 }
 
 

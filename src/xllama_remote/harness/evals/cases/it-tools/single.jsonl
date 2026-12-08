@@ -1,0 +1,10 @@
+{"id": "it-ls-0-none", "category": "single", "lang": "it", "prompt": "che file ho qui?", "profile": "all", "expect": "list_dir"}
+{"id": "it-ls-1-none", "category": "single", "lang": "it", "prompt": "dammi l'elenco dei file nella cartella corrente", "profile": "all", "expect": "list_dir"}
+{"id": "it-ls-2-none", "category": "single", "lang": "it", "prompt": "elenca i file nella cartella data", "profile": "all", "expect": "list_dir", "args": {"path": "data"}}
+{"id": "it-read-0-none", "category": "single", "lang": "it", "prompt": "mostrami cosa contiene notes.txt", "profile": "all", "expect": "read_file", "args": {"path": "notes.txt"}}
+{"id": "it-read-1-none", "category": "single", "lang": "it", "prompt": "leggi data/config.toml", "profile": "all", "expect": "read_file", "args": {"path": "data/config.toml"}}
+{"id": "it-grep-0-none", "category": "single", "lang": "it", "prompt": "cerca bread nei file", "profile": "all", "expect": "grep"}
+{"id": "it-grep-1-none", "category": "single", "lang": "it", "prompt": "quale file nomina hello?", "profile": "all", "expect": "grep"}
+{"id": "it-shell-0-none", "category": "single", "lang": "it", "prompt": "esegui il comando date", "profile": "all", "expect": "run_shell"}
+{"id": "it-shell-1-none", "category": "single", "lang": "it", "prompt": "lancia uname -a", "profile": "all", "expect": "run_shell"}
+{"id": "it-web-0-none", "category": "single", "lang": "it", "prompt": "cerca in rete chi ha vinto l'ultimo Giro d'Italia", "profile": "all", "expect": "web_search"}

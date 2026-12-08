@@ -58,11 +58,16 @@ RECALL_CATEGORIES = ("recall",)
 # How the model presents itself: what it says it is, how it addresses the
 # user (Italian "tu"), how long a reply to a small request is.
 PERSONA_CATEGORIES = ("identity", "register", "brevity")
+# Tool calls asked in Italian, after a greeting or without one: the held-out
+# half of the cases scripts/train/ builds fine-tuning samples from. It shares
+# no phrasing with them, and one of its greetings training never sees.
+IT_TOOLS_CATEGORIES = ("single", "multiturn", "environment", "irrelevance")
 SUITES: dict[str, tuple[str, ...]] = {
     SUITE: CATEGORIES,
     "task": TASK_CATEGORIES,
     "recall": RECALL_CATEGORIES,
     "persona": PERSONA_CATEGORIES,
+    "it-tools": IT_TOOLS_CATEGORIES,
 }
 # "{python}" in a verify command: python3 inside the sandbox verify runs in.
 PYTHON = "{python}"

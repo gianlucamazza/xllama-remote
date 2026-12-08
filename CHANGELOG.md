@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Eval suite `it-tools`: tool calls asked in Italian, with and without a greeting first** (80 cases, the v1 checks). This is the held-out half of a fine-tuning set for lfm25-1.2b-instruct. That model stops calling `get_current_time` for "che ore sono?" after a bare "ciao" (`env-agent-4`, 0/10).
+- **`scripts/train/build_tool_sft.py` builds tool-calling fine-tuning samples from the harness's own requests.** It runs each training case through the eval with a recording client in place of the console, and writes the request followed by the case's target. The output is the format xllama's `--render-train-samples` reads (xllama #1173). No training prompt is one an eval measures.
+
 ### Fixed
 
 - **The LFM language lists follow each model's card.** lfm25-230m and lfm25-8b-a1b list Italian and Portuguese, and lfm25-350m lists Portuguese, so xlr no longer warns that an Italian chat on the 230M or the 8B is outside the model card. The 1.2B models and LFM2 2.6B keep their eight languages.

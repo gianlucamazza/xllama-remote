@@ -115,7 +115,7 @@ quote-style = "double"
 [tool.mypy]
 python_version = "3.11"
 strict = true
-files = ["src", "tests/fakes", "scripts/console"]
+files = ["src", "tests/fakes", "scripts/console", "scripts/train"]
 exclude = ["^src/xllama_remote/harness/evals/fixtures/"]
 warn_unused_ignores = true
 show_error_codes = true
