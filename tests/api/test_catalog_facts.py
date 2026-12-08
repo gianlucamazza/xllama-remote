@@ -17,3 +17,18 @@ def test_embedding_and_image_models_are_not_for_chat() -> None:
     assert not catalog.is_chat("x", {"capabilities": {"embedding": True}})  # server
     assert not catalog.is_chat("x", {"role": "embedding"})
     assert catalog.is_chat("lfm25-350m") and catalog.is_chat("unknown-model")
+
+
+def test_lfm_languages_follow_each_model_card() -> None:
+    """The LFM cards differ: the 1.2B lists eight languages, the 350M adds
+    Portuguese, the 230M and 8B-A1B add Portuguese and Italian."""
+
+    def langs(model_id: str) -> tuple[str, ...]:
+        found = catalog.entry(model_id)
+        assert found is not None and found.languages is not None
+        return found.languages
+
+    assert "it" not in langs("lfm25-1.2b-instruct") and "pt" not in langs("lfm25-1.2b-instruct")
+    assert "pt" in langs("lfm25-350m") and "it" not in langs("lfm25-350m")
+    assert {"pt", "it"} <= set(langs("lfm25-230m"))
+    assert {"pt", "it"} <= set(langs("lfm25-8b-a1b"))

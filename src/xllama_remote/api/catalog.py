@@ -71,17 +71,25 @@ CATALOG: dict[str, CatalogEntry] = {
     "lfm25-8b-a1b": CatalogEntry("LFM2.5 8B-A1B MoE", "gguf", tools=True, reasoning=True),
 }
 
-# Model-card facts. LFM2.5: "English, Arabic, Chinese, French, German, Japanese,
-# Korean, Spanish", temperature 0.1 (huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct).
-# The sampling here only serves consoles before xllama v1.11: from v1.11 the
-# server applies each model's values itself (model_sampling, ADR 0002), and a
-# request carries only the user's overrides.
+# Model-card facts (huggingface.co/LiquidAI/<model>, read 2026-12-08). Every
+# LFM card lists English, Arabic, Chinese, French, German, Japanese, Korean and
+# Spanish; the 350M adds Portuguese, and the 230M and 8B-A1B add Portuguese
+# and Italian. Temperature 0.1 is the LFM2.5 cards' value. The sampling here
+# only serves consoles before xllama v1.11: from v1.11 the server applies each
+# model's values itself (model_sampling, ADR 0002), and a request carries only
+# the user's overrides.
 # Llama 3.2: English, German, French, Italian, Portuguese, Hindi, Spanish, Thai.
 LFM_LANGS = ("en", "ar", "zh", "fr", "de", "ja", "ko", "es")
+LFM_LANGS_BY_MODEL = {
+    "lfm25-350m": (*LFM_LANGS, "pt"),
+    "lfm25-230m": (*LFM_LANGS, "pt", "it"),
+    "lfm25-8b-a1b": (*LFM_LANGS, "pt", "it"),
+}
 LLAMA32_LANGS = ("en", "de", "fr", "it", "pt", "hi", "es", "th")
 for _id, _entry in list(CATALOG.items()):
     if _id.startswith(("lfm25-", "lfm2-")):
-        CATALOG[_id] = replace(_entry, languages=LFM_LANGS, temperature=0.1)
+        _langs = LFM_LANGS_BY_MODEL.get(_id, LFM_LANGS)
+        CATALOG[_id] = replace(_entry, languages=_langs, temperature=0.1)
 CATALOG["llama32-3b"] = replace(CATALOG["llama32-3b"], languages=LLAMA32_LANGS)
 
 
