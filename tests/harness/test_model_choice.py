@@ -270,3 +270,24 @@ def test_an_older_console_without_the_fields_shows_what_it_did() -> None:
     assert not row.recommended and row.measured is None and row.kind is None
     assert mc.row_status(row) == "loaded"
     assert mc.row_facts(row) == ["Size: about 5 MB"]
+
+
+def test_speech_to_text_and_rerank_models_are_not_chat_rows() -> None:
+    # The /model picker listed whisper-small-dml-fp16 and rerank-bge-v2-m3 as
+    # chat models (2026-12-09): a pick failed on the first request.
+    listed = [
+        ModelInfo("lfm25-350m", active=True),
+        ModelInfo("whisper-small-dml-fp16", raw={"role": "transcription", "kind": "ort-genai"}),
+        ModelInfo("rerank-bge-v2-m3", raw={"role": "rerank", "kind": "gguf"}),
+    ]
+    catalogue = [
+        CatalogItem("whisper-base-cpu-fp32", "Whisper base", role="transcription", pullable=True),
+        CatalogItem("rerank-bge-v2-m3", "BGE Reranker", role="rerank", pullable=True),
+        CatalogItem("qwen3-1.7b", "Qwen3 1.7B", pullable=True),
+    ]
+    rows = mc.choices(listed, "xllama", catalogue)
+    assert [r.id for r in rows] == ["lfm25-350m", "qwen3-1.7b"]
+    refused = mc.validate("whisper-small-dml-fp16", listed, "xllama")
+    assert not refused.ok and "transcription" in str(refused.note)
+    assert "rerank" in str(mc.validate("rerank-bge-v2-m3", listed, "xllama").note)
+    assert mc.default_model(listed[1:]) is None

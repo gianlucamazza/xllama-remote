@@ -13,6 +13,11 @@ from xllama_remote.api.errors import (
     map_error_payload,
 )
 
+# Catalogue roles of models that are not chat models (xllama: ``embedding``,
+# ``transcription`` per ADR 0016, ``rerank`` per #558). Each still shares the
+# console's one resident session, so picking one for chat would fail.
+NOT_CHAT_ROLES = ("embedding", "transcription", "rerank")
+
 Message = dict[str, Any]
 
 
@@ -91,8 +96,9 @@ class CatalogItem:
 
     @property
     def chat(self) -> bool:
-        """A model a chat can use (not an embedder or a speech-to-text model)."""
-        return not self.embedding and self.role not in ("embedding", "transcription")
+        """A model a chat can use: not an embedder, a speech-to-text model or a
+        reranker (:data:`NOT_CHAT_ROLES`)."""
+        return not self.embedding and self.role not in NOT_CHAT_ROLES
 
 
 @dataclass(frozen=True)
