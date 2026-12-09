@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-09
+
 ### Added
 
 - **Voice input in the terminal UI** (`voice` extra). Ctrl+G or `/voice` records from the microphone, with the time in the status line. Enter or Ctrl+G stops, the console transcribes the clip, and the text goes into the draft to read before sending; Esc discards it. At most 30 s, kept in memory only, nothing recognized locally. `/voice ID` picks the speech model, and the language follows `/lang`. Without the extra, PortAudio, a microphone, a speech model or the console's `transcriptions` capability, it says why in one line.
@@ -578,7 +580,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.16.1...v0.17.0
