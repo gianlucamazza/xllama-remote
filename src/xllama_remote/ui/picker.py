@@ -222,16 +222,31 @@ def picker_layout(
             extra.append("Del deletes")
         return ([notice] if notice else []) + instructions.split(" · ") + extra
 
-    def facet_bar() -> FormattedText:
+    def facet_parts() -> tuple[list[tuple[str, str]], int]:
+        """The category row and the column just past the active category,
+        where its (hidden) cursor sits: on a narrow terminal the window
+        scrolls sideways to it, so the active category stays in view."""
         matching = text_matches()
         parts: list[tuple[str, str]] = []
+        width = active_end = 0
         for index, (name, test) in enumerate(categories):
             if parts:
                 parts.append(("", "  "))
+                width += 2
             count = sum(1 for item in matching if test(item))
             style = "bold reverse" if index == facet else "fg:ansibrightblack" if not count else ""
-            parts.append((style, f" {name} {count} "))
-        return FormattedText(parts)
+            text = f" {name} {count} "
+            parts.append((style, text))
+            width += len(text)
+            if index == facet:
+                active_end = width
+        return parts, active_end
+
+    def facet_bar() -> FormattedText:
+        return FormattedText(facet_parts()[0])
+
+    def facet_cursor() -> Point:
+        return Point(x=max(0, facet_parts()[1] - 1), y=0)
 
     def cycle(step: int) -> None:
         nonlocal facet
@@ -351,7 +366,13 @@ def picker_layout(
             Window(FormattedTextControl(heading), height=1, style="bold reverse"),
             Window(editor, height=1, wrap_lines=False),
             ConditionalContainer(
-                Window(FormattedTextControl(facet_bar), height=1, wrap_lines=False),
+                Window(
+                    FormattedTextControl(
+                        facet_bar, get_cursor_position=facet_cursor, show_cursor=False
+                    ),
+                    height=1,
+                    wrap_lines=False,
+                ),
                 filter=Condition(lambda: len(categories) > 1),
             ),
             Window(

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
+import pytest
 from prompt_toolkit.application import Application, create_app_session
 from prompt_toolkit.data_structures import Point, Size
 from prompt_toolkit.formatted_text import to_plain_text
@@ -18,11 +19,12 @@ from xllama_remote.ui.picker import VISIBLE_ROWS, _Rows, matches, picker_layout
 
 
 class Terminal(DummyOutput):
-    def __init__(self, rows: int) -> None:
+    def __init__(self, rows: int, columns: int = 80) -> None:
         self.rows = rows
+        self.columns = columns
 
     def get_size(self) -> Size:
-        return Size(rows=self.rows, columns=80)
+        return Size(rows=self.rows, columns=self.columns)
 
 
 ITEMS = [f"item-{i}" for i in range(60)]
@@ -230,3 +232,40 @@ def test_section_headings_are_shown_and_never_selected() -> None:
     _click(control, MouseEventType.MOUSE_UP, y=4)
     cursor = control.get_cursor_position()
     assert cursor is not None and cursor.y == 4
+
+
+MANY: list[tuple[str, Callable[[str], bool]]] = [
+    (f"Category{i}", lambda w, i=i: w != WORDS[i % len(WORDS)]) for i in range(6)
+]
+
+
+def _facet_window(layout: Layout) -> Window:
+    return next(
+        w
+        for w in layout.find_all_windows()
+        if isinstance(w.content, FormattedTextControl)
+        and callable(w.content.text)
+        and "Category0" in to_plain_text(w.content.text())
+    )
+
+
+@pytest.mark.parametrize(("columns", "scrolled"), [(200, False), (40, True)])
+def test_the_active_category_stays_in_view_on_a_narrow_terminal(
+    columns: int, scrolled: bool
+) -> None:
+    with create_pipe_input() as inp, create_app_session(input=inp, output=Terminal(20, columns)):
+        app: Application[object]
+        layout = _picker(lambda result: app.exit(result=result), MANY)
+        app = Application(layout=layout)
+        sent = False
+
+        def after_render(_app: object) -> None:
+            nonlocal sent
+            if not sent:
+                sent = True
+                inp.send_text("\t" * 6 + "\x1b")  # the last category
+
+        app.after_render += after_render
+        app.run()
+    window = _facet_window(layout)
+    assert (window.horizontal_scroll > 0) is scrolled
