@@ -149,6 +149,12 @@ def validate(
     return Verdict(None, f"{model_id} is not on this console{hint or ' (see /model)'}")
 
 
+NO_TRANSCRIPTION_MODEL = (
+    "No speech-to-text model is downloaded on this console: "
+    "xlr model pull whisper-base-cpu-fp32 (or name one with --model)."
+)
+
+
 def transcription_model(listed: Sequence[ModelInfo]) -> str | None:
     """The speech-to-text model to use when none is named: the first the
     backend lists with role ``transcription`` (xllama ADR 0016), else None."""

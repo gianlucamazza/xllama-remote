@@ -86,12 +86,6 @@ def image(
     output.out().print(f"wrote {out}", markup=False)
 
 
-NO_TRANSCRIPTION_MODEL = (
-    "No speech-to-text model is downloaded on this console: "
-    "xlr model pull whisper-base-cpu-fp32 (or name one with --model)."
-)
-
-
 def transcribe(
     ctx: typer.Context,
     audio: Annotated[Path, typer.Argument(help="A 16-bit PCM WAV file, at most 30 s.")],
@@ -119,7 +113,7 @@ def transcribe(
             st.require(client, "transcriptions", "xlr transcribe")
             chosen = model or model_choice.transcription_model(st.models(client))
             if chosen is None:
-                raise XlrError(NO_TRANSCRIPTION_MODEL)
+                raise XlrError(model_choice.NO_TRANSCRIPTION_MODEL)
             text = client.transcribe(data, model=chosen, language=language, prompt=prompt)
     except XlrError as exc:
         fail(exc)

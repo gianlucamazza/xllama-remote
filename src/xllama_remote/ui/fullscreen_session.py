@@ -13,6 +13,7 @@ from xllama_remote.ui import logfile, output
 from xllama_remote.ui.fullscreen import ChatHeader, FullscreenChat
 from xllama_remote.ui.history import draft_history
 from xllama_remote.ui.repl import Repl
+from xllama_remote.ui.voice import VoiceInput
 
 log = logging.getLogger(__name__)
 
@@ -73,6 +74,7 @@ def _run(repl: Repl, model_ids: Callable[[], Sequence[str]], error_hint: str) ->
         models=model_ids,
         history=draft_history(saved=repl.session is not None),
         info=lambda: info,
+        voice=VoiceInput(repl.transcribe, check=repl.voice_check),
     )
     screen.error_hint = error_hint
     repl.attach_screen(screen)
@@ -86,6 +88,7 @@ def _run(repl: Repl, model_ids: Callable[[], Sequence[str]], error_hint: str) ->
         info = chat_info(repl)
 
     repl.on_state = refresh_header
+    repl.start_voice = screen.start_voice
     repl.choose_trust = screen.choose_trust
     repl.pick_tools = screen.choose_tools
     repl.ask_write = screen.approve_write

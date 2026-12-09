@@ -40,6 +40,7 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.utils import get_cwidth
 from prompt_toolkit.widgets import SearchToolbar
 
+from xllama_remote.api.errors import XlrError
 from xllama_remote.harness.model_choice import ModelChoice
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.harness.permissions import ApprovalRequest
@@ -54,6 +55,7 @@ from xllama_remote.ui.prompt import SlashCompleter, bind_editor_keys
 from xllama_remote.ui.session_picker import session_picker_layout
 from xllama_remote.ui.tool_picker import tools_layout, trust_layout
 from xllama_remote.ui.transcript import Transcript, WriteRole
+from xllama_remote.ui.voice import VoiceInput
 
 T = TypeVar("T")
 OUTPUTS_KEPT = 50
@@ -129,7 +131,10 @@ class FullscreenChat:
         *,
         history: History | None = None,
         info: Callable[[], Sequence[str]] = tuple,
+        voice: VoiceInput | None = None,
     ) -> None:
+        # Ctrl+G and /voice: record, transcribe on the console, into the draft.
+        self._voice = voice
         self._info = info  # context and cache, shown in the idle status line
         self._transcript = Transcript()
         self._result = CommandResultPanel()
@@ -271,8 +276,28 @@ class FullscreenChat:
     def _visible_page(self) -> Transcript:
         return self._result.page if self._result.visible else self._transcript
 
+    def _voice_status(self, width: int) -> FormattedText | None:
+        voice = self._voice
+        if voice is None or voice.state == "idle":
+            return None
+        seconds = int(voice.elapsed)
+        if voice.state == "recording":
+            line = FormattedText(
+                [
+                    ("class:error", "● "),
+                    ("class:activity", f"Recording {seconds // 60}:{seconds % 60:02d} / 0:30"),
+                ]
+            )
+            return _add_fields(line, width, ["Enter stops", "Esc discards"])
+        frame = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[int(voice.elapsed * 8) % 10]
+        return FormattedText(
+            [("class:activity", f"{frame} Transcribing on the console…"), ("", f" {seconds}s")]
+        )
+
     def _status(self, width: int) -> FormattedText:
         scrolled = self._transcript.top is not None
+        if (voice_line := self._voice_status(width)) is not None:
+            return voice_line
         with self._state_lock:
             if self._busy:
                 elapsed = time.monotonic() - self._started
@@ -310,6 +335,8 @@ class FullscreenChat:
             first, hints = "End latest", ["PgUp/PgDn scroll"]
         else:
             first, hints = "Enter sends", ["/help", "Alt+Enter new line", "PgUp scrolls"]
+            if self._voice is not None:
+                hints.insert(1, "Ctrl+G voice")
             if self._outputs:
                 hints.insert(1, "Ctrl+O tool output")
             hints[:0] = [str(item) for item in self._info()]
@@ -318,8 +345,28 @@ class FullscreenChat:
     def _keys(self) -> KeyBindings:
         keys = KeyBindings()
         editing = has_focus(self._draft)
+        recording = Condition(lambda: self._voice is not None and self._voice.state == "recording")
 
-        @keys.add("enter", filter=editing, eager=True)
+        @keys.add("c-g", filter=editing & recording, eager=True)
+        @keys.add("enter", filter=editing & recording, eager=True)
+        def stop_recording(_event: KeyPressEvent) -> None:
+            self._finish_voice()
+
+        @keys.add("escape", filter=editing & recording, eager=True)
+        def discard_recording(_event: KeyPressEvent) -> None:
+            if self._voice is not None:
+                self._voice.cancel()
+
+        @keys.add(
+            "c-g",
+            filter=editing
+            & ~recording
+            & Condition(lambda: self._voice is not None and not self._busy),
+        )
+        def start_recording(_event: KeyPressEvent) -> None:
+            self._begin_voice()
+
+        @keys.add("enter", filter=editing & ~recording, eager=True)
         def send(_event: KeyPressEvent) -> None:
             line = self._draft.text
             if not line.strip():
@@ -369,7 +416,9 @@ class FullscreenChat:
         @keys.add("c-c", filter=editing, eager=True)
         @keys.add("<sigint>", filter=editing, eager=True)
         def interrupt(_event: KeyPressEvent) -> None:
-            if self._busy:
+            if self._voice is not None and self._voice.state == "recording":
+                self._voice.cancel()
+            elif self._busy:
                 self._cancel_turn()
             elif self._draft.text:
                 self._draft.reset()
@@ -508,8 +557,53 @@ class FullscreenChat:
     async def _animate(self) -> None:
         while True:
             await asyncio.sleep(0.125)
-            if self._busy:
+            voice = self._voice
+            if voice is not None and voice.state == "recording" and voice.full:
+                self._finish_voice()  # the console's 30 s
+            if self._busy or (voice is not None and voice.state != "idle"):
                 self._app.invalidate()
+
+    def start_voice(self) -> None:
+        """/voice, from the turn worker: start recording on the UI thread."""
+        self._post(self._begin_voice)
+
+    def _begin_voice(self) -> None:
+        voice = self._voice
+        if voice is None:
+            return
+        try:
+            voice.start()
+        except XlrError as exc:
+            self._transcript.write(f"{literal(str(exc))}\n", role="error")
+        self._app.invalidate()
+
+    def _finish_voice(self) -> None:
+        """Stop recording; the console's text arrives in the draft from a worker."""
+        voice = self._voice
+        if voice is None:
+            return
+
+        def work() -> None:
+            try:
+                text = voice.finish()
+            except XlrError as exc:
+                message = f"voice: {exc}"
+                self._post(lambda: self.write(literal(message) + "\n", role="error"))
+                return
+            self._post(lambda: self._dictated(text))
+
+        threading.Thread(target=work, name="xlr-voice", daemon=True).start()
+        self._app.invalidate()
+
+    def _dictated(self, text: str) -> None:
+        if not text:
+            self._transcript.write("voice: no speech heard\n", role="warning")
+        else:
+            draft = self._draft.text
+            self._draft.insert_text(
+                text if not draft or draft.endswith((" ", "\n")) else " " + text
+            )
+        self._app.invalidate()
 
     def run(self, submit: Callable[[str], None], interrupt: Callable[[], None]) -> None:
         self._submit, self._interrupt = submit, interrupt
@@ -605,6 +699,8 @@ class FullscreenChat:
         self._redraw()
 
     def _close(self) -> None:
+        if self._voice is not None:
+            self._voice.cancel()  # the microphone closes with the chat
         with self._state_lock:
             self._closed = True
             if self._dismiss is not None:

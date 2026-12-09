@@ -21,6 +21,7 @@ from typing import Any, TextIO
 from rich.console import Console
 
 from xllama_remote import __version__
+from xllama_remote.api import backend as backend_mod
 from xllama_remote.api.client import RequestProgress, XllamaClient
 from xllama_remote.api.errors import XlrError
 from xllama_remote.api.wire import ModelInfo, StreamEvent
@@ -117,6 +118,9 @@ class Repl:
         if isinstance(self.runtime, SessionRuntime):
             # The user types between turns: time to warm the prompt (warm()).
             self.runtime.warm_enabled = True
+        # The console itself, for speech to text (/voice): a daemon's
+        # session sends turns through the daemon, and its runtime may hold none.
+        self._speech = client
         self.state = state
         self.resumed = session if resumed else None
         self.last_seconds: float | None = None
@@ -152,6 +156,9 @@ class Repl:
         self.default_model: Callable[[], str | None] | None = None
         self.select_tools: Callable[[str], str] | None = None
         self.on_language: Callable[[str | None], None] | None = None
+        # /voice in the fullscreen chat: start recording (ui/voice.py).
+        self.start_voice: Callable[[], None] | None = None
+        self.voice_model: str | None = None  # chosen by /voice ID, else the first listed
         # After a /model switch: keep it as the default; returns a note.
         self.on_model: Callable[[str], str | None] | None = None
         self.where = ""  # "xbox" (profile) or the host, for the header line
@@ -405,6 +412,8 @@ class Repl:
             st = self.state
             self.relaunch = Relaunch(None, model=st.model, tools=st.tools, cwd=st.cwd)
             return "exit"
+        elif cmd == "/voice":
+            self._voice(arg.strip())
         elif cmd == "/compact" and arg in ("", "trim"):
             self._compact(trim=arg == "trim")
         else:
@@ -413,6 +422,35 @@ class Repl:
             hint = f" (/help {cmd[1:]})" if known else suggest_command(cmd)
             self._error(f"{what}: {line}{hint}")
         return None
+
+    def _voice(self, model: str) -> None:
+        """/voice [ID]: record in the fullscreen chat; ID picks the speech model."""
+        if self.start_voice is None:
+            self._error("voice input needs the fullscreen chat (not --plain-repl)")
+            return
+        if model:
+            self.voice_model = model
+        self.start_voice()
+
+    def voice_check(self) -> None:
+        """Before the microphone opens: the console must transcribe (xllama
+        /health ``capabilities.transcriptions``; a server that does not report
+        capabilities is tried)."""
+        reported = backend_mod.from_health(self._speech.server_info())
+        if reported is not None and "transcriptions" not in reported:
+            raise XlrError(
+                "This console does not transcribe speech (no 'transcriptions' capability)."
+            )
+
+    def transcribe(self, wav: bytes) -> str:
+        """A recorded clip as text, in the reply language when one is set."""
+        model = self.voice_model or model_choice.transcription_model(
+            self.list_models() if self.list_models is not None else []
+        )
+        if model is None:
+            raise XlrError(model_choice.NO_TRANSCRIPTION_MODEL)
+        self.voice_model = model
+        return self._speech.transcribe(wav, model=model, language=self.state.language)
 
     def _sessions(self, arg: str) -> str | None:
         """/sessions [ID]: "exit" with ``relaunch`` set when one was chosen."""

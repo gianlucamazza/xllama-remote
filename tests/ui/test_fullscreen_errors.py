@@ -26,6 +26,9 @@ class FakeScreen:
     def copy(self, _text: str) -> bool:
         return False
 
+    def start_voice(self) -> None:
+        pass
+
     def finish(self) -> None:
         self.finished.set()
 
@@ -52,6 +55,12 @@ class FakeRepl:
 
     def process_line(self, _line: str) -> bool:
         raise KeyError("model")
+
+    def transcribe(self, _wav: bytes) -> str:
+        return ""
+
+    def voice_check(self) -> None:
+        pass
 
 
 def test_a_bug_in_a_turn_is_named_and_logged(
