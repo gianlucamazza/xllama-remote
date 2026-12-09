@@ -11,13 +11,18 @@ sends the model:
 - the tools that retrieval offered;
 - the history and the request.
 
-The case's target follows as the assistant turn. xllama's
+The case's target follows as the assistant turn. A time or date case also
+yields the turn after the tool's result: the request that carries the result,
+then an answer whose time and date are read from it. Each case runs on its own
+fixed clock, which the environment block and `get_current_time` both read, so
+the answers do not all repeat one minute. Plain-chat cases (`abstention`, no
+tools offered) teach saying so instead of inventing a result. xllama's
 `xllama-cli --render-train-samples` renders those samples through the model's
 own chat template and tokenizer, for its host LoRA trainer (xllama #1173).
 
-| Folder   | Holds                                                                                                                      |
-| -------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `cases/` | The training cases: Italian tool requests after a greeting or without one, replies that need no tool, and English anchors. |
+| Folder   | Holds                                                                                                                                                |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cases/` | The training cases: Italian tool requests after a greeting or without one, replies that need no tool, plain chat with no tools, and English anchors. |
 
 Their held-out half is the eval suite `it-tools`
 (`src/xllama_remote/harness/evals/cases/it-tools/`):

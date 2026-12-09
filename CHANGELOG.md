@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Fine-tuning samples also teach the reply after a tool's result and abstention with no tools.** In `scripts/train/build_tool_sft.py`, a call target can carry an `answer` whose time and date are read from the `get_current_time` result. Each case runs on its own fixed clock, which the environment block reads too. The training set gains 56 plain-chat cases. The first LoRA trained without either missed the hour or the day after calling the tool, and invented tool output with no tools offered (ROADMAP, Ruled out).
+
 ## [0.17.0] - 2026-12-08
 
 ### Added
