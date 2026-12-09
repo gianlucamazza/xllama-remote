@@ -7,6 +7,7 @@ import io
 import threading
 import wave
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -111,7 +112,30 @@ def test_full_at_the_consoles_30_seconds() -> None:
 def test_the_microphone_keeps_at_most_30_seconds_and_names_what_is_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    mic = Microphone()  # sounddevice is a dev dependency; no stream opens here
+    class PortAudioError(Exception):
+        pass
+
+    opened: list[dict[str, Any]] = []
+
+    class Stream:
+        def __init__(self, **kw: Any) -> None:
+            opened.append(kw)
+
+        def start(self) -> None:
+            pass
+
+        def stop(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    fake_sd = SimpleNamespace(RawInputStream=Stream, PortAudioError=PortAudioError)
+    monkeypatch.setattr(voice_mod.importlib, "import_module", lambda _name: fake_sd)
+    mic = Microphone()  # CI runners have no PortAudio: a stand-in module
+    mic.start()
+    assert opened[0]["samplerate"] == RATE and opened[0]["channels"] == 1
+    assert opened[0]["dtype"] == "int16"
     block = b"\1\0" * RATE
     for _ in range(int(MAX_SECONDS) + 2):
         mic._take(block, RATE, None, None)
