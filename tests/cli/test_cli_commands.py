@@ -15,6 +15,7 @@ import respx
 from typer.testing import CliRunner
 
 from tests.conftest import BASE_URL, cli_output
+from xllama_remote.api.audio import wav_bytes
 from xllama_remote.api.client import XllamaClient
 from xllama_remote.api.config import resolve
 from xllama_remote.api.wire import ModelInfo
@@ -1295,3 +1296,71 @@ def test_model_show_on_a_console_that_does_not_say_the_origin(
     assert "origin" not in shown and "base:" not in shown
     data = json.loads(runner.invoke(app, ["model", "show", "lfm25-350m", "--json"]).stdout)
     assert data["origin"] is None and data["trained"] is None
+
+
+TRANSCRIBE_URL = f"{BASE_URL}/audio/transcriptions"
+STT_MODELS = {
+    "object": "list",
+    "data": [
+        {"id": "lfm25-350m", "active": True, "role": "chat"},
+        {"id": "whisper-base-cpu-fp32", "role": "transcription"},
+    ],
+}
+
+
+def _wav(tmp_path: Path, seconds: float) -> Path:
+    path = tmp_path / "clip.wav"
+    path.write_bytes(wav_bytes(b"\0\0" * int(16_000 * seconds)))
+    return path
+
+
+@respx.mock
+def test_transcribe_picks_the_downloaded_speech_model_and_prints_the_text(
+    runner: CliRunner, configured_env: str, tmp_path: Path
+) -> None:
+    caps = {**HEALTHY, "capabilities": {"transcriptions": True}}
+    respx.get(f"{ORIGIN}/health").mock(return_value=httpx.Response(200, json=caps))
+    respx.get(f"{BASE_URL}/models").mock(return_value=httpx.Response(200, json=STT_MODELS))
+    route = respx.post(TRANSCRIBE_URL).mock(
+        return_value=httpx.Response(200, json={"text": " Che ore sono?"})
+    )
+    clip = _wav(tmp_path, 1.5)
+    r = runner.invoke(app, ["transcribe", str(clip), "-l", "it"])
+    assert r.exit_code == 0, cli_output(r)
+    assert r.stdout == "Che ore sono?\n"
+    sent = route.calls.last.request
+    assert sent.headers["content-type"].startswith("multipart/form-data")
+    for part in (b'name="model"\r\n\r\nwhisper-base-cpu-fp32', b'name="language"\r\n\r\nit'):
+        assert part in sent.content
+    assert b'filename="audio.wav"' in sent.content and clip.read_bytes() in sent.content
+    piped = runner.invoke(app, ["transcribe", str(clip), "-m", "whisper-x", "--json"])
+    assert piped.exit_code == 0, cli_output(piped)
+    assert json.loads(piped.stdout) == {
+        "text": "Che ore sono?",
+        "model": "whisper-x",
+        "seconds": 1.5,
+    }
+
+
+@respx.mock
+def test_transcribe_says_why_before_uploading(
+    runner: CliRunner, configured_env: str, tmp_path: Path
+) -> None:
+    health = respx.get(f"{ORIGIN}/health").mock(
+        return_value=httpx.Response(200, json={**HEALTHY, "capabilities": {"transcriptions": True}})
+    )
+    models = respx.get(f"{BASE_URL}/models").mock(
+        return_value=httpx.Response(200, json={"object": "list", "data": STT_MODELS["data"][:1]})
+    )
+    route = respx.post(TRANSCRIBE_URL).mock(return_value=httpx.Response(200, json={"text": ""}))
+    long_clip = runner.invoke(app, ["transcribe", str(_wav(tmp_path, 31))])
+    assert long_clip.exit_code == 1 and "at most 30 s" in cli_output(long_clip)
+    missing = runner.invoke(app, ["transcribe", str(tmp_path / "nope.wav")])
+    assert missing.exit_code == 1 and "Cannot read" in cli_output(missing)
+    no_model = runner.invoke(app, ["transcribe", str(_wav(tmp_path, 1))])
+    assert no_model.exit_code == 1
+    assert "xlr model pull whisper-base-cpu-fp32" in cli_output(no_model)
+    health.mock(return_value=httpx.Response(200, json={**HEALTHY, "capabilities": {}}))
+    refused = runner.invoke(app, ["transcribe", str(_wav(tmp_path, 1))])
+    assert refused.exit_code == 2 and "'transcriptions' capability" in cli_output(refused)
+    assert route.call_count == 0 and models.call_count == 1

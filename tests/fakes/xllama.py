@@ -62,10 +62,14 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import email.parser
+import email.policy
+import io
 import json
 import re
 import threading
 import time
+import wave
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -75,6 +79,7 @@ MARKER = re.compile(
     r"\[(read|write|shell|think|length|slow|error|ask|both|invalid)(?:\s+([^\]]+))?\]"
 )
 MAX_BODY = 8 * 1024 * 1024
+TRANSCRIBER = "fake-whisper"
 SAMPLING = ["temperature", "top_p", "top_k", "repetition_penalty", "seed", "max_tokens"]
 
 
@@ -98,8 +103,13 @@ class FakeXllama:
         keepalive_s: float = 5.0,
         prefill_s: float = 0.0,
         trained: dict[str, dict[str, Any]] | None = None,
+        transcribers: tuple[str, ...] = (TRANSCRIBER,),
     ) -> None:
         self.models = models
+        # Speech-to-text models (role "transcription"): listed after the chat
+        # models; a transcription reports the clip's length, not its words.
+        self.transcribers = transcribers
+        self.transcriptions: list[dict[str, str]] = []  # the form fields, in order
         # Model id -> its "trained" object: those models are listed with
         # origin "trained", the others with "catalogue".
         self.trained = dict(trained or {})
@@ -255,6 +265,7 @@ class _Handler(BaseHTTPRequestHandler):
                         "reasoning_content": True,
                         "reasoning_tokens": True,
                         "cached_tokens": True,
+                        "transcriptions": bool(self.fake.transcribers),
                     },
                     "sampling": SAMPLING,
                 },
@@ -275,6 +286,19 @@ class _Handler(BaseHTTPRequestHandler):
                 }
                 for i, name in enumerate(self.fake.models)
             ]
+            data += [
+                {
+                    "id": name,
+                    "object": "model",
+                    "created": 0,
+                    "owned_by": "xllama",
+                    "active": False,
+                    "kind": "ort-genai",
+                    "role": "transcription",
+                    "origin": "catalogue",
+                }
+                for name in self.fake.transcribers
+            ]
             for entry in data:
                 if entry["id"] in self.fake.trained:
                     entry["trained"] = self.fake.trained[entry["id"]]
@@ -283,6 +307,9 @@ class _Handler(BaseHTTPRequestHandler):
             self._error(404, "no such endpoint")
 
     def do_POST(self) -> None:
+        if self.path == "/v1/audio/transcriptions":
+            self._transcribe()
+            return
         if self.path != "/v1/chat/completions":
             self._error(404, "no such endpoint")
             return
@@ -320,6 +347,50 @@ class _Handler(BaseHTTPRequestHandler):
             with fake._count:
                 fake._inflight -= 1
             fake._slot.release()
+
+    def _transcribe(self) -> None:
+        """The console's checks, in its order (docs/api-endpoint.md): body
+        size, form, model role, WAV PCM16, 30 s. The text names the length."""
+        length = self.headers.get("content-length", "")
+        if not length.isdigit() or int(length) > MAX_BODY:
+            self._error(413, "request body too large")
+            return
+        raw = self.rfile.read(int(length))
+        head = f"Content-Type: {self.headers.get('content-type', '')}\r\n\r\n".encode()
+        form = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(head + raw)
+        if not form.is_multipart():
+            self._error(400, "expected multipart/form-data", code="invalid_value")
+            return
+        fields: dict[str, str] = {}
+        audio = b""
+        for part in form.iter_parts():
+            name = part.get_param("name", header="content-disposition")
+            payload = part.get_payload(decode=True)
+            if not isinstance(name, str) or not isinstance(payload, bytes):
+                continue
+            if name == "file":
+                audio = payload
+            else:
+                fields[name] = payload.decode()
+        model = fields.get("model", "")
+        if model not in self.fake.transcribers:
+            self._error(
+                400, f"'{model}' is not a transcription model", code="invalid_value", param="model"
+            )
+            return
+        try:
+            with wave.open(io.BytesIO(audio)) as clip:
+                if clip.getsampwidth() != 2:
+                    raise wave.Error("not PCM16")
+                seconds = clip.getnframes() / clip.getframerate()
+        except (wave.Error, EOFError):
+            self._error(415, "audio must be WAV PCM16", code="unsupported_audio_format")
+            return
+        if seconds > 30:
+            self._error(400, "audio longer than 30 s", code="audio_too_long")
+            return
+        self.fake.transcriptions.append(fields)
+        self._json(200, {"text": f" heard {seconds:.1f} s in {fields.get('language', 'auto')}"})
 
     def _answer(self, body: dict[str, Any], model: str) -> None:
         fake = self.fake

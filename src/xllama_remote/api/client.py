@@ -63,6 +63,19 @@ from xllama_remote.api.wire import (
 
 
 @dataclass(frozen=True)
+class Upload:
+    """A ``multipart/form-data`` body: form fields and one file, ``file``."""
+
+    fields: dict[str, str]
+    filename: str
+    data: bytes
+    content_type: str = "audio/wav"
+
+    def files(self) -> dict[str, tuple[str, bytes, str]]:
+        return {"file": (self.filename, self.data, self.content_type)}
+
+
+@dataclass(frozen=True)
 class RequestProgress:
     phase: Literal["sending", "waiting", "retry", "receiving"]
     status_code: int | None = None
@@ -196,6 +209,10 @@ class XllamaClient:
 
     def _build(self, method: str, url: str, body: object | None) -> httpx.Request:
         headers = {"accept": "application/json, text/event-stream, application/x-ndjson"}
+        if isinstance(body, Upload):
+            return self._client.build_request(
+                method, url, data=body.fields, files=body.files(), headers=headers
+            )
         content: bytes | None = None
         if body is not None:
             content = json.dumps(body, ensure_ascii=False).encode("utf-8")
@@ -613,6 +630,30 @@ class XllamaClient:
             body["seed"] = seed
         with self._gated():
             return self._json("POST", self._url("images/generations"), body)
+
+    def transcribe(
+        self,
+        audio: bytes,
+        *,
+        model: str,
+        language: str | None = None,
+        prompt: str | None = None,
+    ) -> str:
+        """``POST /v1/audio/transcriptions`` (OpenAI subset, xllama ADR 0016):
+        a WAV upload, the text back ('' for silence)."""
+        fields = {"model": model, "response_format": "json"}
+        if language:
+            fields["language"] = language
+        if prompt:
+            fields["prompt"] = prompt
+        with self._gated():
+            body = self._json(
+                "POST", self._url("audio/transcriptions"), Upload(fields, "audio.wav", audio)
+            )
+        text = body.get("text")
+        if not isinstance(text, str):
+            raise XlrError("The console returned no transcription text.")
+        return text.strip()
 
     def preference(
         self,

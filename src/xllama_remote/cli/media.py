@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Embeddings, images and on-device training (status, preference samples)."""
+"""Embeddings, images, speech-to-text and on-device training (status, preference samples)."""
 
 from __future__ import annotations
 
@@ -9,9 +9,11 @@ from typing import Annotated, Any
 
 import typer
 
+from xllama_remote.api.audio import check_wav
 from xllama_remote.api.errors import XlrError
 from xllama_remote.cli import experience
 from xllama_remote.cli.state import JsonOpt, fail, read_prompt, state
+from xllama_remote.harness import model_choice
 from xllama_remote.ui import output
 
 train_app = typer.Typer(help="On-device training.", no_args_is_help=True)
@@ -20,6 +22,7 @@ train_app = typer.Typer(help="On-device training.", no_args_is_help=True)
 def register(app: typer.Typer) -> None:
     app.command()(embed)
     app.command()(image)
+    app.command()(transcribe)
     train_app.command(name="prefs")(prefs)
     experience.register(train_app)
     app.add_typer(train_app, name="train")
@@ -81,6 +84,49 @@ def image(
         fail(XlrError("The console returned no image data."))
     out.write_bytes(base64.b64decode(b64))
     output.out().print(f"wrote {out}", markup=False)
+
+
+NO_TRANSCRIPTION_MODEL = (
+    "No speech-to-text model is downloaded on this console: "
+    "xlr model pull whisper-base-cpu-fp32 (or name one with --model)."
+)
+
+
+def transcribe(
+    ctx: typer.Context,
+    audio: Annotated[Path, typer.Argument(help="A 16-bit PCM WAV file, at most 30 s.")],
+    model: Annotated[
+        str | None,
+        typer.Option("--model", "-m", help="Speech-to-text model (default: the first downloaded)."),
+    ] = None,
+    language: Annotated[
+        str | None, typer.Option("--language", "-l", help="Spoken language, e.g. it or en.")
+    ] = None,
+    prompt: Annotated[
+        str | None, typer.Option("--prompt", help="Words to expect (names, terms).")
+    ] = None,
+    as_json: JsonOpt = False,
+) -> None:
+    """Transcribe speech on the console (POST /v1/audio/transcriptions)."""
+    st = state(ctx)
+    try:
+        data = audio.read_bytes()
+    except OSError as exc:
+        fail(XlrError(f"Cannot read {audio}: {exc.strerror or exc}"))
+    try:
+        seconds = check_wav(data)
+        with st.client() as client:
+            st.require(client, "transcriptions", "xlr transcribe")
+            chosen = model or model_choice.transcription_model(st.models(client))
+            if chosen is None:
+                raise XlrError(NO_TRANSCRIPTION_MODEL)
+            text = client.transcribe(data, model=chosen, language=language, prompt=prompt)
+    except XlrError as exc:
+        fail(exc)
+    if as_json:
+        output.emit_json({"text": text, "model": chosen, "seconds": round(seconds, 2)})
+        return
+    output.out().print(text, markup=False)
 
 
 def prefs(

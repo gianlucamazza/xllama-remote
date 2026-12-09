@@ -149,6 +149,14 @@ def validate(
     return Verdict(None, f"{model_id} is not on this console{hint or ' (see /model)'}")
 
 
+def transcription_model(listed: Sequence[ModelInfo]) -> str | None:
+    """The speech-to-text model to use when none is named: the first the
+    backend lists with role ``transcription`` (xllama ADR 0016), else None."""
+    return next(
+        (m.id for m in listed if catalog.facts(m.id, m.raw)["role"] == "transcription"), None
+    )
+
+
 def default_model(listed: Sequence[ModelInfo]) -> str | None:
     """The active chat model, else the first chat model."""
     chat = [m for m in listed if catalog.is_chat(m.id, m.raw)]

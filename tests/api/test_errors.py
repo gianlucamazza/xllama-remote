@@ -35,6 +35,14 @@ MISSING_JSON = {
 }
 
 
+def test_a_transcription_timeout_is_not_busy() -> None:
+    # A 503 that waiting would not fix (xllama #1059): no busy retry.
+    payload = {"message": "transcription timed out", "code": "transcription_timeout"}
+    err = map_error_payload(payload, status_code=503)
+    assert not isinstance(err, ApiBusyError) and err.code == "transcription_timeout"
+    assert "try again, or a shorter clip" in str(err)
+
+
 def test_map_busy_payload() -> None:
     err = map_error_payload({"message": "busy", "type": "xllama_error"}, status_code=503)
     assert isinstance(err, ApiBusyError)

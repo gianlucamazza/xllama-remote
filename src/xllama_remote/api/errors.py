@@ -149,10 +149,18 @@ def _error_fields(payload: object) -> tuple[str, str | None, str | None]:
     return "request failed", None, None
 
 
+TRANSCRIPTION_TIMEOUT = (
+    "The transcription ran past the console's time budget and was ended; "
+    "try again, or a shorter clip."
+)
+
+
 def map_error_payload(payload: object, *, status_code: int | None = None) -> XlrError:
     """Map an OpenAI- or Ollama-style ``error`` value (and HTTP status) to an XlrError."""
     message, code, param = _error_fields(payload)
     lowered = message.strip().lower()
+    if code == "transcription_timeout":  # a 503 that waiting would not fix
+        return ApiError(TRANSCRIPTION_TIMEOUT, status_code=status_code, code=code)
     if lowered == "busy" or (status_code == 503 and lowered != "server stopped"):
         return ApiBusyError(BUSY_HINT)
     if status_code == 429:

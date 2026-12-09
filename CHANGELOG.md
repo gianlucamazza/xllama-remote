@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`xlr transcribe FILE`: speech to text on the console** (`POST /v1/audio/transcriptions`, xllama ADR 0016). It uses the first downloaded model with role `transcription` (`-m` picks another), and takes `--language`, `--prompt` and `--json`. Before uploading, xlr checks what the console accepts: a 16-bit PCM WAV of at most 30 s and 8 MiB. A console without the `transcriptions` capability, or with no speech model downloaded, gets a one-line reason (`xlr model pull whisper-base-cpu-fp32`). A `transcription_timeout` is not retried as busy.
+
 ## [0.18.1] - 2026-12-09
 
 ### Fixed

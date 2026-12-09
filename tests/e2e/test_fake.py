@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from tests.fakes.xllama import FakeXllama
+from xllama_remote.api.audio import wav_bytes
 from xllama_remote.api.client import RetryPolicy, XllamaClient
 from xllama_remote.api.errors import (
     ApiBusyError,
@@ -166,3 +167,20 @@ def test_models_carry_their_origin_and_a_trained_models_base() -> None:
     assert listed["personalized"].is_trained
     assert listed["personalized"].trained is not None
     assert listed["personalized"].trained.base == "lfm25-350m"
+
+
+def test_a_transcription_uploads_the_wav_and_maps_the_consoles_errors() -> None:
+    with FakeXllama() as fake:
+        client = XllamaClient(fake.url, retry=NO_RETRY)
+        clip = wav_bytes(b"\0\0" * 16_000 * 2)
+        text = client.transcribe(clip, model="fake-whisper", language="it", prompt="xlr")
+        assert text == "heard 2.0 s in it"  # stripped of Whisper's leading space
+        assert fake.transcriptions == [
+            {"model": "fake-whisper", "response_format": "json", "language": "it", "prompt": "xlr"}
+        ]
+        with pytest.raises(ApiError) as wrong_model:
+            client.transcribe(clip, model="fake-chat")
+        assert wrong_model.value.status_code == 400 and wrong_model.value.param == "model"
+        with pytest.raises(ApiError) as not_wav:
+            client.transcribe(b"ID3 mp3", model="fake-whisper")
+        assert not_wav.value.code == "unsupported_audio_format"
