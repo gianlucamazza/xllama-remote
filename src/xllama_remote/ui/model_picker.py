@@ -13,9 +13,11 @@ from prompt_toolkit.layout import Layout
 from xllama_remote.harness.model_choice import (
     ModelChoice,
     download_size,
+    facets,
     row_facts,
     row_label,
     row_lines,
+    section,
 )
 from xllama_remote.harness.models import ModelProfile
 from xllama_remote.ui.picker import picker_layout, run_picker
@@ -162,12 +164,15 @@ def model_picker_layout(
         rows,
         label=label,
         details=details,
-        search=lambda row: f"{row.id} {row.display or ''}",
+        # What the row shows: its status, abilities and name filter too.
+        search=label,
         header=header,
         title="Choose model",
         initial=initial,
         empty="No matching models",
         selectable=lambda row: row.on_backend,
+        facets=facets(),
+        section=section,
         fill=fill,
         finish=lambda chosen: finish(chosen.id if chosen is not None else None),
     )

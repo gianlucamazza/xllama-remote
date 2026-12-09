@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Categories and multi-word filtering in the model picker.** Bare `/model` has a category row under the filter: All, On console, To download, Tools, Reasoning and Trained, each with its count. Tab and Shift+Tab switch between them, and a category with no models is hidden. The filter now matches what each row shows (status, abilities, name), so `reasoning` or `gpu` narrows the list. Every picker takes several words, all of which a row must match, and a `!` word excludes (`tools !coder`). Models not downloaded sit under a To download heading, which the arrows skip.
+
 ### Changed
 
 - **Fine-tuning samples also teach the reply after a tool's result and abstention with no tools.** In `scripts/train/build_tool_sft.py`, a call target can carry an `answer` whose time and date are read from the `get_current_time` result. Each case runs on its own fixed clock, which the environment block reads too. The training set gains 56 plain-chat cases. The first LoRA trained without either missed the hour or the day after calling the tool, and invented tool output with no tools offered (ROADMAP, Ruled out).
