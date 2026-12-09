@@ -15,11 +15,13 @@ from typing import Literal
 from xllama_remote.api.errors import EXIT_USAGE, XlrError
 
 Kind = Literal["xllama", "openai"]
-Capability = Literal["health", "pull", "image", "train", "prefs", "embeddings"]
+Capability = Literal["health", "pull", "image", "train", "prefs", "embeddings", "transcriptions"]
 
 CAPABILITIES: dict[str, frozenset[str]] = {
-    "xllama": frozenset({"health", "pull", "image", "train", "prefs", "embeddings"}),
-    "openai": frozenset({"embeddings"}),
+    "xllama": frozenset(
+        {"health", "pull", "image", "train", "prefs", "embeddings", "transcriptions"}
+    ),
+    "openai": frozenset({"embeddings", "transcriptions"}),
 }
 
 
@@ -47,6 +49,7 @@ HEALTH_CAPABILITIES = {
     "training_status": "train",
     "preferences": "prefs",
     "embeddings": "embeddings",
+    "transcriptions": "transcriptions",
 }
 
 
