@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Voice input in the terminal UI** (`voice` extra). Ctrl+G or `/voice` records from the microphone, with the time in the status line. Enter or Ctrl+G stops, the console transcribes the clip, and the text goes into the draft to read before sending; Esc discards it. At most 30 s, kept in memory only, nothing recognized locally. `/voice ID` picks the speech model, and the language follows `/lang`. Without the extra, PortAudio, a microphone, a speech model or the console's `transcriptions` capability, it says why in one line.
 - **`xlr transcribe FILE`: speech to text on the console** (`POST /v1/audio/transcriptions`, xllama ADR 0016). It uses the first downloaded model with role `transcription` (`-m` picks another), and takes `--language`, `--prompt` and `--json`. Before uploading, xlr checks what the console accepts: a 16-bit PCM WAV of at most 30 s and 8 MiB. A console without the `transcriptions` capability, or with no speech model downloaded, gets a one-line reason (`xlr model pull whisper-base-cpu-fp32`). A `transcription_timeout` is not retried as busy.
 
 ## [0.18.1] - 2026-12-09

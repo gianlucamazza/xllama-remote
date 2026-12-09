@@ -18,7 +18,7 @@ Requires Python 3.11 or newer.
 
 ```bash
 uv tool install xllama-remote            # puts `xlr` on PATH
-uv tool install 'xllama-remote[daemon]'  # extras combine: [daemon,mcp,web]
+uv tool install 'xllama-remote[daemon]'  # extras combine: [daemon,mcp,web,voice]
 pipx install xllama-remote
 uvx --from xllama-remote xlr doctor      # one-off run, nothing installed
 pip install xllama-remote                # inside a venv you manage
@@ -26,7 +26,7 @@ pip install xllama-remote                # inside a venv you manage
 
 The PyPI name is `xllama-remote` and the command is `xlr`, so `uvx` needs `--from`.
 
-Optional extras: `mcp` is the MCP client, `web` is HTML extraction for `web_fetch` (trafilatura), `daemon` is the local runtime daemon (Starlette, Uvicorn). The `eval` extra adds lingua, used by the eval suite's `language_match` check.
+Optional extras: `mcp` is the MCP client, `web` is HTML extraction for `web_fetch` (trafilatura), `daemon` is the local runtime daemon (Starlette, Uvicorn). `voice` is microphone input for the terminal UI (sounddevice; on Linux it also needs the PortAudio library, e.g. `pacman -S portaudio` or `apt install libportaudio2`). The `eval` extra adds lingua, used by the eval suite's `language_match` check.
 
 To upgrade: `uv tool upgrade xllama-remote` or `pipx upgrade xllama-remote`.
 
@@ -102,6 +102,8 @@ xlr model ls
 ### Terminal UI
 
 `xlr` with no subcommand opens the interactive terminal UI. Enter sends the prompt, Alt+Enter inserts a newline, and Tab completes slash commands. Fullscreen chat shows text as it streams and formats the finished reply as Markdown. Use `xlr --plain-repl` for a basic prompt (also used automatically when streams are redirected, or with `TERM=dumb`). `--no-alt-screen` keeps the line editor and renders the final Markdown in the terminal scrollback.
+
+**Voice input.** With the `voice` extra, Ctrl+G (or `/voice`) records from the microphone and the status line shows the time. Enter or Ctrl+G stops, the console transcribes the clip with its Whisper model, and the text lands in the draft for you to read and send; Esc discards it. A clip is at most 30 s, is kept only in memory, and nothing is recognized locally. `/voice ID` picks the speech model; the default is the first one downloaded (`xlr model pull whisper-base-cpu-fp32`). The language is the reply language set with `/lang`, if any. For a file, use `xlr transcribe clip.wav`.
 
 <img src="https://raw.githubusercontent.com/gianlucamazza/xllama-remote/main/docs/media/xlr-tui-conversation.gif" alt="The xlr full-screen terminal UI in a conversation with a model on the console: a bullet list of three Paris landmarks streams in and renders as Markdown, two follow-up questions build on it, and /history lists the three exchanges." width="720">
 

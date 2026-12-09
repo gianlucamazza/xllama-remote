@@ -17,6 +17,11 @@ COMMANDS = {
     ),
     "/thinking": (" on|off", "show the reasoning of thinking models", "Model & tools"),
     "/lang": (" CODE|auto", "reply language (it, en, es…); auto = mirror you", "Model & tools"),
+    "/voice": (
+        " [ID]",
+        "speak a message: record, transcribe on the console (Ctrl+G)",
+        "Model & tools",
+    ),
     "/sessions": (" [ID]", "open another saved session, or pick one", "Session"),
     "/new": ("", "start a new session with these tools and folder", "Session"),
     "/status": ("", "model, tools, context and the last turn's tokens", "Session"),
@@ -36,6 +41,10 @@ DETAILS = {
     "/compact trim just drops them, with no request.",
     "/history": "/history N shows the last N exchanges (1–50) of this conversation.",
     "/lang": "/lang it|en|… fixes the reply language; /lang auto lets the model mirror you.",
+    "/voice": "/voice (or Ctrl+G) records from the microphone; Enter or Ctrl+G stops and the "
+    "console transcribes it into the draft, which you read before sending. Esc discards. At most "
+    "30 s. /voice ID picks the speech model (default: the first downloaded). Needs the voice "
+    "extra (pip install 'xllama-remote[voice]') and PortAudio.",
     "/thinking": "/thinking on shows the reasoning of thinking models; off hides it.",
     "/status": "/status shows model, tools, language, saving, context and token counts.",
     "/clear": "/clear forgets the conversation (and empties a saved session).",
