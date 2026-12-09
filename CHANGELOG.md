@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-09
+
 ### Fixed
 
 - **Speech-to-text and rerank models are no longer offered as chat models.** Bare `/model` listed `whisper-small-dml-fp16` and `rerank-bge-v2-m3`, which could be chosen even though they cannot answer a chat request. Models with catalogue role `transcription` or `rerank` are now kept out of the picker, refused by `/model ID` and `-m` (`… is not a chat model (transcription)`), and never taken as the default. `xlr model ls` still lists them, with their role.
@@ -571,7 +573,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.16.0...v0.16.1
