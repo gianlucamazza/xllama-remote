@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-09
+
 ### Added
 
 - **Categories and multi-word filtering in the model picker.** Bare `/model` has a category row under the filter: All, On console, To download, Tools, Reasoning and Trained, each with its count. Tab and Shift+Tab switch between them, and a category with no models is hidden. The filter now matches what each row shows (status, abilities, name), so `reasoning` or `gpu` narrows the list. Every picker takes several words, all of which a row must match, and a `!` word excludes (`tools !coder`). Models not downloaded sit under a To download heading, which the arrows skip.
@@ -565,7 +567,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.15.0...v0.16.0
