@@ -4,8 +4,8 @@
 Pure functions over what ``/v1/models`` listed (``ModelInfo``, raw entries
 included) and the backend kind; no I/O, so every rule is testable.
 
-* A listed model must be a chat model (``catalog.is_chat``): embedding and
-  image models are never picked for chat.
+* A listed model must be a chat model (``catalog.is_chat``): embedding,
+  speech-to-text, rerank and image models are never picked for chat.
 * An id is matched ignoring case, and ``name`` matches a listed
   ``name:latest`` (Ollama); the server's spelling wins.
 * Only xllama's list is authoritative (every servable on-device model): an

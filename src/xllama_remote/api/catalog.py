@@ -18,6 +18,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
+from xllama_remote.api.wire import NOT_CHAT_ROLES
+
 DEFAULT_N_CTX = 2048
 
 Kind = Literal["ort-genai", "gguf", "diffusion"]
@@ -135,11 +137,12 @@ def facts(model_id: str, reported: dict[str, Any] | None = None) -> dict[str, st
 
 
 def is_chat(model_id: str, reported: dict[str, Any] | None = None) -> bool:
-    """False for embedding and image models, which must not be picked for chat:
-    on xllama they share the single resident session, so after ``xlr embed`` the
-    active model is the embedder."""
+    """False for embedding, speech-to-text, rerank and image models, which
+    must not be picked for chat: on xllama they share the single resident
+    session, so after ``xlr embed`` the active model is the embedder, and a
+    Whisper or reranker id cannot answer a chat request."""
     caps = (reported or {}).get("capabilities")
     if isinstance(caps, dict) and caps.get("embedding") is True:
         return False
     found = facts(model_id, reported)
-    return found["role"] != "embedding" and found["kind"] != "diffusion"
+    return found["role"] not in NOT_CHAT_ROLES and found["kind"] != "diffusion"

@@ -16,6 +16,9 @@ def test_embedding_and_image_models_are_not_for_chat() -> None:
     assert not catalog.is_chat("sd-turbo-fp16")  # catalogue kind
     assert not catalog.is_chat("x", {"capabilities": {"embedding": True}})  # server
     assert not catalog.is_chat("x", {"role": "embedding"})
+    assert not catalog.is_chat("x", {"role": "transcription"})  # speech-to-text
+    assert not catalog.is_chat("x", {"role": "rerank"})
+    assert catalog.is_chat("x", {"role": "coding"})
     assert catalog.is_chat("lfm25-350m") and catalog.is_chat("unknown-model")
 
 
