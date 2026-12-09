@@ -244,6 +244,25 @@ def ordered(
     return sorted(marked, key=rank)
 
 
+def facets() -> list[tuple[str, Callable[[ModelChoice], bool]]]:
+    """The picker's categories, read from what the backend and the catalogue
+    report, never from a display name. A category no row belongs to is not
+    shown; "All" comes first, from the picker."""
+    return [
+        ("On console", lambda row: row.on_backend),
+        ("To download", lambda row: not row.on_backend),
+        ("Tools", lambda row: row.tools is True),
+        ("Reasoning", lambda row: row.reasoning is True),
+        ("Trained", lambda row: row.trained),
+    ]
+
+
+def section(row: ModelChoice) -> str:
+    """The picker's heading for a row: catalogue models not downloaded yet
+    come last, under one heading ('' for the downloaded ones)."""
+    return "" if row.on_backend else "To download"
+
+
 def row_status(row: ModelChoice, *, current: str | None = None) -> str:
     """The short status words of a list row: ``chat · default``, ``loaded``,
     ``recommended``, ``trained``, ``not downloaded`` ('' for none)."""

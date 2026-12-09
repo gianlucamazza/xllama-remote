@@ -214,3 +214,47 @@ def test_details_show_what_the_catalogue_measured_and_the_format(
     pull = details["lfm2-2.6b"]
     assert "Series S: 18.1 tok/s decode · 58.0 tok/s prefill · peak 1629 MiB" in pull
     assert pull.endswith("Download: xlr model pull lfm2-2.6b (about 1.6 GB)")
+
+
+CATALOGUE = [
+    ModelChoice("lfm25-350m", "LFM2.5 350M (GGUF · CPU)", True, True, True, tools=True),
+    ModelChoice(
+        "lfm25-8b-a1b", "LFM2.5 8B (GGUF · CPU)", False, True, True, tools=True, reasoning=True
+    ),
+    ModelChoice("smollm2-360m", "SmolLM2 360M (GPU fp16)", False, True, True, tools=False),
+    ModelChoice("lfm3-1.7b", "LFM3 1.7B (GGUF · CPU)", False, True, False, reasoning=True),
+]
+
+
+def _pick(keys: str) -> str | None:
+    with create_pipe_input() as inp, create_app_session(input=inp, output=DummyOutput()):
+        inp.send_text(keys)
+        return pick_model(
+            CATALOGUE,
+            current="lfm25-350m",
+            profile_for=lambda name: resolve(name, backend="openai", database={}),
+            color=False,
+        )
+
+
+@pytest.mark.parametrize(
+    ("keys", "expected"),
+    [
+        ("reasoning\r", "lfm25-8b-a1b"),  # what the row shows filters: abilities
+        ("gpu\r", "smollm2-360m"),  # and the backend's name
+        ("loaded\r", "lfm25-350m"),  # and the status
+        ("tools !no\x1b[B\r", "lfm25-8b-a1b"),
+        ("\t\x1b[B\r", "lfm25-8b-a1b"),  # On console: not lfm3, not downloaded
+        ("\t\t\t\t\r", "lfm25-8b-a1b"),  # Reasoning: lfm3 cannot be picked, 8B can
+    ],
+)
+def test_model_picker_filters_on_what_rows_show_and_on_categories(keys: str, expected: str) -> None:
+    assert _pick(keys) == expected
+
+
+def test_categories_come_from_what_the_backend_reports() -> None:
+    from xllama_remote.harness.model_choice import facets, section
+
+    counts = {name: sum(1 for row in CATALOGUE if test(row)) for name, test in facets()}
+    assert counts == {"On console": 3, "To download": 1, "Tools": 2, "Reasoning": 2, "Trained": 0}
+    assert [section(row) for row in CATALOGUE] == ["", "", "", "To download"]
