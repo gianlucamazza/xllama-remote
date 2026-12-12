@@ -897,3 +897,23 @@ def test_a_search_query_is_scored_on_the_request_terms(tmp_path: Path) -> None:
     assert terms(news, got="web_fetch", got_args={"url": "news"}) is None
     assert terms(news, reply="Non ho accesso al web.") is None
     assert evals.version("it-tools") == "it-tools.1"
+
+
+@respx.mock
+def test_arguments_that_are_not_an_object_are_scored_not_raised() -> None:
+    # A call whose arguments decode to a list or null: the tool refuses it,
+    # and the checks that read arguments by name score it as missing.
+    [news] = [c for c in evals.load_cases("it-tools") if c.id == "it-web-1-none"]
+    responses = []
+    for raw in ("[]", "null"):
+        call = {"id": "c", "type": "function", "function": {"name": "web_search", "arguments": raw}}
+        msg = {"role": "assistant", "content": None, "tool_calls": [call]}
+        responses.append(
+            httpx.Response(200, json={"choices": [{"message": msg, "finish_reason": "tool_calls"}]})
+        )
+    respx.post(f"{BASE_URL}/chat/completions").mock(side_effect=responses)
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=[news, news])
+    for row in report.results:
+        assert row.error is None, row.error
+        assert row.checks["tool"] is True and row.checks["terms"] is False
