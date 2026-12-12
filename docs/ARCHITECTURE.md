@@ -47,7 +47,7 @@ Code is split by layer under `src/xllama_remote/`; lower layers never import upp
 | `harness/sessions` | JSONL conversations under the platform data dir, with append-only turns and atomic rewrites |
 | `harness/permissions` | Decides each tool call; enforced in code, never in the prompt |
 | `harness/tools/` | `read_file`, `list_dir`, `grep`, `write_file`, `edit_file`, `run_shell`, `get_current_time`; profiles |
-| `harness/tool_retrieval` | Trims a tool set larger than `max_tools` per turn (BM25) |
+| `harness/tool_retrieval` | Trims a tool set larger than `max_tools` per turn (BM25), keeping the last turn's set while it covers the request |
 | `harness/bm25` | The BM25 scorer shared by tool retrieval and web passages; drops function words (en/it/es/fr/de/pt), reads a URL as the term `url` |
 | `harness/trust` | Workspace trust: which folders tools may act in |
 | `harness/sandbox` | bubblewrap confinement for `run_shell` (Linux): system dirs read-only, no sockets, no network, writes only in cwd |
@@ -179,7 +179,7 @@ User defaults and trusted folders live in the platform configuration directory. 
 llama.cpp and xllama keep the KV cache of the previous request and evaluate only where the new prompt differs; hybrid models (LFM2) can only go back to a saved checkpoint, so a difference early in the prompt costs everything after it. The harness keeps requests append-only:
 
 - tools → system → history → new turn, in that order; the system message is the same bytes every turn (only `/lang` changes it), and the environment block is part of the history, built once per task;
-- when retrieval trims a profile, the chosen tools keep profile order, so the same set gives the same bytes. A different set still changes the prompt near its start: per-turn retrieval trades prompt reuse for fewer tools, and runs only when the profile exceeds `max_tools` (the default `read`, with or without the web tools, never does). The on-demand `get_current_time` is the exception: a request about the time adds it at the end of the tool list, and the turn after it (whose query still holds that request) too, so those turns re-read the prompt from that schema on;
+- when retrieval trims a profile, the chosen tools keep profile order, so the same set gives the same bytes. A different set still changes the prompt near its start, so retrieval keeps the last turn's set (`ConversationState.offered`, empty after `/clear`) while it covers the request: it fits `max_tools`, its tools are all still in the profile, its on-demand tools match the request, and it holds every tool of the fresh selection that the request matches. Only a request that needs a tool the set lacks selects afresh; the free slots no longer follow each request. Per-turn retrieval runs only when the profile exceeds `max_tools` (the default `read`, with or without the web tools, never does). Over a five-turn web conversation on `-t all` (search, open a link, summarize, "e su openai?", "grazie") the set changed on 4 turns before and on 1 now; on lfm25-1.2b-instruct (hybrid cache) each change had the console re-read 1000–1150 tokens, 4–5 s (2026-12-12). The on-demand `get_current_time` still enters with a request about the time and leaves with the first turn whose query no longer holds it;
 - `[agent]`-level changes (`/tools`, `/model`, `fit()` dropping old turns, `/compact`) rewrite the prefix by design.
 
 **Prompt warm-up.** A reused prefix helps only once the backend holds it. After a model load, or after another client used the console, the first turn would prefill the system message, the tool schemas and the history itself. On xllama, the interactive REPL sends that opening ahead, while the user types: at start and after `/model`, `/tools` and `/lang`, the commands that change it (`SessionRuntime.warm`, through the daemon's `POST /v1/sessions/{id}/warm`).
@@ -189,7 +189,7 @@ llama.cpp and xllama keep the KV cache of the previous request and evaluate only
 - **Where it does not run:** never for `xlr run`, evals or another backend.
 
 Measured on Series S, qwen3-4b, `-t all` (2026-11-29): with another model resident and 30 s of typing, the first turn took 32.1 s without the warm-up (918 prompt tokens, none cached) and 2.0–4.0 s with it (857–905 cached).
-- **When retrieval picks other tools:** the warm-up has no message yet, so retrieval runs on the history alone, and a first message can make it pick a different set. Offered `get_current_time` instead of `run_shell`, the first turn took 8.7 s (629 of 901 tokens cached): everything before the first differing schema is still reused.
+- **When retrieval picks other tools:** the warm-up has no message yet, so retrieval runs on the history alone, with the last turn's set to keep; a first message that needs another tool still makes the turn pick a different set. Offered `get_current_time` instead of `run_shell`, the first turn took 8.7 s (629 of 901 tokens cached): everything before the first differing schema is still reused.
 
 The client reads the backend's `usage.prompt_tokens_details.cached_tokens` (and `completion_tokens_details.reasoning_tokens`) into flat `usage` keys, and `xlr model eval` sums them as `prompt_tokens_cached`, so the reuse is visible on any backend that reports it.
 
