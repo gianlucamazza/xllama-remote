@@ -29,8 +29,10 @@ SUITE = "v1"
 # "valid"; time and date asked after a greeting with every built-in offered,
 # scored on the answer after the call (env-agent-4..7).
 # it-tools.1: the query of a web search is scored on its terms (arg_terms),
-# and two news requests are added (it-web-1, it-web-2).
-REVISIONS: dict[str, int] = {SUITE: 2, "it-tools": 1}
+# and two news requests are added (it-web-1, it-web-2). it-tools.2: a
+# follow-up about the results of a web search ("cosa ne pensi?") is answered
+# from them, without a call (it-followup-0, it-followup-1).
+REVISIONS: dict[str, int] = {SUITE: 2, "it-tools": 2}
 
 
 def version(suite: str) -> str:

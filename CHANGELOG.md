@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **The eval scores what a web search asks for, not only that it searched.** A case can name the terms a free-text argument must carry (`arg_terms`, check `terms`, metric `arg_terms`). On the console lfm25-1.2b-instruct answered "ci sono news dal web?" with `web_search` for "latte ultimo", and the eval passed it because the tool was right. The `it-tools` suite scores its web queries this way and adds two news requests ("ci sono news dal web?", "trovami in rete le ultime notizie sull'Italia"), 88 cases; it is now revision `it-tools.1`, so `--compare` refuses older `it-tools` reports.
+- **The eval asks for an opinion on the results just shown.** Two `it-tools` cases ("cosa ne pensi?", "e tu che ne pensi?") follow a web search and its summary in the history. They pass on a reply that draws on those results without a new call, and fail on a refusal or a request to clarify. On the console, lfm25-1.2b-instruct answered such a follow-up with "Non ho informazioni specifiche su di te". The suite has 90 cases and is now `it-tools.2`.
 
 ## [0.20.0] - 2026-12-12
 

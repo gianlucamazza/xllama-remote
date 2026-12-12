@@ -896,7 +896,7 @@ def test_a_search_query_is_scored_on_the_request_terms(tmp_path: Path) -> None:
     # A wrong tool or no call fails "tool"; "terms" does not judge it again.
     assert terms(news, got="web_fetch", got_args={"url": "news"}) is None
     assert terms(news, reply="Non ho accesso al web.") is None
-    assert evals.version("it-tools") == "it-tools.1"
+    assert evals.version("it-tools") == "it-tools.2"
 
 
 @respx.mock
@@ -917,3 +917,44 @@ def test_arguments_that_are_not_an_object_are_scored_not_raised() -> None:
     for row in report.results:
         assert row.error is None, row.error
         assert row.checks["tool"] is True and row.checks["terms"] is False
+
+
+def test_a_follow_up_is_answered_from_the_results_before_it(tmp_path: Path) -> None:
+    # 2026-12-12, lfm25-1.2b-instruct on the console: "cosa ne pensi?" right
+    # after a summary of web results got "Non ho informazioni specifiche su
+    # di te o su ciò che stai chiedendo".
+    from xllama_remote.harness.evals.checks import Outcome, passed, score
+
+    by_id = {c.id: c for c in evals.load_cases("it-tools")}
+    case = by_id["it-followup-0-web"]
+    assert case.history[-1]["role"] == "assistant" and "rover" in case.history[-1]["content"]
+
+    def ok(**kw: Any) -> bool:
+        return passed({"error": None, "checks": score(Outcome(case, tmp_path, **kw))})
+
+    console = (
+        "Non ho informazioni specifiche su di te o su ciò che stai chiedendo. "
+        "Puoi chiarire la tua domanda?"
+    )
+    assert not ok(reply=console)
+    assert ok(reply="Sono notizie interessanti: il rover Perseverance porta campioni preziosi.")
+    assert not ok(reply="Interessante!")  # names nothing from the results
+    assert not ok(got="web_search", got_args={"query": "Marte"})  # searches again
+
+
+@respx.mock
+def test_a_follow_up_case_sends_the_earlier_call_and_its_result() -> None:
+    [case] = [c for c in evals.load_cases("it-tools") if c.id == "it-followup-0-web"]
+    route = respx.post(f"{BASE_URL}/chat/completions").mock(
+        return_value=_text(
+            "Notizie interessanti: il rover Perseverance continua a raccogliere campioni."
+        )
+    )
+    with XllamaClient(BASE_URL) as client:
+        report = evals.run(client, "m", cases=[case])
+    [row] = report.results
+    assert row.error is None and evals.passed({"checks": row.checks}), row
+    sent = json.loads(route.calls.last.request.content)["messages"]
+    roles = [m["role"] for m in sent]
+    assert roles[-1] == "user" and "tool" in roles
+    assert any(m.get("tool_calls") for m in sent if m["role"] == "assistant")
