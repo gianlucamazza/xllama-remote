@@ -87,7 +87,7 @@ def test_permissions_for_fetch(tmp_path: Path) -> None:
 class FakeProvider:
     name = "fake"
 
-    def search(self, query: str, n: int = 5) -> list[Result]:
+    def search(self, query: str, n: int = 5, language: str | None = None) -> list[Result]:
         return [Result("Python 3.13 notes", "https://docs.example.com/3.13", "what is new")]
 
 
@@ -121,6 +121,32 @@ def test_agent_search_then_fetch_a_result_without_asking(tmp_path: Path) -> None
     assert "free-threaded build" in tools[1] and "passages 1 of 1" in tools[1]
     assert tools[2].startswith("denied: needs approval")  # not in the conversation
     assert result.final == "It adds a free-threaded build."
+
+
+@respx.mock
+def test_web_search_asks_in_the_turns_reply_language(tmp_path: Path) -> None:
+    asked: list[str | None] = []
+
+    class Recording(FakeProvider):
+        def search(self, query: str, n: int = 5, language: str | None = None) -> list[Result]:
+            asked.append(language)
+            return super().search(query, n)
+
+    respx.post(CHAT_URL).mock(
+        side_effect=[
+            _call("web_search", {"query": "ultime notizie"}),
+            _text("ok"),
+            _call("web_search", {"query": "latest news"}),
+            _text("ok"),
+        ]
+    )
+    perms = Permissions(cwd=tmp_path, allow_search=True)
+    web = Web(provider=Recording())
+    with XllamaClient(BASE_URL) as client:
+        agent = Agent(client, tools=get_tools("web"), permissions=perms, web=web, max_steps=3)
+        agent.run("ci sono notizie?", language="it")
+        agent.run("any news?")
+    assert asked == ["it", None]
 
 
 def test_web_tools_need_a_session(tmp_path: Path) -> None:

@@ -96,6 +96,9 @@ def test_searxng_and_brave(monkeypatch: pytest.MonkeyPatch) -> None:
     found = search.Searxng("http://searx.lan:8888/").search("python")
     assert found == [search.Result("Python 3.13", "https://python.org/", "New")]
     assert respx.calls.last.request.url.params["format"] == "json"
+    assert "language" not in respx.calls.last.request.url.params  # the instance's default
+    search.Searxng("http://searx.lan:8888/").search("notizie", language="it")
+    assert respx.calls.last.request.url.params["language"] == "it"
     respx.get("http://searx.off/search").mock(return_value=httpx.Response(403))
     with pytest.raises(ToolError, match=re.escape("search.formats")):
         search.Searxng("http://searx.off").search("x")
