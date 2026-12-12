@@ -26,8 +26,9 @@ class Web:
     provider: SearchProvider | None = None
     urls: UrlLedger = field(default_factory=UrlLedger)
     task: str = ""  # the latest user message: the default query for web_fetch
+    language: str | None = None  # the turn's reply language: web_search asks for it
 
-    def begin(self, task: str, history: list[dict[str, Any]]) -> None:
+    def begin(self, task: str, history: list[dict[str, Any]], language: str | None = None) -> None:
         """A new user turn: every user message so far is a source of typed URLs."""
         from xllama_remote.harness.compaction import SUMMARY_PREFIX
 
@@ -47,3 +48,4 @@ class Web:
                 self.urls.note(content, "tool")
         self.urls.note(task, "user")
         self.task = task
+        self.language = language

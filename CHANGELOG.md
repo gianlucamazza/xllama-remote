@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`web_search` on SearXNG asks for the session's reply language.** With `language = "it"` (or `/lang it`), the search sends `language=it`, so "ultime notizie" also finds Italian sources instead of only the instance's default language. Without a reply language nothing changes. Brave is not affected.
+
 ## [0.19.0] - 2026-12-09
 
 ### Added

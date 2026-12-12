@@ -50,7 +50,9 @@ class SearchProvider(Protocol):
     @property
     def name(self) -> str: ...
 
-    def search(self, query: str, n: int = RESULTS) -> list[Result]: ...
+    def search(self, query: str, n: int = RESULTS, language: str | None = None) -> list[Result]:
+        """``language`` is the session's reply language (an ISO code), or None."""
+        ...
 
 
 def _clean(text: object) -> str:
@@ -82,11 +84,14 @@ class Searxng:
     url: str
     name: str = "searxng"
 
-    def search(self, query: str, n: int = RESULTS) -> list[Result]:
+    def search(self, query: str, n: int = RESULTS, language: str | None = None) -> list[Result]:
+        # The reply language picks the engines' language, so "ultime notizie"
+        # also finds Italian sources; without one the instance's default holds.
+        params = {"q": query, "format": "json", **({"language": language} if language else {})}
         try:
             body = _get(
                 f"{self.url.rstrip('/')}/search",
-                params={"q": query, "format": "json"},
+                params=params,
                 headers={},
                 who="SearXNG",
             )
@@ -109,7 +114,8 @@ class Brave:
     api_key_env: str = "BRAVE_API_KEY"
     name: str = "brave"
 
-    def search(self, query: str, n: int = RESULTS) -> list[Result]:
+    def search(self, query: str, n: int = RESULTS, language: str | None = None) -> list[Result]:
+        del language  # not sent: Brave's search_lang has its own code list
         key = os.environ.get(self.api_key_env)
         if not key:
             raise ToolError(f"{self.api_key_env} is not set (Brave Search API key)")

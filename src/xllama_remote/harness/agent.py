@@ -464,7 +464,7 @@ class Agent:
             self._emit("warning", notice)
 
         if self.web is not None:
-            self.web.begin(task, base)
+            self.web.begin(task, base, language)
         for message in block:
             run.push(message)
         run.push({"role": "user", "content": task})
