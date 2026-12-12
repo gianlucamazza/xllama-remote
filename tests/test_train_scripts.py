@@ -61,11 +61,14 @@ def test_no_training_phrasing_is_measured_by_an_eval() -> None:
 
 def test_the_held_out_suite_is_registered() -> None:
     cases = evals.load_cases("it-tools")
-    assert len(cases) == 88
+    assert len(cases) == 90
     assert {c.lang for c in cases} == {"it"}
-    greetings = {c.history[0]["content"] for c in cases if c.history}
-    trained = {c.history[0]["content"] for c, _ in _load().load(CASES) if c.history}
+    # A greeting is a history of one exchange; a follow-up case carries a
+    # whole earlier turn (it-followup-*).
+    greetings = {c.history[0]["content"] for c in cases if len(c.history) == 2}
+    trained = {c.history[0]["content"] for c, _ in _load().load(CASES) if len(c.history) == 2}
     assert greetings - trained == {"buon pomeriggio"}
+    assert sum(c.id.startswith("it-followup-") for c in cases) == 2
 
 
 def test_a_sample_is_the_harness_request_then_the_target() -> None:
