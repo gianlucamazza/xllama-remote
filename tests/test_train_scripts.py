@@ -61,7 +61,7 @@ def test_no_training_phrasing_is_measured_by_an_eval() -> None:
 
 def test_the_held_out_suite_is_registered() -> None:
     cases = evals.load_cases("it-tools")
-    assert len(cases) == 80
+    assert len(cases) == 88
     assert {c.lang for c in cases} == {"it"}
     greetings = {c.history[0]["content"] for c in cases if c.history}
     trained = {c.history[0]["content"] for c, _ in _load().load(CASES) if c.history}

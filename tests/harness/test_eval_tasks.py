@@ -242,6 +242,7 @@ def test_a_run_that_fixes_the_bug_passes_every_check() -> None:
     assert row.checks == {
         "tool": None,
         "args": None,
+        "terms": None,
         "valid": None,
         "content": None,
         "abstain": None,
