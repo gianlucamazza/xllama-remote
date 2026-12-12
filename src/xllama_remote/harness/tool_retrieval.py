@@ -22,6 +22,8 @@ measures this as ``retrieval_recall`` (``retrieval`` cases and the
 
 from __future__ import annotations
 
+from collections.abc import Collection
+
 from xllama_remote.harness import bm25
 from xllama_remote.harness.tools import Tool
 
@@ -45,7 +47,7 @@ def rank(tools: list[Tool], query: str) -> list[Tool]:
     return [tools[i] for i in bm25.rank([document(t) for t in tools], query)]
 
 
-def select(tools: list[Tool], query: str, limit: int) -> list[Tool]:
+def select(tools: list[Tool], query: str, limit: int, keep: Collection[str] = ()) -> list[Tool]:
     """The tools to offer for ``query``: ``limit`` at most, in profile order.
 
     An on-demand tool (``Tool.on_demand``) is offered only when ``query``
@@ -55,11 +57,30 @@ def select(tools: list[Tool], query: str, limit: int) -> list[Tool]:
     match, the free slots still fill in profile order: tasks need a tool the
     request does not name (``run_shell`` to run the tests after an edit).
 
+    ``keep`` names the set offered to the previous turn, and it is offered
+    again while it still holds: it fits ``limit``, every tool it has is still
+    in ``tools``, each of its on-demand tools matches ``query``, and it has
+    every tool of the fresh selection that ``query`` matches. Only the free
+    slots differ, and those are filled by profile order, not by the request.
+    The schemas open the prompt: a set that changed with the request made a
+    console with a hybrid cache re-read the whole prompt on every turn
+    (1000-1150 tokens, 4-5 s, lfm25-1.2b-instruct, 2026-12-12).
+
     Profile order, not rank order: the same set then gives the same request
     bytes, so a server that reuses the cached prompt prefix (llama.cpp,
     xllama) does not re-evaluate it because two tools swapped places."""
     scored = list(zip(tools, bm25.scores([document(t) for t in tools], query), strict=True))
     scored = [(t, s) for t, s in scored if not t.on_demand or s > 0]
+    fresh = _fresh(scored, limit)
+    previous = [t for t, _ in scored if t.name in keep]
+    if keep and len(previous) == len(set(keep)) and len(previous) <= limit:
+        matched = {t.name for t, s in scored if s > 0}
+        if all(t in previous for t in fresh if t.name in matched):
+            return previous
+    return fresh
+
+
+def _fresh(scored: list[tuple[Tool, float]], limit: int) -> list[Tool]:
     if len(scored) <= limit:
         return [t for t, _ in scored]
     core = [t for t, _ in scored if t.name in CORE][:limit]
