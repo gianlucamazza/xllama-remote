@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **"The history no longer fits" now comes with the first turn left out.** With tools, the warning compared the history alone with the budget, leaving out the system message and the tool schemas. On lfm25-1.2b-instruct at n_ctx 2048 the schemas take about half of it, so older turns were already being left out several turns before the warning. It now follows the kept context cut, which counts the whole prompt. Plain chat still uses the history estimate.
+
 ## [0.19.0] - 2026-12-09
 
 ### Added

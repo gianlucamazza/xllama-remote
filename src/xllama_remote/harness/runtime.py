@@ -167,10 +167,21 @@ class RuntimeBase(Generic[S]):
         )
 
     def newly_full(self) -> bool:
-        """True once when older turns start being left out of requests."""
+        """True once when older turns start being left out of requests.
+
+        With tools, the stable cut says so: it counts the system message and
+        the tool schemas, which a history-only estimate leaves out (on
+        lfm25-1.2b-instruct at n_ctx 2048 the schemas were about half the
+        budget, and the warning came a turn after the cut). Plain chat fits
+        without a kept cut, so the history estimate stands in."""
         st = self.state
-        budget = st.n_ctx - reply_reserve(st.max_tokens)
-        if st.full_noted or estimate_tokens(st.history) <= budget:
+        if st.full_noted:
+            return False
+        if st.agent:
+            full = st.fit_state.dropped > 0
+        else:
+            full = estimate_tokens(st.history) > st.n_ctx - reply_reserve(st.max_tokens)
+        if not full:
             return False
         st.full_noted = True
         return True
