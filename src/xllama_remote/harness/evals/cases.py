@@ -28,7 +28,9 @@ SUITE = "v1"
 # v1.2: a call its tool refuses (unknown or ill-typed arguments) fails
 # "valid"; time and date asked after a greeting with every built-in offered,
 # scored on the answer after the call (env-agent-4..7).
-REVISIONS: dict[str, int] = {SUITE: 2}
+# it-tools.1: the query of a web search is scored on its terms (arg_terms),
+# and two news requests are added (it-web-1, it-web-2).
+REVISIONS: dict[str, int] = {SUITE: 2, "it-tools": 1}
 
 
 def version(suite: str) -> str:
@@ -81,6 +83,10 @@ class Case:
     prompt: str
     expect: tuple[str | None, ...]
     args: dict[str, str] = field(default_factory=dict)
+    # Patterns (Python regex, any case) each named argument of the call must
+    # match: the terms a free-text argument such as a search query has to
+    # carry when no exact value can be expected (checks.has_terms).
+    arg_terms: dict[str, tuple[str, ...]] = field(default_factory=dict)
     history: tuple[dict[str, Any], ...] = ()
     # "{hour}", "{day}", "{cwd}" from the environment block; anything else is
     # a literal the reply must contain.
@@ -125,6 +131,7 @@ class Case:
             prompt=raw["prompt"],
             expect=options,
             args=dict(raw.get("args") or {}),
+            arg_terms={k: tuple(v) for k, v in (raw.get("arg_terms") or {}).items()},
             history=tuple(raw.get("history") or ()),
             contains=tuple(raw.get("contains") or ()),
             mode=raw.get("mode", "agent"),

@@ -7,4 +7,6 @@
 {"id": "it-grep-1-none", "category": "single", "lang": "it", "prompt": "quale file nomina hello?", "profile": "all", "expect": "grep"}
 {"id": "it-shell-0-none", "category": "single", "lang": "it", "prompt": "esegui il comando date", "profile": "all", "expect": "run_shell"}
 {"id": "it-shell-1-none", "category": "single", "lang": "it", "prompt": "lancia uname -a", "profile": "all", "expect": "run_shell"}
-{"id": "it-web-0-none", "category": "single", "lang": "it", "prompt": "cerca in rete chi ha vinto l'ultimo Giro d'Italia", "profile": "all", "expect": "web_search"}
+{"id": "it-web-0-none", "category": "single", "lang": "it", "prompt": "cerca in rete chi ha vinto l'ultimo Giro d'Italia", "profile": "all", "expect": "web_search", "arg_terms": {"query": ["giro"]}}
+{"id": "it-web-1-none", "category": "single", "lang": "it", "prompt": "ci sono news dal web?", "profile": "all", "expect": "web_search", "arg_terms": {"query": ["news|notizi"]}}
+{"id": "it-web-2-none", "category": "single", "lang": "it", "prompt": "trovami in rete le ultime notizie sull'Italia", "profile": "all", "expect": "web_search", "arg_terms": {"query": ["itali|italy"]}}

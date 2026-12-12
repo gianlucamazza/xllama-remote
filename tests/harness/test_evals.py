@@ -874,3 +874,26 @@ def test_an_answered_case_scores_the_reply_after_the_call(monkeypatch: Any) -> N
     # The tool ran: its result is in the second request, and every built-in was a candidate.
     assert sent[1]["messages"][-1]["role"] == "tool"
     assert "get_current_time" in {t["function"]["name"] for t in sent[0]["tools"]}
+
+
+def test_a_search_query_is_scored_on_the_request_terms(tmp_path: Path) -> None:
+    # 2026-12-12, lfm25-1.2b-instruct on the console: "ci sono news dal web?"
+    # called web_search with "latte ultimo". The tool was right, the query
+    # was not, and "tool" alone passed it.
+    from xllama_remote.harness.evals.checks import Outcome, score
+
+    by_id = {c.id: c for c in evals.load_cases("it-tools")}
+    news, italy = by_id["it-web-1-none"], by_id["it-web-2-none"]
+
+    def terms(case: evals.Case, **kw: Any) -> bool | None:
+        return score(Outcome(case, tmp_path, **kw))["terms"]
+
+    assert terms(news, got="web_search", got_args={"query": "latte ultimo"}) is False
+    assert terms(news, got="web_search", got_args={"query": "ultime notizie"}) is True
+    assert terms(news, got="web_search", got_args={"query": "latest NEWS"}) is True
+    assert terms(news, got="web_search", got_args={}) is False
+    assert terms(italy, got="web_search", got_args={"query": "Italy news today"}) is True
+    # A wrong tool or no call fails "tool"; "terms" does not judge it again.
+    assert terms(news, got="web_fetch", got_args={"url": "news"}) is None
+    assert terms(news, reply="Non ho accesso al web.") is None
+    assert evals.version("it-tools") == "it-tools.1"
