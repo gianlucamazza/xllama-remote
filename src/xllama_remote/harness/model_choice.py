@@ -75,6 +75,7 @@ class ModelChoice:
     # the file format, the one recommended chat model, and what it measured.
     kind: str | None = None
     recommended: bool = False
+    suggested_for: str | None = None
     measured: Measured | None = None
 
     @property
@@ -207,6 +208,7 @@ def choices(
                 trained_from=m.trained.base if m.trained else None,
                 kind=kind if isinstance(kind, str) and kind else entry.kind if entry else None,
                 recommended=entry.recommended if entry else False,
+                suggested_for=entry.suggested_for if entry else None,
                 measured=entry.measured if entry else None,
             )
         )
@@ -225,6 +227,7 @@ def choices(
                 pullable=item.pullable,
                 kind=item.kind,
                 recommended=item.recommended,
+                suggested_for=item.suggested_for,
                 measured=item.measured,
             )
             for item in sorted(downloadable, key=lambda i: i.id)
@@ -287,8 +290,8 @@ def row_status(row: ModelChoice, *, current: str | None = None) -> str:
         words.append("default")
     if row.active:
         words.append("loaded")
-    if row.recommended:
-        words.append("recommended")
+    if label := suggestion_label(row):
+        words.append(label)
     if row.trained:
         words.append("trained")
     if not row.on_backend:
@@ -380,6 +383,16 @@ def row_lines(rows: Sequence[ModelChoice], *, current: str | None = None) -> lis
     )
 
 
+def suggestion_label(row: ModelChoice) -> str | None:
+    if row.recommended:
+        return "Recommended to start"
+    return {
+        "balanced_chat": "Balanced chat",
+        "larger_chat": "Larger chat model",
+        "coding": "Coding",
+    }.get(row.suggested_for or "")
+
+
 def row_label(row: ModelChoice, *, current: str | None = None, show_name: bool = True) -> str:
     """Model identity and status in the plain list and interactive picker."""
     marks = []
@@ -389,8 +402,8 @@ def row_label(row: ModelChoice, *, current: str | None = None, show_name: bool =
         marks.append("[default]")
     if row.active:
         marks.append("[active on backend]")
-    if row.recommended:
-        marks.append("[recommended]")
+    if label := suggestion_label(row):
+        marks.append(f"[{label}]")
     if row.trained:
         marks.append(f"[{trained_note(row.trained_from)}]")
     if not row.on_backend:

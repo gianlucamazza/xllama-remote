@@ -434,6 +434,7 @@ function renderModels() {
   for (const row of state.models) {
     const marks = [];
     if (row.active) marks.push("active");
+    if (row.suggestion) marks.push(visible(row.suggestion));
     // A model trained on the console (xllama #1072): what it was trained from.
     if (row.origin === "trained") {
       marks.push(row.trained_from ? "trained from " + visible(row.trained_from) : "trained on the console");

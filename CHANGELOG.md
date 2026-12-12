@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The terminal and web model pickers show use suggestions from the console catalogue. Saved model choices retain their precedence.
+
 ## [0.19.0] - 2026-12-09
 
 ### Added

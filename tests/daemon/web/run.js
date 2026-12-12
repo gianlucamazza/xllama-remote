@@ -181,6 +181,19 @@ const checks = {
     assert.strictEqual(env.log.filter((r) => r.path === "/v1/models").length, 2);
   },
 
+  async "catalogue suggestions label options without changing the saved model"() {
+    const models = MODELS.map((row) => row.id === "later"
+      ? { ...row, suggestion: "Larger chat model" }
+      : row);
+    const env = boot({ store: { "xlr-open": "A" }, models, routes: [
+      [isGet("/v1/sessions/A"), () => session("A")],
+    ] });
+    await tick();
+    const select = env.get("model");
+    assert.ok(select.children.some((o) => o.textContent.includes("Larger chat model")));
+    assert.strictEqual(select.value, "m");
+  },
+
   async "a model trained on the console says what it was trained from"() {
     const models = [
       ...MODELS,

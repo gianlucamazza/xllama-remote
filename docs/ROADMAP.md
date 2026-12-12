@@ -22,7 +22,7 @@ The environment block's placement is a property of the model, chosen by eval; lf
 
 ## v0.12.2 (released 2026-12-02)
 
-/model shows what the console measured (tok/s, peak MiB), the format, the size and the recommended model (xllama #1064; #167).
+/model shows what the console measured (tok/s, peak MiB), the format, the size and the recommended model (xllama #1064; #167). The terminal and web pickers also show the console catalogue’s use suggestions, informed by the [xllama benchmark guide](https://github.com/gianlucamazza/xllama/blob/main/docs/benchmarks.md).
 
 ## v0.12.1 (released 2026-12-02)
 
