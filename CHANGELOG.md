@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The console no longer re-reads the whole prompt each time the offered tools change.** With `-t all` and more tools than the model's `max_tools`, retrieval picked a new set for every request, and the tool schemas open the prompt: on lfm25-1.2b-instruct each change cost a full re-prefill, 1000–1150 tokens and 4–5 s before the first word. The last turn's set is now offered again while it covers the request (every tool the request matches is in it, and `get_current_time` only while the request is about the time), and the prompt warm-up offers that same set. Over a five-turn web conversation the set changed on 1 turn instead of 4, and a follow-up such as "e su openai?" keeps `web_search` instead of falling back to the file tools.
+
 ## [0.19.0] - 2026-12-09
 
 ### Added

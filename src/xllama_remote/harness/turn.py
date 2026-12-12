@@ -5,7 +5,8 @@ Keeping it in one place means ``xlr model eval`` measures exactly what users
 run. Policy (standard, no heuristics):
 
 * the tool profile chosen by the user is offered; BM25 retrieval trims it
-  only when it exceeds the model's ``max_tools``. ``tool_choice`` and the
+  only when it exceeds the model's ``max_tools``, and keeps the last turn's
+  set while it still covers the request, so the prompt prefix stays put. ``tool_choice`` and the
   control tools are the agent's turn protocol (``Agent.protocol``);
 * ``-t none`` is plain chat;
 * the reply language is the user's setting (None = the model mirrors);
@@ -15,6 +16,7 @@ run. Policy (standard, no heuristics):
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from typing import Any
 
 from xllama_remote.harness import environment
@@ -46,10 +48,16 @@ def retrieval_query(text: str, history: list[Message] | None = None) -> str:
 
 
 def offered_tools(
-    profile: list[Tool], text: str, *, max_tools: int, history: list[Message] | None = None
+    profile: list[Tool],
+    text: str,
+    *,
+    max_tools: int,
+    history: list[Message] | None = None,
+    previous: Collection[str] = (),
 ) -> list[Tool]:
-    """The tools sent with this turn."""
-    return select(profile, retrieval_query(text, history), max_tools)
+    """The tools sent with this turn; ``previous`` names the last turn's, kept
+    while they still cover the request (:func:`xllama_remote.harness.tool_retrieval.select`)."""
+    return select(profile, retrieval_query(text, history), max_tools, keep=previous)
 
 
 def chat_turn(
