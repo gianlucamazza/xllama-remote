@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-12
+
 ### Changed
 
 - **`web_search` on SearXNG asks for the session's reply language.** With `language = "it"` (or `/lang it`), the search sends `language=it`, so "ultime notizie" also finds Italian sources instead of only the instance's default language. Without a reply language nothing changes. Brave is not affected.
@@ -589,7 +591,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.17.0...v0.18.0
