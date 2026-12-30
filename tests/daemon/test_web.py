@@ -187,7 +187,7 @@ def test_models_on_xllama_also_shows_what_is_not_downloaded(tmp_path: Path) -> N
     from tests.support.daemon import Console, _setup
 
     downloadable = [
-        CatalogItem("pull-me", "Pull Me", pullable=True),
+        CatalogItem("pull-me", "Pull Me", pullable=True, suggested_for="coding"),
         CatalogItem("blocked", "Blocked", pullable=False),
         CatalogItem("emb", "Embedder", role="embedding", pullable=True),
     ]
@@ -199,6 +199,7 @@ def test_models_on_xllama_also_shows_what_is_not_downloaded(tmp_path: Path) -> N
     later = [(r["id"], r["pullable"]) for r in rows if not r["on_backend"]]
     assert later == [("blocked", False), ("pull-me", True)]  # the console's own catalogue
     assert "emb" not in {r["id"] for r in rows}
+    assert {r["id"]: r["suggestion"] for r in rows if "suggestion" in r} == {"pull-me": "Coding"}
 
 
 def test_models_say_what_a_trained_model_was_trained_from(tmp_path: Path) -> None:

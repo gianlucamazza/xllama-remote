@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -40,7 +41,10 @@ def client() -> XllamaClient:
 
 
 def test_health_and_models(client: XllamaClient) -> None:
-    assert client.health() == {"status": "ok", "service": "xllama"}
+    health = client.health()
+    assert health["status"] == "ok" and health["service"] == "xllama"
+    if health.get("capabilities", {}).get("catalog"):
+        assert client.catalog()
     models = client.list_models()
     assert models, "no servable models on the console"
     assert sum(m.active for m in models) <= 1
@@ -55,7 +59,7 @@ def test_chat_json_and_stream(client: XllamaClient) -> None:
     assert events[-1].finish_reason in {"stop", "length"}  # [DONE] seen, else truncated
 
 
-def test_second_request_is_busy_while_streaming() -> None:
+def test_excess_requests_are_busy_while_streaming() -> None:
     started = threading.Event()
     long_ask = [{"role": "user", "content": "Count from 1 to 200, one number per line."}]
 
@@ -64,12 +68,23 @@ def test_second_request_is_busy_while_streaming() -> None:
             for _ in c.stream(long_ask, model=MODEL, max_tokens=256):
                 started.set()
 
-    worker = threading.Thread(target=hold)
-    worker.start()
-    assert started.wait(60)
-    with XllamaClient(BASE, retry=NO_RETRY) as other, pytest.raises(ApiBusyError):
-        other.complete(USER, model=MODEL, max_tokens=4)
-    worker.join(120)
+    # Current consoles queue up to three waiters. Older ones reject immediately.
+    def contender() -> str:
+        with XllamaClient(BASE, retry=NO_RETRY) as other:
+            try:
+                reply = other.complete(USER, model=MODEL, max_tokens=4)
+            except ApiBusyError:
+                return "busy"
+            assert reply.finish_reason in {"stop", "length"}
+            return "admitted"
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        stream = pool.submit(hold)
+        assert started.wait(60)
+        requests = [pool.submit(contender) for _ in range(4)]
+        outcomes = [request.result(timeout=60) for request in requests]
+        stream.result(timeout=120)
+    assert "busy" in outcomes
 
 
 def test_agent_round_trip(tmp_path: Path, client: XllamaClient) -> None:

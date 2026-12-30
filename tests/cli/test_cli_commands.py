@@ -1364,3 +1364,20 @@ def test_transcribe_says_why_before_uploading(
     refused = runner.invoke(app, ["transcribe", str(_wav(tmp_path, 1))])
     assert refused.exit_code == 2 and "'transcriptions' capability" in cli_output(refused)
     assert route.call_count == 0 and models.call_count == 1
+
+
+@respx.mock
+def test_model_ls_uses_live_catalogue_hints(runner: CliRunner, configured_env: str) -> None:
+    respx.get(f"{ORIGIN}/health").respond(
+        json={"service": "xllama", "capabilities": {"catalog": True}}
+    )
+    respx.get(f"{BASE_URL}/models").respond(json={"data": [{"id": "code", "active": True}]})
+    respx.get(f"{ORIGIN}/api/catalog").respond(
+        json={"data": [{"id": "code", "suggested_for": "coding"}, {"id": "missing"}]}
+    )
+    result = runner.invoke(app, ["model", "ls"])
+    assert result.exit_code == 0
+    assert "loaded · Coding" in result.stdout
+    assert "missing" not in result.stdout
+    rows = json.loads(runner.invoke(app, ["model", "ls", "--json"]).stdout)
+    assert [row["suggestion"] for row in rows] == ["Coding"]

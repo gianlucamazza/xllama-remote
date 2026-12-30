@@ -383,7 +383,7 @@ def row_lines(rows: Sequence[ModelChoice], *, current: str | None = None) -> lis
     )
 
 
-def suggestion_label(row: ModelChoice) -> str | None:
+def suggestion_label(row: ModelChoice | CatalogItem) -> str | None:
     if row.recommended:
         return "Recommended to start"
     return {

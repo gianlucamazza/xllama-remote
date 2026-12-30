@@ -124,7 +124,7 @@ base_url = "http://<console-address>:11434/v1"
 
 The console's LAN API is OpenAI-compatible at `http://<console-address>:<port>/v1`. A tool that lets you set an OpenAI-compatible base URL can point there. The API has no authentication: if the tool insists on a key, any placeholder works and is not checked.
 
-- **Model id.** Take it from `xlr model ls`.
+- **Model id.** Take it from `xlr model ls`. The list and the terminal and web pickers show catalogue suggestions when available. `xlr model ls --json` includes the optional `suggestion` label. Suggestions leave your saved choice unchanged.
 - **Context size.** `xlr model show <id>` prints it (the console reports `n_ctx`). With a small context window, a large system prompt and many tool definitions may not fit. That is a limit of the model setup, not something a client setting fixes.
 - **One compute slot.** A second request sent straight to the console at the same time gets `503 busy`. Tools that retry on 503 cope; others show an error. `xlr` itself retries for `--wait` seconds (30 by default). Through the local daemon (`xlr daemon start`), a new turn of another session waits for the console instead, for up to `[daemon] queue_wait_s` (300 s by default; `0` keeps the immediate `503 busy`); the daemon answers `503 busy` only when its queue is full (4 waiting turns).
 - **Trusted LAN only.** The same rule applies as for `xlr`: see [Security](#security).
