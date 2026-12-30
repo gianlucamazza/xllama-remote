@@ -59,6 +59,7 @@ from xllama_remote.harness.models import (
     empty_reply_note,
     reply_budget,
     request_budget,
+    thinking_limit,
 )
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.reasoning import strip as strip_reasoning
@@ -388,6 +389,9 @@ class Agent:
         options: dict[str, Any] = {
             "model": self.model,
             "max_tokens": self.last_budget,
+            "reasoning_budget_tokens": thinking_limit(
+                self.last_budget, bool(self.profile and self.profile.reasoning_budget)
+            ),
             "sampling": self.sampling,
             "seed": self.seed,
             "tools": schemas or None,

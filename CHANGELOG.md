@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- On compatible xllama models, chat, agent and evaluation requests reserve part of the fitted reply for an answer or a tool call by sending `reasoning_budget_tokens` (#90).
+
 ### Added
 
 - `xlr model ls` and the terminal and web model pickers show use suggestions from the console catalogue. Saved choices keep their precedence.
