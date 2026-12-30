@@ -13,15 +13,17 @@ from __future__ import annotations
 
 import os
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 
+import httpx
 import pytest
 
 from xllama_remote.api.client import RetryPolicy, XllamaClient
 from xllama_remote.api.errors import ApiBusyError
 from xllama_remote.api.sampling import Sampling
 from xllama_remote.harness.agent import Agent
+from xllama_remote.harness.cancel import CancelToken
 from xllama_remote.harness.permissions import Permissions
 from xllama_remote.harness.tools import get_tools
 
@@ -61,18 +63,20 @@ def test_chat_json_and_stream(client: XllamaClient) -> None:
 
 def test_excess_requests_are_busy_while_streaming() -> None:
     started = threading.Event()
+    cancel = CancelToken()
+    timeout = httpx.Timeout(25, connect=5)
     long_ask = [{"role": "user", "content": "Count from 1 to 200, one number per line."}]
 
     def hold() -> None:
-        with XllamaClient(BASE, retry=NO_RETRY) as c:
-            for _ in c.stream(long_ask, model=MODEL, max_tokens=256):
+        with XllamaClient(BASE, retry=NO_RETRY, timeout=timeout) as c:
+            for _ in c.stream(long_ask, model=MODEL, max_tokens=256, check=cancel.check):
                 started.set()
 
     # Current consoles queue up to three waiters. Older ones reject immediately.
     def contender() -> str:
-        with XllamaClient(BASE, retry=NO_RETRY) as other:
+        with XllamaClient(BASE, retry=NO_RETRY, timeout=timeout) as other:
             try:
-                reply = other.complete(USER, model=MODEL, max_tokens=4)
+                reply = other.complete(USER, model=MODEL, max_tokens=4, check=cancel.check)
             except ApiBusyError:
                 return "busy"
             assert reply.finish_reason in {"stop", "length"}
@@ -80,10 +84,16 @@ def test_excess_requests_are_busy_while_streaming() -> None:
 
     with ThreadPoolExecutor(max_workers=5) as pool:
         stream = pool.submit(hold)
-        assert started.wait(60)
-        requests = [pool.submit(contender) for _ in range(4)]
-        outcomes = [request.result(timeout=60) for request in requests]
-        stream.result(timeout=120)
+        try:
+            assert started.wait(30)
+            requests = [pool.submit(contender) for _ in range(4)]
+            _, pending = wait([stream, *requests], timeout=55)
+            assert not pending, "console admission did not finish"
+            stream.result()
+            outcomes = [request.result() for request in requests]
+        finally:
+            # Stop on the next SSE line, including keepalives, before pool shutdown.
+            cancel.cancel()
     assert "busy" in outcomes
 
 
