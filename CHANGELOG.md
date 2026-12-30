@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-30
+
 ### Changed
 
 - On compatible xllama models, chat, agent and evaluation requests reserve part of the fitted reply for an answer or a tool call by sending `reasoning_budget_tokens` (#90).
@@ -601,7 +603,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.18.0...v0.18.1
