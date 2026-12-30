@@ -210,7 +210,7 @@ def test_details_show_what_the_catalogue_measured_and_the_format(
     assert "Series S: 98.3 tok/s decode · 371.6 tok/s prefill · peak 311 MiB" in here
     assert "Format: GGUF (llama.cpp) · about 219 MB" in here
     assert "Recommended by the console's catalogue" in here
-    assert "recommended" in labels["lfm25-350m"]
+    assert "Recommended to start" in labels["lfm25-350m"]
     pull = details["lfm2-2.6b"]
     assert "Series S: 18.1 tok/s decode · 58.0 tok/s prefill · peak 1629 MiB" in pull
     assert pull.endswith("Download: xlr model pull lfm2-2.6b (about 1.6 GB)")

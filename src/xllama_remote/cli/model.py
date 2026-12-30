@@ -46,7 +46,12 @@ def model_status(model: ModelInfo, *, default: str | None = None) -> str:
     return " · ".join(words)
 
 
-def format_model_lines(models: list[ModelInfo], *, default: str | None = None) -> list[str]:
+def format_model_lines(
+    models: list[ModelInfo],
+    *,
+    default: str | None = None,
+    suggestions: dict[str, str] | None = None,
+) -> list[str]:
     """``xlr model ls``: id and status in columns, then the backend's name, as
     the ``/model`` picker shows them."""
     cells = []
@@ -56,7 +61,10 @@ def format_model_lines(models: list[ModelInfo], *, default: str | None = None) -
         if m.trained and m.trained.base:
             on = "LoRA on" if m.trained.adapter else "base"
             name = " · ".join(filter(None, (name, f"{on} {m.trained.base}")))
-        cells.append((m.id, model_status(m, default=default), name))
+        status = model_status(m, default=default)
+        if suggestions and m.id in suggestions:
+            status = " · ".join(filter(None, (status, suggestions[m.id])))
+        cells.append((m.id, status, name))
     return model_choice.columns(cells)
 
 
@@ -89,7 +97,19 @@ def ls(ctx: typer.Context, as_json: JsonOpt = False) -> None:
     try:
         with st.client() as client:
             entries = st.models(client)
-            data = [_info(st, client, m.id, m.active, m.raw) for m in entries] if as_json else []
+            rows = model_choice.choices(entries, st.backend(client), st.catalog_or_empty(client))
+            suggestions = {
+                row.id: label
+                for row in rows
+                if row.on_backend and (label := model_choice.suggestion_label(row))
+            }
+            data = []
+            if as_json:
+                for m in entries:
+                    info = _info(st, client, m.id, m.active, m.raw)
+                    if m.id in suggestions:
+                        info["suggestion"] = suggestions[m.id]
+                    data.append(info)
     except XlrError as exc:
         fail(exc)
     if as_json:
@@ -98,7 +118,11 @@ def ls(ctx: typer.Context, as_json: JsonOpt = False) -> None:
     con = output.out()
     if not entries:
         con.print("No models on this backend.")
-    for m, line in zip(entries, format_model_lines(entries, default=st.cfg().model), strict=True):
+    for m, line in zip(
+        entries,
+        format_model_lines(entries, default=st.cfg().model, suggestions=suggestions),
+        strict=True,
+    ):
         con.print(line, markup=False, style="bold" if m.active else None)
 
 

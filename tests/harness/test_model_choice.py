@@ -250,8 +250,8 @@ def test_downloaded_rows_carry_the_catalogue_facts_and_say_recommended() -> None
     rec = rows["lfm25-350m"]
     assert rec.on_backend and rec.recommended and rec.kind == "gguf"
     assert rec.size_bytes == 219312832 and rec.measured is not None
-    assert mc.row_status(rec) == "loaded · recommended"
-    assert "[recommended]" in mc.row_label(rec)
+    assert mc.row_status(rec) == "loaded · Recommended to start"
+    assert "[Recommended to start]" in mc.row_label(rec)
     assert mc.row_facts(rec) == [
         "Series S: 98.3 tok/s decode · 371.6 tok/s prefill · peak 311 MiB",
         "Format: GGUF (llama.cpp) · about 219 MB",
@@ -291,3 +291,22 @@ def test_speech_to_text_and_rerank_models_are_not_chat_rows() -> None:
     assert not refused.ok and "transcription" in str(refused.note)
     assert "rerank" in str(mc.validate("rerank-bge-v2-m3", listed, "xllama").note)
     assert mc.default_model(listed[1:]) is None
+
+
+def test_suggestions_do_not_change_model_default() -> None:
+    from xllama_remote.api.wire import parse_catalog_item
+
+    listed = [ModelInfo("installed", active=True, raw={"id": "installed"})]
+    catalogue = [
+        parse_catalog_item({"id": "installed", "suggested_for": "balanced_chat"}),
+        parse_catalog_item({"id": "download", "suggested_for": "larger_chat", "pullable": True}),
+        parse_catalog_item({"id": "future", "suggested_for": "unknown"}),
+        parse_catalog_item({"id": "legacy"}),
+    ]
+    rows = {r.id: r for r in mc.choices(listed, "xllama", catalogue)}
+    assert "[Balanced chat]" in mc.row_label(rows["installed"])
+    assert "[Larger chat model]" in mc.row_label(rows["download"])
+    assert not rows["download"].on_backend
+    assert mc.suggestion_label(rows["future"]) is None
+    assert mc.suggestion_label(rows["legacy"]) is None
+    assert mc.default_model(listed) == "installed"

@@ -46,7 +46,7 @@ from xllama_remote.daemon.turn_end import Event
 from xllama_remote.daemon.turnlog import Pending, TurnLog
 from xllama_remote.harness.agent_types import AgentEvent, TurnLimits
 from xllama_remote.harness.cancel import CancelToken, TurnCancelled
-from xllama_remote.harness.model_choice import ModelChoice
+from xllama_remote.harness.model_choice import ModelChoice, suggestion_label
 from xllama_remote.harness.permissions import ApprovalRequest, Decision
 from xllama_remote.harness.runtime import ConversationState, NotCompacted, SessionRuntime
 from xllama_remote.harness.sessions import (
@@ -316,6 +316,7 @@ class Service:
                     "active": r.active,
                     "on_backend": r.on_backend,
                     "pullable": r.pullable,
+                    **({"suggestion": label} if (label := suggestion_label(r)) else {}),
                     "origin": r.origin,
                     "trained_from": r.trained_from,
                 }

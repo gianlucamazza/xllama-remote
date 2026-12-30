@@ -92,6 +92,7 @@ class CatalogItem:
     reasoning: bool = False
     # The one chat model the console's catalogue recommends (xllama #1064).
     recommended: bool = False
+    suggested_for: str | None = None
     measured: Measured | None = None
 
     @property
@@ -269,6 +270,7 @@ def parse_catalog_item(entry: dict[str, Any]) -> CatalogItem:
         embedding=isinstance(caps, dict) and caps.get("embedding") is True,
         reasoning=isinstance(caps, dict) and caps.get("reasoning") is True,
         recommended=entry.get("recommended") is True,
+        suggested_for=str_or_none(entry.get("suggested_for")),
         measured=_measured(entry.get("measured")),
     )
 
