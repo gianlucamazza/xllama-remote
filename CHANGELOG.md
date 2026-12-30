@@ -7,7 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- The terminal and web model pickers show use suggestions from the console catalogue. Saved model choices retain their precedence.
+### Added
+
+- `xlr model ls` and the terminal and web model pickers show use suggestions from the console catalogue. Saved choices keep their precedence.
+- **The eval scores what a web search asks for, not only that it searched.** A case can name the terms a free-text argument must carry (`arg_terms`, check `terms`, metric `arg_terms`). On the console lfm25-1.2b-instruct answered "ci sono news dal web?" with `web_search` for "latte ultimo", and the eval passed it because the tool was right. The `it-tools` suite scores its web queries this way and adds two news requests ("ci sono news dal web?", "trovami in rete le ultime notizie sull'Italia"), 88 cases; it is now revision `it-tools.1`, so `--compare` refuses older `it-tools` reports.
+- **The eval asks for an opinion on the results just shown.** Two `it-tools` cases ("cosa ne pensi?", "e tu che ne pensi?") follow a web search and its summary in the history. They pass on a reply that draws on those results without a new call, and fail on a refusal or a request to clarify. On the console, lfm25-1.2b-instruct answered such a follow-up with "Non ho informazioni specifiche su di te". The suite has 90 cases and is now `it-tools.2`.
+
+## [0.20.0] - 2026-12-12
+
+### Changed
+
+- **`web_search` on SearXNG asks for the session's reply language.** With `language = "it"` (or `/lang it`), the search sends `language=it`, so "ultime notizie" also finds Italian sources instead of only the instance's default language. Without a reply language nothing changes. Brave is not affected.
+
+### Fixed
+
+- **The console no longer re-reads the whole prompt each time the offered tools change.** With `-t all` and more tools than the model's `max_tools`, retrieval picked a new set for every request, and the tool schemas open the prompt: on lfm25-1.2b-instruct each change cost a full re-prefill, 1000–1150 tokens and 4–5 s before the first word. The last turn's set is now offered again while it covers the request (every tool the request matches is in it, and `get_current_time` only while the request is about the time), and the prompt warm-up offers that same set. Over a five-turn web conversation the set changed on 1 turn instead of 4, and a follow-up such as "e su openai?" keeps `web_search` instead of falling back to the file tools.
+- **"The history no longer fits" now comes with the first turn left out.** With tools, the warning compared the history alone with the budget, leaving out the system message and the tool schemas. On lfm25-1.2b-instruct at n_ctx 2048 the schemas take about half of it, so older turns were already being left out several turns before the warning. It now follows the kept context cut, which counts the whole prompt. Plain chat still uses the history estimate.
 
 ## [0.19.0] - 2026-12-09
 
@@ -582,7 +597,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.17.0...v0.18.0

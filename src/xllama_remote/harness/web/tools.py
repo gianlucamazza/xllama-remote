@@ -23,7 +23,7 @@ def web_search(args: dict[str, Any], ctx: ToolContext) -> str:
     query = str(args["query"]).strip()
     if not query:
         raise ToolError("query is empty")
-    return search.render(query, web.provider.search(query))
+    return search.render(query, web.provider.search(query, language=web.language))
 
 
 def web_fetch(args: dict[str, Any], ctx: ToolContext) -> str:

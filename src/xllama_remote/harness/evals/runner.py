@@ -281,9 +281,12 @@ def _run_agent(s: _Setup) -> _Run:
     fn = calls[0]["tool_calls"][0]["function"]
     out.got = fn["name"]
     try:
-        out.got_args = json.loads(fn.get("arguments") or "{}")
+        parsed = json.loads(fn.get("arguments") or "{}")
     except json.JSONDecodeError:
-        out.got_args = {"_raw": fn.get("arguments")}
+        parsed = None
+    # Arguments that are not an object (bad JSON, a list, null) are kept raw:
+    # the checks read them by name and score them as missing.
+    out.got_args = parsed if isinstance(parsed, dict) else {"_raw": fn.get("arguments")}
     out.got_valid = _accepted(s.tools, out.got, fn.get("arguments"))
     out.after_error = _after_error(result.new_messages)
     return out

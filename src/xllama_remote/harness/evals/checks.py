@@ -73,6 +73,15 @@ def args_match(expected: Mapping[str, str], got: Mapping[str, Any]) -> bool:
     return True
 
 
+def has_terms(expected: Mapping[str, tuple[str, ...]], got: Mapping[str, Any]) -> bool:
+    """Every named argument matches each of its patterns (Python regex, any
+    case): "latte ultimo" for "ci sono news dal web?" names no news."""
+    return all(
+        all(re.search(p, str(got.get(key) or ""), re.I) for p in patterns)
+        for key, patterns in expected.items()
+    )
+
+
 # An ISO 8601 date, with a time and offset when given: 2026-12-02,
 # 2026-12-02T12:12+01:00, 2026-12-02 12:12:30Z.
 _ISO = re.compile(
@@ -270,6 +279,16 @@ CHECKS: tuple[Check, ...] = (
         "args",
         lambda o: bool(o.case.args) and o.got is not None,
         lambda o: args_match(o.case.args, o.got_args),
+    ),
+    # A free-text argument carries the request's terms. Scored only on an
+    # expected call: a wrong tool already fails "tool". Multilingual tool
+    # calling fails mostly here, on the right tool with arguments that miss
+    # the request (arXiv 2601.05366).
+    Check(
+        "terms",
+        lambda o: bool(o.case.arg_terms) and o.got is not None and o.got in o.case.expect,
+        lambda o: has_terms(o.case.arg_terms, o.got_args),
+        metric="arg_terms",
     ),
     # The first call is one its tool runs: an unknown argument or a wrong type
     # is refused, so the expected tool by name is not enough. missing_param
