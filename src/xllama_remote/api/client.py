@@ -381,6 +381,7 @@ class XllamaClient:
         stream: bool,
         model: str | None = None,
         max_tokens: int | None = 512,
+        reasoning_budget_tokens: int | None = None,
         sampling: Sampling | None = None,
         seed: int | None = None,
         stop: list[str] | None = None,
@@ -396,6 +397,7 @@ class XllamaClient:
         optional: dict[str, Any] = {
             "model": model or None,
             "max_tokens": max_tokens,
+            "reasoning_budget_tokens": reasoning_budget_tokens,
             **sent,
             "seed": seed,
             "stop": stop or None,

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- On compatible xllama models, chat, agent and evaluation requests reserve part of the fitted reply for an answer or a tool call by sending `reasoning_budget_tokens` (#90).
+
 ### Added
 
 - **The eval scores what a web search asks for, not only that it searched.** A case can name the terms a free-text argument must carry (`arg_terms`, check `terms`, metric `arg_terms`). On the console lfm25-1.2b-instruct answered "ci sono news dal web?" with `web_search` for "latte ultimo", and the eval passed it because the tool was right. The `it-tools` suite scores its web queries this way and adds two news requests ("ci sono news dal web?", "trovami in rete le ultime notizie sull'Italia"), 88 cases; it is now revision `it-tools.1`, so `--compare` refuses older `it-tools` reports.

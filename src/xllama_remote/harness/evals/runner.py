@@ -36,7 +36,7 @@ from xllama_remote.harness.evals.cases import PYTHON, SUITE, Case, fixture_folde
 from xllama_remote.harness.evals.checks import Outcome, expected_step, score
 from xllama_remote.harness.evals.extra_tools import EXTRA
 from xllama_remote.harness.evals.report import CaseResult, EvalReport
-from xllama_remote.harness.models import ModelProfile, reply_budget
+from xllama_remote.harness.models import ModelProfile, reply_budget, thinking_limit
 from xllama_remote.harness.permissions import NO_READ_NAMES, NO_WRITE_NAMES, Permissions
 from xllama_remote.harness.reasoning import strip as strip_reasoning
 from xllama_remote.harness.tools import Tool, ToolError, get_tools
@@ -544,6 +544,7 @@ def _run_chat(s: _Setup) -> _Run:
         messages,
         model=s.model,
         max_tokens=budget,
+        reasoning_budget_tokens=thinking_limit(budget, bool(prof and prof.reasoning_budget)),
         sampling=prof.sampling if prof is not None else None,
         seed=s.options.get("seed"),
     )

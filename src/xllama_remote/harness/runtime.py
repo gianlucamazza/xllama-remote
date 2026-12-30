@@ -30,7 +30,12 @@ from xllama_remote.harness.context import FitState, estimate_tokens, fit, reply_
 from xllama_remote.harness.environment import DEFAULT_PLACEMENT, Placement
 from xllama_remote.harness.language import normalize
 from xllama_remote.harness.model_choice import ModelChoice
-from xllama_remote.harness.models import ModelProfile, backend_refuses_tools, reply_budget
+from xllama_remote.harness.models import (
+    ModelProfile,
+    backend_refuses_tools,
+    reply_budget,
+    thinking_limit,
+)
 from xllama_remote.harness.permissions import ApprovalRequest, Decision
 from xllama_remote.harness.reasoning import ThinkSplitter
 from xllama_remote.harness.sessions import Session
@@ -57,6 +62,7 @@ class ConversationState:
     cwd: Path | None = None
     max_tools: int = 6
     n_ctx: int = 2048
+    reasoning_budget: bool = False
     reasoning: bool = False  # the model thinks before answering (reply budget, notes)
     # False when the backend reports that the model cannot call tools: its
     # turns offer none whatever the tool profile (models.backend_refuses_tools).
@@ -138,6 +144,7 @@ class RuntimeBase(Generic[S]):
         st.n_ctx, st.max_tools = prof.n_ctx, prof.max_tools
         st.max_tokens = reply_budget(REPLY_TOKENS, prof)
         st.reasoning = prof.reasoning
+        st.reasoning_budget = prof.reasoning_budget
         st.sampling = prof.sampling
         st.model_name = model_name(prof, prof.id)
         st.model_calls_tools = not backend_refuses_tools(prof)
@@ -574,6 +581,7 @@ class SessionRuntime(RuntimeBase[S]):
                 messages,
                 model=st.model,
                 max_tokens=budget,
+                reasoning_budget_tokens=thinking_limit(budget, st.reasoning_budget),
                 sampling=st.sampling,
                 on_progress=on_progress,
                 check=cancel.check if cancel is not None else None,

@@ -82,8 +82,8 @@ MIN_REASONING_TOKENS = 512
 # What one reply of a reasoning model may use at most, thinking included. The
 # console decodes lfm25-8b-a1b at ~14 tok/s at 2k context and ~8 at 6k, so this
 # is about two minutes; "the rest of n_ctx" was 6000 tokens and 7 minutes at
-# n_ctx 8192. A larger --max-tokens raises it. Server-side reasoning budgets
-# (xllama #680) will replace the guess when they ship.
+# n_ctx 8192. A larger --max-tokens raises it. The reasoning limit divides
+# this same total on consoles that support it (xllama #680).
 REASONING_REPLY_TOKENS = 1536
 # Left free when a reply may use the rest of n_ctx: the token estimate is approximate.
 BUDGET_MARGIN = 32
@@ -115,6 +115,7 @@ class ModelProfile:
     server_sampling: bool = False
     # Where each turn's <environment_context> block goes for this model.
     environment: Placement = DEFAULT_PLACEMENT
+    reasoning_budget: bool = False
 
     @property
     def sampling(self) -> Sampling:
@@ -500,7 +501,14 @@ def resolve(
         if sources.get(name) == "backend":
             sources[name] = f"backend ({origin})"
     languages = values["languages"]
+    caps = (entry or {}).get("capabilities")
+    server = client.server_info().get("capabilities") if backend == "xllama" and client else None
     return ModelProfile(
+        reasoning_budget=bool(values["reasoning"])
+        and isinstance(caps, dict)
+        and caps.get("reasoning_budget") is True
+        and isinstance(server, dict)
+        and server.get("reasoning_budget") is True,
         id=model_id,
         n_ctx=int(values["n_ctx"]),
         tools=bool(values["tools"]),
@@ -526,6 +534,13 @@ def reply_budget(requested: int, profile: ModelProfile | None) -> int:
     if profile is not None and profile.reasoning:
         return max(requested, MIN_REASONING_TOKENS)
     return requested
+
+
+def thinking_limit(total: int, enabled: bool) -> int | None:
+    """Reserve up to 512 tokens for the closing tag and reply within the fitted total."""
+    if not enabled or total < 2:
+        return None
+    return min(32768, total - min(512, (total + 1) // 2))
 
 
 def request_budget(

@@ -70,6 +70,27 @@ def test_chat_reads_stdin_and_prints_json(runner: CliRunner, configured_env: str
 
 
 @respx.mock
+@pytest.mark.parametrize("tools", ["none", "read"])
+def test_console_budget_leaves_room_for_the_answer(
+    runner: CliRunner, configured_env: str, tools: str
+) -> None:
+    respx.get(f"{ORIGIN}/health").respond(
+        json={"service": "xllama", "capabilities": {"reasoning_budget": True}}
+    )
+    entry = {
+        "id": "lfm25-350m",
+        "capabilities": {"tools": True, "reasoning": True, "reasoning_budget": True},
+    }
+    respx.get(f"{BASE_URL}/models").respond(json={"data": [entry]})
+    route = respx.post(CHAT_URL).respond(json=_completion("short"))
+    result = runner.invoke(app, ["run", "-t", tools, "hello", "-o", "json"])
+    assert result.exit_code == 0, cli_output(result)
+    body = json.loads(route.calls.last.request.content)
+    assert 0 < body["reasoning_budget_tokens"] < body["max_tokens"]
+    assert body["max_tokens"] <= 1536
+
+
+@respx.mock
 def test_chat_json_counts_a_reasoning_only_reply_as_empty(
     runner: CliRunner, configured_env: str
 ) -> None:

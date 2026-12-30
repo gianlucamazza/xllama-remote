@@ -260,3 +260,26 @@ def test_a_trained_model_without_a_known_base_keeps_its_own_lookup() -> None:
     old = {k: v for k, v in TRAINED.items() if k not in ("origin", "trained")}
     prof = models.resolve("personalized", backend="xllama", entry=old, overrides={})
     assert prof.languages is None and prof.sources["n_ctx"] == "xllama"
+
+
+@respx.mock
+def test_reasoning_budget_requires_both_console_capabilities() -> None:
+    respx.get(f"{ORIGIN}/health").respond(json={"capabilities": {"reasoning_budget": True}})
+    entry = {"capabilities": {"reasoning": True, "reasoning_budget": True}}
+    with XllamaClient(BASE_URL) as client:
+        for backend, metadata, enabled in [
+            ("xllama", entry, True),
+            ("openai", entry, False),
+            ("xllama", {"capabilities": {"reasoning": True}}, False),
+            ("xllama", {"capabilities": {"reasoning_budget": True, "reasoning": False}}, False),
+        ]:
+            prof = models.resolve(
+                "m", backend=backend, entry=metadata, client=client, database={}, overrides={}
+            )
+            assert prof.reasoning_budget is enabled
+    assert not models.resolve("m", backend="xllama", entry=entry, overrides={}).reasoning_budget
+    assert models.thinking_limit(1536, True) == 1024
+    assert models.thinking_limit(480, True) == 240
+    assert models.thinking_limit(1536, False) is None
+    assert models.thinking_limit(1, True) is None
+    assert models.thinking_limit(50000, True) == 32768
