@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.21.2] - 2026-12-31
+
 ### Fixed
 
 - **A question about the time no longer costs the conversation its other tools.** `get_current_time` is offered only while the request is about the time, and when it left, the whole kept set was dropped with it: in a conversation about the news, "cosa abbiamo chiesto?" was offered `list_dir` and `read_file` alone, without `web_search`. Now only the clock leaves.
@@ -618,7 +620,8 @@ Everything since the 0.1.0 scaffold, tagged `v0.2.0`. Entries describe the behav
 - HTTP client does not follow redirects.
 - An SSE stream that closes without `data: [DONE]` is an error.
 
-[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.21.1...HEAD
+[Unreleased]: https://github.com/gianlucamazza/xllama-remote/compare/v0.21.2...HEAD
+[0.21.2]: https://github.com/gianlucamazza/xllama-remote/compare/v0.21.1...v0.21.2
 [0.21.1]: https://github.com/gianlucamazza/xllama-remote/compare/v0.21.0...v0.21.1
 [0.21.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/gianlucamazza/xllama-remote/compare/v0.19.0...v0.20.0
