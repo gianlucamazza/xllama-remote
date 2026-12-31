@@ -508,13 +508,16 @@ def _recall_history(s: _Setup, n_ctx: int) -> list[dict[str, Any]]:
     for i in range(0, len(padded), 2):
         grown += padded[i : i + 2]
         if estimate_tokens(grown) > AUTO_COMPACT * budget:
-            done = compaction.compact(
-                s.client,
-                grown,
-                model=s.model,
-                n_ctx=n_ctx,
-                sampling=prof.sampling if prof is not None else None,
-            )
+            try:
+                done = compaction.compact(
+                    s.client,
+                    grown,
+                    model=s.model,
+                    n_ctx=n_ctx,
+                    sampling=prof.sampling if prof is not None else None,
+                )
+            except compaction.NothingToGain:
+                continue  # as in the REPL, the turns stay
             grown = done.messages
     return grown
 

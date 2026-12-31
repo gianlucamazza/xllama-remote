@@ -62,6 +62,21 @@ def test_compact_variant_summarizes_as_the_history_grows(
     assert any("VELUTO-47" in str(m.get("content")) for m in history)
 
 
+def test_compact_variant_goes_on_when_there_is_nothing_to_gain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    s = _setup("compact", monkeypatch, [])
+    refused: list[int] = []
+
+    def refuse(_client: Any, history: list[dict[str, Any]], **_kw: Any) -> Any:
+        refused.append(len(history))
+        raise compaction.NothingToGain("the older turns are already shorter than a summary")
+
+    monkeypatch.setattr(compaction, "compact", refuse)
+    assert runner._recall_history(s, 2048) == runner._padded(s.history, s.case, 2048)
+    assert refused
+
+
 def test_every_suite_has_its_summary_lines() -> None:
     from xllama_remote.harness.evals import SHOWN_BY_SUITE, SUITES
 

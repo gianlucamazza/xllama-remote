@@ -14,7 +14,7 @@ import respx
 
 from tests.conftest import BASE_URL
 from xllama_remote.api.client import XllamaClient
-from xllama_remote.harness import compaction
+from xllama_remote.harness import compaction, environment
 from xllama_remote.harness.context import estimate_tokens, reply_reserve
 from xllama_remote.ui.repl import Repl, ReplState
 
@@ -32,6 +32,22 @@ HISTORY: list[dict[str, Any]] = [
     {"role": "assistant", "content": "Banana and milk."},
     {"role": "user", "content": "and bread?"},
     {"role": "assistant", "content": "No bread."},
+]
+# The same turns with a tool result long enough to be worth summarizing.
+LONG_HISTORY: list[dict[str, Any]] = [
+    *HISTORY[:3],
+    {**HISTORY[3], "content": "1  banana, milk\n" + "2  oats and rice\n" * 100},
+    *HISTORY[4:],
+]
+BLOCK = {"role": "user", "content": environment.block(None)}
+# "ciao" and one question, as the REPL stores them.
+SHORT_CHAT: list[dict[str, Any]] = [
+    BLOCK,
+    {"role": "user", "content": "ciao"},
+    {"role": "assistant", "content": "Ciao! Come posso aiutarti oggi?"},
+    BLOCK,
+    {"role": "user", "content": "che ore sono?"},
+    {"role": "assistant", "content": "L'ora corrente è 11:28."},
 ]
 
 
@@ -76,7 +92,7 @@ def test_compact_keeps_system_summary_and_latest_exchange() -> None:
         return_value=_reply("User asked about notes.txt: banana, milk.")
     )
     with XllamaClient(BASE_URL) as client:
-        done = compaction.compact(client, HISTORY, model="m", n_ctx=2048)
+        done = compaction.compact(client, LONG_HISTORY, model="m", n_ctx=2048)
     assert done.replaced == 4
     assert done.messages[0] == HISTORY[0]
     summary = compaction.SUMMARY_PREFIX + "User asked about notes.txt: banana, milk."
@@ -97,10 +113,10 @@ def test_compact_refuses_without_older_turns_or_with_an_empty_summary() -> None:
         with pytest.raises(compaction.CompactionError, match="no user message"):
             compaction.compact(client, [HISTORY[0], HISTORY[4]], model="m", n_ctx=2048)
         with pytest.raises(compaction.CompactionError, match="max_tokens"):
-            compaction.compact(client, HISTORY, model="m", n_ctx=2048)
+            compaction.compact(client, LONG_HISTORY, model="m", n_ctx=2048)
         before = len(respx.calls)
         with pytest.raises(compaction.CompactionError, match="no room"):
-            compaction.compact(client, HISTORY, model="m", n_ctx=2048, max_tokens=2048)
+            compaction.compact(client, LONG_HISTORY, model="m", n_ctx=2048, max_tokens=2048)
         assert len(respx.calls) == before  # nothing sent
 
 
@@ -109,7 +125,7 @@ def test_repl_compact_summarizes_and_notes_a_full_history() -> None:
     respx.post(CHAT_URL).mock(return_value=_reply("Banana and milk; no bread."))
     lines = iter(["/compact", "/compact trim", "/exit"])
     out, err = io.StringIO(), io.StringIO()
-    state = ReplState(model="m", tools="none", history=list(HISTORY))
+    state = ReplState(model="m", tools="none", history=list(LONG_HISTORY))
     with XllamaClient(BASE_URL) as client:
         repl = Repl(
             client,
@@ -159,3 +175,52 @@ def test_repl_model_switch_with_a_bad_override_keeps_the_session() -> None:
         repl.profile_for = profile_for
         repl.run()  # reaches /exit instead of ending on the error
     assert state.model == "good" and "model unchanged" in err.getvalue()
+
+
+@respx.mock
+def test_turns_shorter_than_a_summary_are_kept_and_nothing_is_sent() -> None:
+    """lfm25-1.2b summarized "ciao" with a "file.txt" it took from the prompt."""
+    with XllamaClient(BASE_URL) as client:
+        done = compaction.compact(client, SHORT_CHAT, model="m", n_ctx=4096)
+        assert done.summary is None and done.replaced == 0
+        assert done.messages == [*SHORT_CHAT[1:3], *SHORT_CHAT[4:]]  # only the blocks went
+        with pytest.raises(compaction.NothingToGain, match="shorter than a summary"):
+            compaction.compact(client, done.messages, model="m", n_ctx=4096)
+    assert not respx.calls
+
+
+@respx.mock
+def test_a_summary_longer_than_the_turns_is_discarded() -> None:
+    respx.post(CHAT_URL).mock(return_value=_reply("word " * 1000))
+    with XllamaClient(BASE_URL) as client:
+        with pytest.raises(compaction.NothingToGain, match="not shorter"):
+            compaction.compact(client, LONG_HISTORY, model="m", n_ctx=4096)
+        history = [LONG_HISTORY[0], BLOCK, *LONG_HISTORY[1:]]
+        done = compaction.compact(client, history, model="m", n_ctx=4096)
+    assert done.summary is None and done.messages == LONG_HISTORY
+
+
+@respx.mock
+def test_repl_says_what_compact_did() -> None:
+    respx.post(CHAT_URL).mock(return_value=_reply("Banana and milk; no bread."))
+
+    def run(history: list[dict[str, Any]]) -> str:
+        lines, err = iter(["/compact", "/exit"]), io.StringIO()
+        with XllamaClient(BASE_URL) as client:
+            Repl(
+                client,
+                ReplState(model="m", tools="none", history=list(history)),
+                session=None,
+                agent_factory=lambda s: None,
+                input_fn=lambda _p: next(lines),
+                out=io.StringIO(),
+                err=err,
+            ).run()
+        return err.getvalue()
+
+    kept = run(SHORT_CHAT)
+    assert "messages kept" in kept and "6 messages" in kept and "→ 4 messages" in kept
+    assert "written by the model" not in kept
+    summarized = run(LONG_HISTORY)
+    assert "written by the model" in summarized and "Banana and milk; no bread." in summarized
+    assert "messages kept" not in summarized

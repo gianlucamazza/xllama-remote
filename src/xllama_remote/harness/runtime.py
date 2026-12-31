@@ -116,7 +116,7 @@ class ChatReply:
 class Compacted:
     before: str  # describe() of the history before and after
     after: str
-    summary: str | None  # None for a trim
+    summary: str | None  # None for a trim, or when a summary would save nothing
 
 
 class NotCompacted(Exception):

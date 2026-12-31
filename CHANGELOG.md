@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`/compact` no longer summarizes turns that are shorter than a summary.** With only "ciao" and its reply to summarize, lfm25-1.2b-instruct wrote about a "file.txt" and command results that nobody had mentioned, and that text became part of the conversation. Such turns are now kept word for word, with no request to the model, and only the old environment blocks are removed. A summary that comes out no shorter than the turns it replaces is discarded in the same way.
+
+### Changed
+
+- `/compact` in the terminal says that the summary it shows was written by the model and replaces the older turns, or that the messages were kept.
+
 ## [0.21.0] - 2026-12-30
 
 ### Changed

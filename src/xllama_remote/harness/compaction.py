@@ -16,6 +16,12 @@ results are rendered into one text transcript. On a 2048-token model the
 transcript is cut from the oldest side to fit (at a line, or inside one
 long line); what is cut is said in it.
 If nothing would be left, compaction refuses instead of summarising nothing.
+
+Turns already shorter than a summary are not summarised: there is nothing to
+save, and a small model fills the gap from the prompt (lfm25-1.2b-instruct
+summarised "ciao" and its reply with a "file.txt" and "command results" nobody
+mentioned). They are kept word for word, and so is a history whose summary
+came out no shorter; only the old environment blocks go.
 """
 
 from __future__ import annotations
@@ -46,10 +52,14 @@ class CompactionError(Exception):
     """Compaction could not produce a summary; the history is left as it was."""
 
 
+class NothingToGain(CompactionError):
+    """The turns are best left as they are: no summary would save anything."""
+
+
 @dataclass(frozen=True)
 class Compacted:
     messages: list[Message]
-    summary: str
+    summary: str | None  # None: the turns are kept, only environment blocks went
     replaced: int  # messages folded into the summary
 
 
@@ -112,6 +122,14 @@ def request(
     return messages
 
 
+def _keep_turns(history: list[Message], reason: str) -> Compacted:
+    """``history`` without its environment blocks, when a summary saves nothing."""
+    kept = [m for m in history if not environment.is_block(m)]
+    if len(kept) == len(history):
+        raise NothingToGain(reason)
+    return Compacted(kept, None, 0)
+
+
 def compact(
     client: XllamaClient,
     history: list[Message],
@@ -122,7 +140,8 @@ def compact(
     sampling: Sampling | None = None,
     language: str | None = None,
 ) -> Compacted:
-    """Summarise everything before the latest exchange (system message kept)."""
+    """Summarise everything before the latest exchange (system message kept),
+    unless the turns themselves are no longer than a summary."""
     system = [m for m in history[:1] if m.get("role") == "system"]
     body = history[len(system) :]
     keep_from = _latest_exchange(body)
@@ -131,6 +150,9 @@ def compact(
         raise CompactionError("no user message to keep after compacting")
     if not older:
         raise CompactionError("nothing to compact before the latest exchange")
+    turns = [m for m in older if not environment.is_block(m)]
+    if estimate_tokens(turns) <= SUMMARY_TOKENS:
+        return _keep_turns(history, "the older turns are already shorter than a summary")
     done = client.complete(
         request(older, n_ctx=n_ctx, max_tokens=max_tokens, language=language),
         model=model,
@@ -145,6 +167,8 @@ def compact(
         )
     first = recent[0]  # the latest user message (see _latest_exchange)
     merged = {**first, "content": f"{SUMMARY_PREFIX}{summary}\n\n{first.get('content') or ''}"}
+    if estimate_tokens([merged]) >= estimate_tokens([*turns, first]):
+        return _keep_turns(history, "the summary is not shorter than the turns it would replace")
     return Compacted([*system, merged, *recent[1:]], summary, len(older))
 
 
