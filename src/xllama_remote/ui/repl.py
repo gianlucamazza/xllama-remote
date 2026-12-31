@@ -741,7 +741,7 @@ class Repl:
             self._say(done.summary, to_err=True)
         elif not trim:
             self._say(
-                "messages kept: a summary would not be shorter; "
+                "messages kept as they are; "
                 "only old environment blocks (date, folder) were removed",
                 to_err=True,
             )

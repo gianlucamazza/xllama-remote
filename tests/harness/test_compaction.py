@@ -184,7 +184,7 @@ def test_turns_shorter_than_a_summary_are_kept_and_nothing_is_sent() -> None:
         done = compaction.compact(client, SHORT_CHAT, model="m", n_ctx=4096)
         assert done.summary is None and done.replaced == 0
         assert done.messages == [*SHORT_CHAT[1:3], *SHORT_CHAT[4:]]  # only the blocks went
-        with pytest.raises(compaction.CompactionError, match="shorter than a summary"):
+        with pytest.raises(compaction.NothingToGain, match="shorter than a summary"):
             compaction.compact(client, done.messages, model="m", n_ctx=4096)
     assert not respx.calls
 
@@ -193,7 +193,7 @@ def test_turns_shorter_than_a_summary_are_kept_and_nothing_is_sent() -> None:
 def test_a_summary_longer_than_the_turns_is_discarded() -> None:
     respx.post(CHAT_URL).mock(return_value=_reply("word " * 1000))
     with XllamaClient(BASE_URL) as client:
-        with pytest.raises(compaction.CompactionError, match="not shorter"):
+        with pytest.raises(compaction.NothingToGain, match="not shorter"):
             compaction.compact(client, LONG_HISTORY, model="m", n_ctx=4096)
         history = [LONG_HISTORY[0], BLOCK, *LONG_HISTORY[1:]]
         done = compaction.compact(client, history, model="m", n_ctx=4096)

@@ -52,6 +52,10 @@ class CompactionError(Exception):
     """Compaction could not produce a summary; the history is left as it was."""
 
 
+class NothingToGain(CompactionError):
+    """The turns are best left as they are: no summary would save anything."""
+
+
 @dataclass(frozen=True)
 class Compacted:
     messages: list[Message]
@@ -122,7 +126,7 @@ def _keep_turns(history: list[Message], reason: str) -> Compacted:
     """``history`` without its environment blocks, when a summary saves nothing."""
     kept = [m for m in history if not environment.is_block(m)]
     if len(kept) == len(history):
-        raise CompactionError(reason)
+        raise NothingToGain(reason)
     return Compacted(kept, None, 0)
 
 
