@@ -542,7 +542,7 @@ class Service:
     def warm(self, session_id: str, client: str = ANONYMOUS) -> None:
         """``POST /v1/sessions/{id}/warm``: start the session's prompt warm-up
         (SessionRuntime.warm). An interactive client asks for it when the user
-        is about to type: at start and after a model switch."""
+        is about to type: at start and after a command that changes the prompt."""
         self.check_controller(session_id, client)
         self._open(session_id, client).runtime.warm()
 

@@ -51,8 +51,35 @@ def test_a_request_needing_a_missing_tool_selects_afresh() -> None:
 def test_an_on_demand_tool_is_not_kept_for_a_request_it_does_not_match() -> None:
     timed = ("list_dir", "read_file", "web_search", "get_current_time")
     assert _names(tool_retrieval.select(POOL, "che ore sono?", 6, keep=timed)) == timed
-    picked = _names(tool_retrieval.select(POOL, "cerca notizie", 6, keep=timed))
-    assert "get_current_time" not in picked
+    picked = _names(tool_retrieval.select(POOL, "grazie", 6, keep=timed))
+    assert picked == ("list_dir", "read_file", "web_search")  # only the clock leaves
+
+
+def test_a_clock_that_leaves_does_not_take_the_other_tools_with_it() -> None:
+    # The whole set was dropped with it: "cosa abbiamo chiesto?" was offered
+    # list_dir and read_file alone, in a conversation about the news.
+    history: list[dict[str, Any]] = []
+    sets: list[tuple[str, ...]] = []
+    for line in (
+        "dimmi le news di oggi su ucraina",
+        "che giorno è domani?",
+        "cosa significa?",
+        "cosa abbiamo chiesto?",
+        "grazie",
+    ):
+        previous = sets[-1] if sets else ()
+        offered = offered_tools(POOL, line, max_tools=6, history=history, previous=previous)
+        sets.append(_names(offered))
+        history += [{"role": "user", "content": line}, {"role": "assistant", "content": "x"}]
+    assert sets[0] == sets[1] == sets[2]
+    assert {"get_current_time", "web_search"} <= set(sets[0])
+    without_clock = tuple(name for name in sets[0] if name != "get_current_time")
+    assert sets[3] == sets[4] == without_clock
+
+
+def test_a_set_of_nothing_but_the_clock_is_not_kept() -> None:
+    picked = _names(tool_retrieval.select(POOL, "grazie", 6, keep=("get_current_time",)))
+    assert picked == ("list_dir", "read_file")
 
 
 def test_a_set_that_no_longer_fits_the_profile_or_the_limit_is_not_kept() -> None:

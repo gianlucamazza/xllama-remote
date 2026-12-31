@@ -735,6 +735,7 @@ class Repl:
             done = self.runtime.compact(trim=trim)
         except NotCompacted as exc:
             self._say(f"not compacted: {exc}", to_err=True)
+            self.runtime.warm()  # a summary request may have taken the cached prompt
             return
         if done.summary is not None:
             self._say("Summary written by the model, in place of the older turns:", to_err=True)
@@ -746,6 +747,7 @@ class Repl:
                 to_err=True,
             )
         self._say(f"history: {done.before} → {done.after}", to_err=True)
+        self.runtime.warm()  # another history, so another prompt
 
     def _note_if_full(self) -> None:
         """Say once when older turns start being left out of requests."""

@@ -59,8 +59,9 @@ def select(tools: list[Tool], query: str, limit: int, keep: Collection[str] = ()
 
     ``keep`` names the set offered to the previous turn, and it is offered
     again while it still holds: it fits ``limit``, every tool it has is still
-    in ``tools``, each of its on-demand tools matches ``query``, and it has
-    every tool of the fresh selection that ``query`` matches. Only the free
+    in ``tools``, and it has every tool of the fresh selection that ``query``
+    matches. An on-demand tool that ``query`` no longer matches leaves it
+    alone: the rest of the set stays. Only the free
     slots differ, and those are filled by profile order, not by the request.
     The schemas open the prompt: a set that changed with the request made a
     console with a hybrid cache re-read the whole prompt on every turn
@@ -70,10 +71,12 @@ def select(tools: list[Tool], query: str, limit: int, keep: Collection[str] = ()
     bytes, so a server that reuses the cached prompt prefix (llama.cpp,
     xllama) does not re-evaluate it because two tools swapped places."""
     scored = list(zip(tools, bm25.scores([document(t) for t in tools], query), strict=True))
-    scored = [(t, s) for t, s in scored if not t.on_demand or s > 0]
+    idle = {t.name for t, s in scored if t.on_demand and s <= 0}
+    scored = [(t, s) for t, s in scored if t.name not in idle]
     fresh = _fresh(scored, limit)
-    previous = [t for t, _ in scored if t.name in keep]
-    if keep and len(previous) == len(set(keep)) and len(previous) <= limit:
+    held = set(keep) - idle
+    previous = [t for t, _ in scored if t.name in held]
+    if held and len(previous) == len(held) and len(previous) <= limit:
         matched = {t.name for t, s in scored if s > 0}
         if all(t in previous for t in fresh if t.name in matched):
             return previous
