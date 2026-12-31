@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A question about the time no longer costs the conversation its other tools.** `get_current_time` is offered only while the request is about the time, and when it left, the whole kept set was dropped with it: in a conversation about the news, "cosa abbiamo chiesto?" was offered `list_dir` and `read_file` alone, without `web_search`. Now only the clock leaves.
+- **The first message after `/compact` no longer waits for the whole prompt to be read again.** `/compact` changes the history, and its summary request can take the console's cached prompt. The terminal now has the console read the new prompt while you type, as after `/model`, `/tools` and `/lang`.
+
 ## [0.21.1] - 2026-12-31
 
 ### Fixed
